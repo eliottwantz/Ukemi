@@ -170,8 +170,7 @@ pub fn twin_side(s: State, mut v: ui.View<Msg>) {
                     twin_pane(s, t, 1, cw, mut v)
                     chart(t.panes, s.twin_h(), [if edit_hue(b) is .Some(h) { .Some(h.edge) } else { .None } for b in t.panes.blocks], mut v)
                 }
-                v.on_input_masked(TEXT_INPUT) { move ev => if select_input(s, .Twin, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
-                v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelTwin(dy)) } else { .Pass } }
+                v.on_input_masked(TEXT_INPUT) { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelTwin(dy)) } else if select_input(s, .Twin, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
             }
         }
     }

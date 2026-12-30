@@ -296,7 +296,6 @@ pub fn merge_side(s: State, p: Panes, mut v: ui.View<Msg>) {
             pane(s, t, p, 2, "right", cw, mut v)
             chart(p, s.panes_h(), clash_inks(t, p), mut v)
         }
-        v.on_input_masked(TEXT_INPUT) { move ev => if select_input(s, .Merge, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
-        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelSolve(dy)) } else { .Pass } }
+        v.on_input_masked(TEXT_INPUT) { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelSolve(dy)) } else if select_input(s, .Merge, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
     }
 }

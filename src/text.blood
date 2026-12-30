@@ -271,8 +271,9 @@ pub fn State.overs(s: State, area: Area, pane: u64, row: u64) -> Vec<(u64, u64, 
     out
 }
 
-/// What selecting needs. The wheel is for what's around the text.
-pub const TEXT_INPUT: ui.InputMask = ui.InputMask.pointer()
+/// What the text needs: the mouse to select it, and the wheel. One place gets both, since only the first handler of a
+/// view counts: with one for each, nothing scrolled.
+pub const TEXT_INPUT: ui.InputMask = ui.InputMask.pointer().with(.Wheel)
 
 /// What the mouse does to text: `.None` for anything that isn't about selecting it.
 pub fn select_input(s: State, area: Area, ev: ui.InputEvent, cw: f32) -> Option<Msg> {

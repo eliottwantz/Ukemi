@@ -1,0 +1,108 @@
+/// The wheel over everything that scrolls, sent through the drawn window as a trackpad does.
+namespace ukemi
+
+priv fn roll(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    show(mut w, s)
+    let none = ui.ScrollPhase.None
+    for p in [(ui.ScrollPhase.Began, none), (.Changed, none), (.Ended, none), (none, .Began), (none, .Changed), (none, .Ended)] {
+        w.input_with(mut s, .Wheel { x, y, dx: 0.0, dy: if p.0 is .Ended || p.1 is .Ended { 0.0 } else { 20.0 }, phase: p.0, momentum_phase: p.1, precise: true }, draw, on)
+    }
+    show(mut w, s)
+}
+priv fn went(l: ui.VList) -> f32 { ui.engine.points(l.offset()) }
+
+priv fn tall() -> (State, ui.Scene<Msg>) needs { std.test.Asserts } {
+    let s = opened([("$i", "i$i") for i in 0..300u64])
+    let lines = std.text.join(["+line $i" for i in 0..300u64], "\n")
+    s.outbox.clear()
+    s.diffs.clear()
+    s.diffing = "i0"
+    s.take(Answer { seq: 0, got: .Diff { id: "i0", files: read_diff("diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -0,0 +1,300 @@\n$lines\n"), cut: false } })
+    let w = ui.Scene.open<Msg>(16384, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    (move s, move w)
+}
+
+test "the wheel scrolls the graph and the diff" {
+    let (s, w) = tall()
+    roll(mut w, mut s, 100.0, 300.0)
+    assert went(s.list) == 80.0 && went(s.diff_list) == 0.0
+    roll(mut w, mut s, s.split + 200.0, 500.0)
+    assert went(s.list) == 80.0 && went(s.diff_list) == 80.0
+}
+
+test "the wheel scrolls bookmarks, workspaces, the timeline and versions" {
+    let (s, w) = tall()
+    let x = s.split + 200.0
+    s.log.marks = group_marks([Ref { name: "topic-$i", remote: "origin", target: "z" } for i in 0..200u64])
+    s.log.spaces = [Space { name: "w$i" } for i in 0..200u64]
+    s.log.ops = [Op { id: "o$i", text: "new" } for i in 0..200u64]
+    go(mut s, .Marks(true))
+    roll(mut w, mut s, x, 500.0)
+    assert went(s.mark_list) == 80.0
+    go(mut s, .Marks(false))
+    go(mut s, .Spaces(true))
+    roll(mut w, mut s, x, 500.0)
+    assert went(s.space_list) == 80.0
+    go(mut s, .Spaces(false))
+    go(mut s, .Times(true))
+    roll(mut w, mut s, x, 500.0)
+    assert went(s.time_list) == 80.0
+    go(mut s, .Times(false))
+    go(mut s, .Ages(true))
+    s.take(Answer { seq: 0, got: .Ages { id: "i0", ages: [Age { id: "g$i", change: "c0", op: "snapshot", from: ["g${i + 1}"], parents: ["p"], at: "1" } for i in 0..100u64] } })
+    roll(mut w, mut s, x, TOP_H + 100.0)
+    assert went(s.age_list) == 80.0
+}
+
+test "the wheel scrolls both sides and the files side by side" {
+    let (s, _) = tall()
+    s.w = 1400.0
+    let names = std.text.join(["diff --git a/f$i b/f$i\n--- a/f$i\n+++ b/f$i\n@@ -1,1 +1,1 @@\n-a\n+b\n" for i in 0..100u64], "")
+    let lines = std.text.join(["+line $i" for i in 0..300u64], "\n")
+    let files = read_diff("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1,300 @@\n$lines\n$names")
+    s.diffs.clear()
+    s.diffing = "i0"
+    s.take(Answer { seq: 0, got: .Diff { id: "i0", files: files.clone(), cut: false } })
+    let w = ui.Scene.open<Msg>(16384, s.w, s.h)
+    w.prefer(.Instant)
+    go(mut s, .Beside)
+    s.take(Answer { seq: 0, got: .Whole { id: "i0", path: "a.txt", file: .Some(files[0].clone()) } })
+    assert s.shows_twin() && s.twin_side() > 0.0
+    for x in [s.twin_side() + 200.0, s.w - 200.0] {
+        s.scroll_twin(0.0)
+        roll(mut w, mut s, x, 400.0)
+        assert s.twin is .Some(t) && t.panes.at == 80.0
+    }
+    roll(mut w, mut s, 60.0, 400.0)
+    assert went(s.twin_list) == 80.0
+}
+
+test "the wheel scrolls conflicts, in panes and as a list" {
+    let l = log([("1", "a")])
+    l.changes[0].torn = true
+    let s = opened([("1", "a")])
+    s.log = move l
+    s.outbox.clear()
+    let w = ui.Scene.open<Msg>(16384, s.w, s.h)
+    w.prefer(.Instant)
+    go(mut s, .Solve)
+    let j = job(mut s)
+    let many = std.text.join(["line $i" for i in 0..300u64], "\n")
+    let clash = "<<<<<<< conflict 1 of 1\n+++++++ x 1 \"Left\"\n$many\n------- y 2 \"Base\"\nB\n+++++++ z 3 \"Right\"\nR\n>>>>>>> conflict 1 of 1 ends\n"
+    let f = Torn { path: "a.txt", pieces: read_torn(std.bytes.of_str("$clash$many\n")) }
+    show_torn(mut f)
+    s.take(Answer { seq: j.seq, got: .Torn { id: "a", files: [move f], more: 0 } })
+    assert s.panes is .Some(_)
+    for x in [100.0f32, s.w / 2.0, s.w - 150.0] {
+        s.scroll_panes(0.0)
+        roll(mut w, mut s, x, 400.0)
+        assert s.panes is .Some(p) && p.at == 80.0
+    }
+    go(mut s, .Flat)
+    assert s.panes is .None
+    let _ = s.solve_list.scroll_to(0)
+    roll(mut w, mut s, s.split + 200.0, 500.0)
+    assert went(s.solve_list) == 80.0
+}
