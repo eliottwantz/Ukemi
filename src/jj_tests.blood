@@ -436,3 +436,42 @@ test "a split takes the picked lines and files, and leaves the rest to the chang
         assert titled(side, "picked").parents == titled(side, "work").parents && titled(side, "work").parents == [titled(side, "base").id.clone()]
     }
 }
+
+test "absorbing sends each line to the change that last touched it, and shows only that" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        sample(at)?
+        let _ = jj(at, ["new", "description(substring:\"left\")", "-m", "middle"])?
+        std.sys.write_text("$at/m.txt", "m\n")?
+        let _ = jj(at, ["new"])?
+        // Your own look of a commit doesn't matter.
+        let _ = jj(at, ["config", "set", "--repo", "templates.commit_summary", "\"\\\"mine\\\"\""])?
+        std.sys.write_text("$at/a.txt", "one\nTWO!\n")?
+        std.sys.write_text("$at/m.txt", "m!\n")?
+        std.sys.write_text("$at/new.txt", "new\n")?
+        let before = log_of(at, "")
+        let work = titled(before, "")
+        assert work.here
+        let m = Move { from: work.clone(), onto: work.clone(), how: .Absorb }
+        let .Tried { log, op, on } = doing(at, .Try { args: move_args(m), revset: "" }) else { assert false; return }
+        assert log.into.len() == 2 && log.into.contains(titled(log, "left").id) && log.into.contains(titled(log, "middle").id)
+        assert !titled(log, "").empty && log_of(at, "").ops[0].id == on
+        // "middle" is also on top of a rewritten change, and that isn't shown.
+        for x in [("left", "a.txt"), ("middle", "m.txt")] {
+            let id = "${titled(before, x.0).id}..${titled(log, x.0).id}"
+            let .Diff { files, .. } = doing(at, .Diff { id: move id, op: op.clone() }) else { assert false; return }
+            assert files.len() == 1 && files[0].path == x.1 && files[0].adds == 1 && files[0].dels == 1
+        }
+        assert doing(at, .Act { args: move_args(m), on: on.clone() }) is .Did(_)
+        let done = log_of(at, "")
+        assert titled(done, "").change == work.change && std.sys.Fs.read_text("$at/a.txt")? == "one\nTWO!\n"
+        let .Diff { files: rest, .. } = doing(at, .Diff { id: titled(done, "").id.clone(), op: "" }) else { assert false; return }
+        assert rest.len() == 1 && rest[0].path == "new.txt"
+        // What's left has nowhere to go.
+        assert doing(at, .Try { args: move_args(m), revset: "" }) is .Failed(e) && e.starts_with("Nothing here can be absorbed")
+        assert doing(at, .Act { args: ["undo"], on: done.ops[0].id.clone() }) is .Did(_)
+        assert titled(log_of(at, ""), "left").id == titled(before, "left").id
+    }
+}

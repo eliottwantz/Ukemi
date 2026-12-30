@@ -23,6 +23,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] A graph of thousands of changes
 - [ ] A remote that wants a password, or an SSH host that isn't known yet: there's no terminal to answer in
 - [ ] Splitting a merge
+- [ ] Absorbing from a merge, or from a change in conflict
+- [ ] An absorb into changes that the revset leaves out: they count, but aren't in the graph
 - [ ] Splitting a change with a symlink, a submodule or a binary file
 - [ ] Splitting that leaves a conflict further up
 - [ ] More than three remotes that lack a bookmark, in a narrow window
@@ -30,6 +32,7 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 ## Known limits
 
 - A drag doesn't scroll the graph, so both changes must be in sight.
+- An absorb takes the whole change. To absorb only some lines, split them off first.
 - Dragging over lines to split them doesn't scroll the diff.
 - A change in conflict, or with a diff too large to show whole, can't be split.
 - A bookmark can't be dragged in the graph.

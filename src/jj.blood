@@ -73,6 +73,8 @@ pub struct Log {
     /// Every bookmark. Empty for a preview.
     pub marks: Vec<Mark> = []
     pub remotes: Vec<str> = []
+    /// The commits that took lines in, in the preview of an absorb.
+    pub into: Vec<str> = []
 }
 
 /// One entry of `jj op log`.
@@ -130,7 +132,8 @@ pub struct Job { pub seq: u64, pub at: str, pub what: What }
 pub enum What {
     /// Everything about the repository at `at`. An empty revset is your own default.
     Log { revset: str }
-    /// `op` is the preview it's in, or empty.
+    /// `op` is the preview it's in, or empty. An `id` such as `old..new` is what was added to a commit when it was
+    /// rewritten, without what changed under it.
     Diff { id: str, op: str }
     /// Changes the repository. If `on` isn't empty, only when that's still its last operation.
     Act { args: Vec<str>, on: str }
@@ -350,21 +353,37 @@ priv fn fetch(jj: Jj, at: str) -> Found needs { std.sys.Process } {
 /// because `jj op integrate` adds operations of its own, and then one undo isn't enough.
 pub fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process } {
     let on = match settle(jj, at) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
-    let op = match aside(jj, at, args) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
-    match move run_log(jj, at, revset, op) { .Ok(l) => .Tried { log: move l, op: move op, on: move on }, .Err(e) => .Failed(move e) }
+    let absorbs = args.len() > 0 && args[0] == "absorb"
+    let all = args.clone()
+    // It lists where the lines went in your own words for a commit, which could be anything.
+    if absorbs { all.push("--config=templates.commit_summary=\"commit_id\"") }
+    let (op, said) = match move aside(jj, at, all) { .Ok(o) => move o, .Err(e) => return .Failed(if absorbs && e == NOTHING { NO_HOME.clone() } else { move e }) }
+    match move run_log(jj, at, revset, op) { .Ok(l) => { l.into = read_into(said); .Tried { log: move l, op: move op, on: move on } }, .Err(e) => .Failed(move e) }
+}
+const NOTHING: str = "That changes nothing"
+const NO_HOME: str = "Nothing here can be absorbed: these lines don't belong to one earlier change that you can rewrite"
+
+/// The commits that `jj absorb` says it moved lines to.
+pub fn read_into(said: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let on = false
+    for l in said.lines() {
+        if l.starts_with("Absorbed changes into ") { on = true } else if on && l.starts_with("  ") { out.push(l.trim()) } else { on = false }
+    }
+    out
 }
 
-/// Runs a command beside the repository's history, and gives the operation that has its result.
-priv fn aside(jj: Jj, at: str, args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+/// Runs a command beside the repository's history, and gives the operation that has its result and what it said.
+priv fn aside(jj: Jj, at: str, args: Vec<str>) -> Result<(str, str), str> needs { std.sys.Process } {
     // Signing could ask you for a key, for commits nobody keeps.
     let all = args.clone()
     for a in ["--no-integrate-operation", "--ignore-working-copy", "--config=signing.behavior=\"drop\""] { all.push(a.clone()) }
     let said = match run_jj(jj, at, all) { .Ok(o) => o.err.clone(), .Err(e) => return .Err(plainer(e)) }
     let mark = "--no-integrate-operation was requested: "
-    let from = said.find(mark) ?? return .Err("That changes nothing")
+    let from = said.find(mark) ?? return .Err(NOTHING.clone())
     let op = said[from + mark.len()..].trim()
     let end = op.find("\n") ?? op.len()
-    .Ok(op[0..end].trim())
+    .Ok((op[0..end].trim(), move said))
 }
 
 priv fn plainer(e: str) -> str { if e.contains("expected 1 revisions (got 0)") { "That change isn't in the repository anymore" } else { e.clone() } }
@@ -373,7 +392,7 @@ priv fn plan(jj: Jj, at: str, args: Vec<str>, first: Vec<str>) -> Found needs { 
     let all: Vec<str> = ["git", "push", "--dry-run"]
     if !first.is_empty() {
         if settle(jj, at) is .Err(e) { return .Failed(e.clone()) }
-        match aside(jj, at, first) { .Ok(op) => all.push("--at-operation=$op"), .Err(e) => return .Failed(e.clone()) }
+        match aside(jj, at, first) { .Ok(o) => all.push("--at-operation=${o.0}"), .Err(e) => return .Failed(e.clone()) }
     }
     for a in args { all.push(a.clone()) }
     let said = match run_jj(jj, at, all) { .Ok(o) => o.err.clone(), .Err(e) => return .Failed(e.clone()) }
@@ -404,6 +423,8 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.
         .Log { revset } => match move run_log(jj, job.at, revset, "") { .Ok(l) => .Log(move l), .Err(e) => .Bad(move e) }
         .Diff { id, op } => {
             let args: Vec<str> = ["diff", "--git", "--revision=$id", "--ignore-working-copy"]
+            let two = id.split("..")
+            if two.len() == 2 { args = ["interdiff", "--git", "--from=${two[0]}", "--to=${two[1]}", "--ignore-working-copy"] }
             if !op.is_empty() { args.push("--at-operation=$op") }
             match run_jj(jj, job.at, args) {
                 .Ok(o) => .Diff { id: id.clone(), files: read_diff(o.out), cut: o.cut }

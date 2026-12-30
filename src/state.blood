@@ -72,6 +72,8 @@ pub enum Msg {
     CutSay(ui.FieldChange)
     CutTry
     CutDrop
+    /// Moves the change's lines into the earlier changes that last touched them.
+    Absorb
     /// A change is dragged from its row: it's at this place in the window.
     Drag { row: u64, x: f32, y: f32 }
     /// It's let go, or the drag was broken off.
@@ -93,6 +95,8 @@ pub enum Msg {
     Below
     Above
     Beside
+    /// Each line goes to the earlier change that last touched it. There's no change it's dropped on.
+    Absorb
 }
 
 @derive(Copy, Eq, Show) pub enum MarkOp { Pick, Show, Move, Push, PushTo, Rename, Track, Untrack, Delete }
@@ -119,6 +123,9 @@ pub struct Move {
     pub mended: u64 = 0
     pub gone: u64 = 0
     pub made: u64 = 0
+    /// How many changes took lines in, and whether some are left where they were.
+    pub into: u64 = 0
+    pub left: bool = false
 }
 
 /// What the strip above the bottom bar says or asks, when there's no preview.
@@ -313,9 +320,26 @@ pub fn State.reflow(mut s: State, top: bool) {
     s.heights = move heights
 }
 
+/// What the diff of a row is of: the commit, or only the lines it takes in when that's what you're previewing.
+priv fn State.diff_id(s: State, c: Change) -> str {
+    if !s.takes_in(c.id) { return c.id.clone() }
+    let was = ""
+    for r in s.real.changes { if r.change == c.change { if !was.is_empty() { return c.id.clone() }; was = r.id.clone() } }
+    if was.is_empty() { c.id.clone() } else { "$was..${c.id}" }
+}
+
+/// Whether a commit takes lines in, in the preview of an absorb.
+pub fn State.takes_in(s: State, id: str) -> bool { s.previews() && s.log.into.contains(id) }
+
+/// Whether the diff that's shown is only what the change takes in.
+pub fn State.shows_taken(s: State) -> bool { s.drawn.contains("..") }
+
+/// Whether what's picked has lines that could go to earlier changes.
+pub fn State.can_absorb(s: State) -> bool { if s.picked() is .Some(c) { s.can_write() && !c.empty } else { false } }
+
 /// Shows what's picked: its diff at once if it's kept, or asks for it.
 priv fn State.show(mut s: State) {
-    let id: str = if s.picked() is .Some(c) { c.id.clone() } else { "" }
+    let id: str = if s.picked() is .Some(c) { s.diff_id(c) } else { "" }
     if id != s.drawn { s.drawn = id.clone(); s.diff_error = ""; s.reflow(true) }
     if id.is_empty() || s.diff() is .Some(_) || !s.diffing.is_empty() || !s.diff_error.is_empty() { return }
     s.diffing = id.clone()
@@ -502,20 +526,25 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
         now.insert(c.change.clone())
         if ids.contains(c.id) { continue }
         fresh.insert(c.id.clone())
-        if was.get_cloned(c.change) is .None { next.made += 1; first = c.change.clone() } else { next.changed += 1 }
+        if was.get_cloned(c.change) is .None { next.made += 1; first = c.id.clone() } else { next.changed += 1 }
         let t = was.get(c.change) ?? false
         if c.torn && !t { next.torn += 1 }
         if !c.torn && t { next.mended += 1 }
     }
     for c in before.changes { if !now.contains(c.change) { next.gone += 1 } }
+    next.into = l.into.len()
+    for c in l.changes { if c.change == next.from.change { next.left = !c.empty } }
     let from = next.from.clone()
     let onto = next.onto.clone()
     s.fresh = move fresh
     s.real = move before
+    let cuts = next.cut is .Some(_)
     s.dropped = .Some(move next)
+    // What you want to see is the part that was split off, or the first change that takes something in.
+    if !cuts { first = ""; for c in l.changes { if l.into.contains(c.id) { first = c.id.clone(); break } } }
+    s.goal = first.clone()
     s.take_log(move l)
-    // The part that was split off is what you want to see.
-    if s.dropped is .Some(d) { if d.cut is .Some(_) { for i in 0..s.log.changes.len() { if s.log.changes[i].change == first { s.pick(i); return } } } }
+    if !first.is_empty() { return }
     let to = if s.find(from) is .Some(i) { i } else { s.find(onto) ?? s.at }
     s.pick(to)
 }
@@ -533,9 +562,10 @@ pub fn move_args(m: Move) -> Vec<str> {
     match m.how {
         .Branch => ["rebase", "--source=${m.from.rev()}", "--onto=${m.onto.rev()}"]
         .Alone => ["rebase", "--revisions=${m.from.rev()}", "--onto=${m.onto.rev()}"]
-        // Both descriptions stay, as in the text that `jj squash` would open an editor with.
         // Those are a `Cut`.
         .Below | .Above | .Beside => []
+        .Absorb => ["absorb", "--from=${m.from.rev()}"]
+        // Both descriptions stay, as in the text that `jj squash` would open an editor with.
         .Squash => ["squash", "--from=${m.from.rev()}", "--into=${m.onto.rev()}", "--message=${both(m.onto.text.trim(), m.from.text.trim())}"]
     }
 }
@@ -562,6 +592,7 @@ priv fn State.end_move(mut s: State) {
     if s.doing == Doing.Trying { s.seq += 1; s.doing = .Nothing }
     if shown {
         let real = std.mem.replace(mut s.real, Log {})
+        s.goal = from.id.clone()
         s.take_log(move real)
         if s.find(from) is .Some(i) { s.pick(i) }
     }
@@ -862,6 +893,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.mark_field.set("")
             s.remark()
             cmds.focus(if on { mark_field_id() } else { ui.Id.none() })
+        }
+        .Absorb => {
+            if !s.idle() || s.cuts() || !s.can_absorb() { return }
+            let c = s.log.changes[s.at].clone()
+            s.marking = false
+            s.dropped = .Some(Move { from: c.clone(), onto: c.clone(), how: .Absorb })
+            s.try_move()
         }
         .Cut => {
             if s.cuts() || !s.can_cut() { return }

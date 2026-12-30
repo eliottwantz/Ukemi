@@ -591,3 +591,45 @@ test "lines, hunks and files are picked by clicking them, and Escape forgets the
     listed(mut s, [("1", "a2"), ("2", "b")])
     assert !s.cutting && !s.note.is_empty()
 }
+
+test "an absorb starts with a key, shows what goes where, and leaves nothing behind after a no" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'a' } }, draw, on)
+    let j = job(mut s)
+    std.test.assert_eq("args", args_of(j), "absorb --from=exactly(change_id(c1), 1)")
+    let l = log([("1", "a2"), ("2", "b2"), ("3", "c2")])
+    l.into = ["c2"]
+    s.take(Answer { seq: j.seq, got: .Tried { log: l.clone(), op: "t", on: "op1" } })
+    show(mut w, s)
+    // The one that takes lines in is shown, with only those.
+    let d = job(mut s)
+    assert s.at == 2 && diff_of(d) == "c..c2" && s.shows_taken() && s.takes_in("c2") && !s.takes_in("b2")
+    s.take(Answer { seq: d.seq, got: a_diff("c..c2") })
+    assert s.diff() is .Some(_)
+    let m = plan_of(s)
+    assert m.into == 1 && m.left && m.sum().0 == "Into 1 change  ·  the rest stays where it is  ·  no new conflicts"
+    // The others are as in any preview.
+    go(mut s, .Pick(1))
+    assert diff_of(job(mut s)) == "b2" && !s.shows_taken()
+    s.diffing = ""
+    go(mut s, .Pick(2))
+    go(mut s, .No)
+    assert s.at == 0 && s.drawn == "a" && !s.takes_in("c2") && s.dropped is .None
+    // Applied, even as the same commit, the whole diff is read.
+    go(mut s, .Absorb)
+    let j2 = job(mut s)
+    s.take(Answer { seq: j2.seq, got: .Tried { log: move l, op: "t", on: "op1" } })
+    go(mut s, .Yes)
+    let y = job(mut s)
+    assert args_of(y).starts_with("absorb ")
+    s.take(Answer { seq: y.seq, got: .Did("") })
+    listed(mut s, [("1", "a2"), ("2", "b2"), ("3", "c2")])
+    assert s.at == 2 && s.drawn == "c2" && s.diff() is .None
+    // An empty change has nothing to give.
+    s.log.changes[2].empty = true
+    go(mut s, .Absorb)
+    assert s.outbox.is_empty() && s.dropped is .None
+}

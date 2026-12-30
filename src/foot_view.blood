@@ -14,9 +14,14 @@ pub fn Move.sum(m: Move) -> (str, u32) {
     if !m.why.is_empty() { return (m.why.replace("\n", " "), RED) }
     if m.op.is_empty() { return ("Working out a preview…", MUTED) }
     let bits: Vec<str> = []
-    if m.made > 0 { bits.push("${plural(m.made, "new change")}") }
-    bits.push("${plural(m.changed, "change")} rewritten")
-    if m.gone > 0 { bits.push("${plural(m.gone, "change")} gone") }
+    if m.how == How.Absorb {
+        bits.push("Into ${plural(m.into, "change")}")
+        bits.push(if m.left { "the rest stays where it is" } else { "nothing is left over" })
+    } else {
+        if m.made > 0 { bits.push("${plural(m.made, "new change")}") }
+        bits.push("${plural(m.changed, "change")} rewritten")
+        if m.gone > 0 { bits.push("${plural(m.gone, "change")} gone") }
+    }
     if m.mended > 0 { bits.push("${plural(m.mended, "conflict")} solved") }
     if m.torn > 0 { bits.push("${plural(m.torn, "new conflict")}") } else { bits.push("no new conflicts") }
     (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else { GREEN })
@@ -37,6 +42,7 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
                 mode(s, m, "beside", "Beside", .Beside, mut v)
                 return
             }
+            if m.how == How.Absorb { say(mut v, "to", "absorbed into the changes that last touched its lines", 12.5, ui.FACE_REGULAR, MUTED); return }
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
             v.space()

@@ -10,6 +10,9 @@ look like, conflicts included, and nothing happens until you apply it. Everythin
 Split a change by picking files, hunks or single lines of its diff. They become a new change below it, above it or
 beside it, and you see both before you apply it.
 
+Absorb the fixes you made on top into the changes they belong to: each line goes to the earlier change that last
+touched it. The preview marks those changes and shows only what each one takes in.
+
 The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
 the graph beside it.
 
@@ -40,6 +43,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `D` | Describe the change. `⌘Return` saves, `Esc` drops what you wrote. |
 | `N` | New change on top |
 | `S` | Split the change: pick what goes to a new one. `Return` in its description previews it, `Esc` stops. |
+| `A` | Absorb the change's lines into the earlier changes that last touched them |
 | `E` | Edit the change: it becomes the working copy |
 | `B` | Bookmarks. Type a name and `Return` puts it on the change; `Esc` closes the list. |
 | `⌘⌫` | Abandon the change |
@@ -60,6 +64,8 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - Splitting runs `jj split` with a small script as its diff editor, which writes the lines you picked. The change you split
   keeps its ID, description and bookmarks; what you picked is the new one. If the change was rewritten meanwhile,
   the split is refused and nothing changes.
+- Absorbing is `jj absorb`. Lines that don't clearly belong to one change that you can rewrite stay where they are. A
+  change without a description goes away when nothing is left in it.
 - Pushing one bookmark names it exactly, and tracks it if it's new. With several remotes you choose which one gets it first.
   A bookmark that was renamed or deleted stays on the
   remote until you push its deletion, so the list keeps it until then.

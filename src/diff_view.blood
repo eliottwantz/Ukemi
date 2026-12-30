@@ -146,6 +146,7 @@ priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
         push(mut v, "new", "New on top", false, .New)
         if s.can_write() {
             if s.can_cut() && !s.cuts() { push(mut v, "cut", "Split…", false, .Cut) }
+            if s.can_absorb() && !s.cuts() { push(mut v, "absorb", "Absorb…", false, .Absorb) }
             if !c.here { push(mut v, "edit", "Edit", false, .EditHere) }
             push(mut v, "abandon", "Abandon", false, .Abandon)
         }
@@ -163,6 +164,7 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
         v.row("who", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
             v.row("id", ui.Box { w: .Hug }) { mut v => say(mut v, "h", c.head, 12.0, ui.FACE_MONO, VIOLET); say(mut v, "r", c.rest, 12.0, ui.FACE_MONO, FAINT) }
             say(mut v, "c", c.id[0..std.num.min(c.id.len(), 8)].clone(), 12.0, ui.FACE_MONO, ACCENT)
+            if s.shows_taken() { chip(mut v, "taken", "Only what it takes in", GREEN) }
             if c.here { chip(mut v, "here", "Working copy", GREEN) }
             if c.fixed { chip(mut v, "fixed", "Immutable", MUTED) }
             if c.torn { chip(mut v, "torn", "Conflict", RED) }

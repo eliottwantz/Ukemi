@@ -59,7 +59,7 @@ priv const LANE_INKS: [u32; 7] = [0x5AA9E6, 0xE2A93B, 0x4CC38A, 0xB08CFA, 0xEE7F
 pub fn lane_ink(n: u64) -> u32 { LANE_INKS[n % 7] }
 pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
-pub fn State.split_fit(s: State, x: f32) -> f32 { std.num.clamp<f32>(x, 340.0, std.num.max<f32>(s.w - 460.0, 340.0)) }
+pub fn State.split_fit(s: State, x: f32) -> f32 { std.num.clamp<f32>(x, 340.0, std.num.max<f32>(s.w - 500.0, 340.0)) }
 /// The revset's error takes room from the graph.
 pub fn State.error_h(s: State) -> f32 {
     let said = s.said()
