@@ -1,0 +1,186 @@
+/// Rarer states of a repository, against the real `jj`: links, binary files, merges, conflicts, and joined operations.
+namespace ukemi
+
+priv fn plain(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Fs.make_dir_all(at)?
+    let _ = jj(at, ["git", "init"])?
+    for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.git-sign-on-push", "none()"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+}
+priv fn sh(at: str, script: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c = std.sys.command("/bin/sh")
+    for a in ["-ec", script.clone()] { std.sys.arg(mut c, a) }
+    c.cwd = at.clone()
+    let _ = std.sys.Process.run(c)?
+}
+/// Picks whole files of a change for a split, and gives what the app would run to do it.
+priv fn cut_of(at: str, title: str, paths: Vec<str>) -> Cut needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    let s = State {}
+    s.take(Answer { seq: 0, got: .Log(log_of(at, "")) })
+    for i in 0..s.log.changes.len() { if s.log.changes[i].title() == title { s.at = i } }
+    let id = s.log.changes[s.at].id.clone()
+    s.drawn = id.clone()
+    s.diffing = ""
+    let files: Vec<File> = if doing(at, .Diff { id: id.clone(), op: "" }) is .Diff { files, .. } { files.clone() } else { [] }
+    s.diffs = [Diff { id: move id, files: files.clone(), cut: false }]
+    go(mut s, .Cut)
+    for p in paths { let found = false; for i in 0..files.len() { if files[i].path == p { found = true; go(mut s, .CutFile(i)) } }; assert found }
+    std.test.assert_eq("trouble", s.cut_trouble(), "")
+    s.cut_say.set("picked")
+    s.cut()
+}
+priv fn done_as(at: str, what: What) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } { match doing(at, what) { .Did(_) => "ok", .Failed(e) => e.clone(), .Moved => "moved", _ => "other" } }
+priv fn names(at: str, title: str) -> str needs { std.sys.Process } { jj(at, ["diff", "--summary", "-r", "description(exact:${quoted_nl(title)})"]) ?? "?" }
+
+test "links, binary files and permissions are split off whole" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/r"
+        plain(at)?
+        sh(at, "echo a > a.txt; printf 'x\\0y' > x.bin; printf 'k\\0k' > keep.bin; echo run > run.sh; ln -s a.txt old-link; ln -s a.txt gone-link")?
+        let _ = jj(at, ["commit", "-m", "base"])?
+        sh(at, "echo b > a.txt; printf 'x\\0z' > x.bin; printf 'k\\0q' > keep.bin; chmod +x run.sh; rm old-link gone-link; ln -s run.sh old-link; ln -s x.bin new-link")?
+        let _ = jj(at, ["commit", "-m", "work"])?
+        let tree = jj(at, ["log", "--no-graph", "-r", "description(exact:\"work\\n\")", "-T", "commit_id"])?
+        let sets: Vec<Vec<str>> = [["x.bin", "new-link", "run.sh"], ["old-link", "gone-link", "a.txt"]]
+        for picked in sets {
+            let cut = cut_of(at, "work", picked)
+            std.test.assert_eq("split", done_as(at, .Cut { cut: move cut, how: .Below, revset: "", on: log_of(at, "").ops[0].id.clone() }), "ok")
+            let got = names(at, "picked")
+            for p in picked { assert got.contains(p) }
+            assert got.lines().len() == 3 && names(at, "work").lines().len() == 4
+            // Both together are what it was, links and permissions included.
+            assert jj(at, ["diff", "--git", "--from", tree.clone(), "--to", "description(exact:\"work\\n\")"])?.is_empty()
+            let _ = jj(at, ["undo"])?
+        }
+    }
+}
+
+test "a merge with edits of its own is split below, above and beside" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/r"
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        sh(at, "echo m > m.txt; echo n > n.txt")?
+        let before = log_of(at, "")
+        let both = titled(before, "both")
+        assert both.parents.len() == 2
+        for how in [How.Below, How.Above, How.Beside] {
+            let cut = cut_of(at, "both", ["m.txt"])
+            std.test.assert_eq("split", done_as(at, .Cut { cut: move cut, how, revset: "", on: log_of(at, "").ops[0].id.clone() }), "ok")
+            let l = log_of(at, "")
+            let (p, b) = (titled(l, "picked"), titled(l, "both"))
+            assert names(at, "picked") == "A m.txt" && names(at, "both") == "A n.txt" && b.change == both.change
+            match how { .Below => { assert p.parents == both.parents && b.parents == [p.id] }, .Above => { assert b.parents == both.parents && p.parents == [b.id] }, _ => {
+                // `jj` may list them in another order.
+                assert b.parents == both.parents && p.parents.len() == 2 && p.parents.contains(both.parents[0]) && p.parents.contains(both.parents[1])
+            } }
+            let _ = jj(at, ["undo"])?
+        }
+    }
+}
+
+test "absorbing from a merge or with a conflict works or says why, and counts what the graph leaves out" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, bad) = ("${t.path()}/r", "${t.path()}/bad")
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        std.sys.write_text("$at/a.txt", "one\nTWO!\n")?
+        std.sys.write_text("$at/b.txt", "b!\n")?
+        let c = titled(log_of(at, ""), "both")
+        let m = Move { from: c.clone(), onto: c.clone(), how: .Absorb }
+        let .Tried { log, .. } = doing(at, .Try { args: move_args(m), revset: "" }) else { std.test.assert_eq("merge", done_as(at, .Act { args: move_args(m), on: "" }), "ok"); return }
+        assert log.into.len() == 2
+        // Only the working copy is listed, and it still says into how many.
+        let .Tried { log: less, .. } = doing(at, .Try { args: move_args(m), revset: "@" }) else { assert false; return }
+        assert less.into.len() == 2 && less.changes.len() == 1
+        let s = State {}
+        s.take(Answer { seq: 0, got: .Log(log_of(at, "@")) })
+        s.outbox.clear()
+        s.diffing = ""
+        go(mut s, .Absorb)
+        s.take(Answer { seq: s.seq, got: .Tried { log: move less, op: "o", on: "n" } })
+        assert s.dropped is .Some(d) && d.sum().0.contains("Into 2 changes")
+
+        std.sys.Fs.make_dir_all(bad)?
+        clashing(bad)?
+        let r = titled(log_of(bad, ""), "right")
+        assert r.torn
+        let w = Move { from: r.clone(), onto: r.clone(), how: .Absorb }
+        match doing(bad, .Try { args: move_args(w), revset: "" }) { .Tried { log: l, .. } => { assert l.into.len() > 0 }, .Failed(e) => { assert e.starts_with("Nothing here can be absorbed") }, _ => { assert false } }
+    }
+}
+
+test "a moment with a conflict in the working copy comes back with it, and so do its versions" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/r"
+        std.sys.Fs.make_dir_all(at)?
+        clashing(at)?
+        let _ = jj(at, ["edit", "description(substring:\"right\")"])?
+        let then = log_of(at, "")
+        assert titled(then, "right").torn && titled(then, "right").here
+        let text = std.sys.Fs.read_text("$at/a.txt")?
+        let _ = jj(at, ["restore", "--from", "description(substring:\"left\")"])?
+        let _ = jj(at, ["describe", "-m", "settled"])?
+        let now = log_of(at, "")
+        assert !titled(now, "settled").torn
+        // The step that solved it, and the one that brought the conflict.
+        let ages = ages_of(at, titled(now, "settled").id)
+        for i in 0..ages.len() { if prior(ages, i) is .Some(p) { assert doing(at, .Diff { id: "$p..${ages[i].id}", op: "" }) is .Diff { .. } } }
+        let m = back(titled(now, "settled"), then.ops[0].clone())
+        let .Tried { log, on, .. } = doing(at, .Try { args: move_args(m), revset: "" }) else { assert false; return }
+        assert titled(log, "right").torn
+        std.test.assert_eq("restore", done_as(at, .Act { args: move_args(m), on: on.clone() }), "ok")
+        assert titled(log_of(at, ""), "right").id == titled(then, "right").id && std.sys.Fs.read_text("$at/a.txt")? == text
+        std.test.assert_eq("undo", act_on(at, ["undo"]), "ok")
+        assert titled(log_of(at, ""), "settled").id == titled(now, "settled").id
+        // A merge has versions too.
+        let _ = jj(at, ["new", "description(substring:\"left\")", "description(substring:\"base\")", "-m", "merged"])?
+        std.sys.write_text("$at/z.txt", "z\n")?
+        let l = log_of(at, "")
+        let of = ages_of(at, titled(l, "merged").id)
+        assert of.len() == 2 && of[0].files == 1 && of[0].adds == 1
+    }
+}
+
+test "the timeline goes to moments from other workspaces, and to before operations that were joined" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, side) = ("${t.path()}/r", "${t.path()}/side")
+        plain(at)?
+        let _ = jj(at, ["commit", "-m", "one"])?
+        let _ = jj(at, ["workspace", "add", "--name=side", side.clone()])?
+        let _ = jj(side, ["describe", "-m", "in side"])?
+        let start = log_of(at, "")
+        let op = start.ops[0].id.clone()
+        let _ = jj(at, ["describe", "-m", "here"])?
+        let _ = jj(at, ["--at-operation=$op", "bookmark", "create", "both", "-r", "@"])?
+        let now = log_of(at, "")
+        let joined = false
+        for o in now.ops { if o.text == "reconcile divergent operations" { joined = true } }
+        assert joined
+        let c = titled(now, "here")
+        assert !c.id.is_empty()
+        // Every one of them can be looked at, or says why not.
+        for o in now.ops {
+            match doing(at, .Try { args: move_args(back(c, o.clone())), revset: "" }) {
+                .Tried { log, .. } => { assert log.changes.len() > 0 }
+                .Failed(e) => { assert e == "That's how the repository is now" || e == "This workspace didn't exist yet" }
+                _ => { assert false }
+            }
+        }
+        std.test.assert_eq("back", done_as(at, .Act { args: move_args(back(c, start.ops[0].clone())), on: now.ops[0].id.clone() }), "ok")
+        let l = log_of(at, "")
+        std.test.assert_eq("as it was", ids_of(l), ids_of(start))
+        // That's one step, so it can be undone, unlike the joining.
+        std.test.assert_eq("undo", act_on(at, ["undo"]), "ok")
+        std.test.assert_eq("as it is", ids_of(log_of(at, "")), ids_of(now))
+    }
+}

@@ -16,7 +16,7 @@ priv fn log_of(at: str, revset: str) -> Log needs { std.sys.Process, std.sys.Env
 /// A repository with a side branch, a merge, a bookmark and an edited file.
 priv fn sample(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
     let _ = jj(at, ["git", "init", "--config=user.name=Test", "--config=user.email=test@example.com"])?
-    let set: Vec<(str, str)> = [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")]
+    let set: Vec<(str, str)> = [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.git-sign-on-push", "none()"), ("revsets.log", "all()")]
     for x in set { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
     std.sys.write_text("$at/a.txt", "one\ntwo\n")?
     let _ = jj(at, ["commit", "-m", "first \"quoted\" {\"a\": 1}\n\nWith a body."])?
@@ -202,6 +202,7 @@ test "a push says what it would send, sends it, and a fetch brings it to another
         let l = log_of(at, "")
         assert last(l).starts_with("push ")
         let _ = jj(t.path(), ["git", "clone", far, two.clone()])?
+        let _ = jj(two, ["config", "set", "--repo", "revsets.git-sign-on-push", "none()"])?
         let _ = jj(at, ["bookmark", "move", "base", "--to", "description(substring:\"left\")"])?
         assert doing(at, .Act { args: ["git", "push"], on: "" }) is .Did(_)
         assert doing(two, .Act { args: ["git", "fetch"], on: "" }) is .Did(_)
@@ -284,6 +285,7 @@ test "bookmarks are made, moved, pushed, renamed, deleted and tracked" {
 
         // The other clone doesn't follow a new bookmark until it's tracked.
         let _ = jj(t.path(), ["git", "clone", far, two.clone()])?
+        let _ = jj(two, ["config", "set", "--repo", "revsets.git-sign-on-push", "none()"])?
         std.test.assert_eq("create", act_on(at, ["bookmark", "create", quoted("feat/é-1"), "--revision=${titled(l, "left").rev()}"]), "ok")
         assert op_on(at, .Push, "feat/é-1@", "") is .Did(_)
         assert doing(two, .Act { args: ["git", "fetch"], on: "" }) is .Did(_)
@@ -369,7 +371,7 @@ test "a split takes the picked lines and files, and leaves the rest to the chang
         defer t.close()?
         let at = t.path()
         let _ = jj(at, ["git", "init"])?
-        for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+        for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.git-sign-on-push", "none()"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
         std.sys.write_text("$at/a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n")?
         std.sys.write_text("$at/gone.txt", "g1\ng2\n")?
         std.sys.write_text("$at/old.txt", "same\nsame\nsame\nsame\n")?
@@ -531,7 +533,7 @@ test "an earlier moment is shown as it would be, and restoring it takes one undo
 /// Two changes that disagree about a text, a deleted file and one that isn't text, and one on top.
 priv fn clashing(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
     let _ = jj(at, ["git", "init", "--config=user.name=Test", "--config=user.email=test@example.com"])?
-    for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+    for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.git-sign-on-push", "none()"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
     let odd = "$at/it's a \"dir\""
     std.sys.Fs.make_dir_all(odd)?
     std.sys.write_text("$at/a.txt", "one\n1\n2\n3\n4\n5\ntwo\n")?
@@ -633,7 +635,7 @@ test "three sides, Windows line ends and executable files are solved as they are
         defer t.close()?
         let at = t.path()
         let _ = jj(at, ["git", "init", "--config=user.name=Test", "--config=user.email=test@example.com"])?
-        for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+        for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.git-sign-on-push", "none()"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
         std.sys.write_text("$at/w.txt", "a\r\nred green blue pink\r\nc\r\n")?
         let _ = jj(at, ["commit", "-m", "base"])?
         for x in [("s1", "RED green blue pink"), ("s2", "red green BLUE pink"), ("s3", "red green blue PINK")] {

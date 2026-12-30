@@ -461,7 +461,7 @@ priv fn aside(jj: Jj, at: str, args: Vec<str>) -> Result<(str, str), str> needs 
     .Ok((op[0..end].trim(), move said))
 }
 
-priv fn plainer(e: str) -> str { if e.contains("expected 1 revisions (got 0)") { "That change isn't in the repository anymore" } else { e.clone() } }
+priv fn plainer(e: str) -> str { if e.starts_with("Cannot rebase ") && e.contains(" onto descendant ") { "It can't go onto a change that's on top of it and bring that along. “Move only this” can." } else if e.contains("expected 1 revisions (got 0)") { "That change isn't in the repository anymore" } else { e.clone() } }
 
 priv fn plan(jj: Jj, at: str, args: Vec<str>, first: Vec<str>) -> Found needs { std.sys.Process } {
     let all: Vec<str> = ["git", "push", "--dry-run"]

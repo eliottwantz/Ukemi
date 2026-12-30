@@ -58,6 +58,8 @@ pub struct File {
     pub note: str = ""
     /// A link or a submodule: it has a line, but that isn't text to take a part of.
     pub solid: bool = false
+    /// What it is besides plain text, or whether it became executable, when there's something to say.
+    pub sort: str = ""
     pub adds: u64 = 0
     pub dels: u64 = 0
     pub lines: Vec<Line> = []
@@ -466,6 +468,13 @@ priv fn header_path(l: str) -> str {
     diff_path(both[(both.len() + 1) / 2..].clone())
 }
 
+/// What the mode at the end of a header's line says about a file.
+priv fn mode_said(l: str, changed: bool) -> str {
+    if l.ends_with(" 120000") { "link" } else if l.ends_with(" 160000") { "submodule" }
+        else if l.ends_with(" 100755") { if changed { "now executable" } else { "executable" } }
+        else if changed { "no longer executable" } else { "" }
+}
+
 /// Every file in the output of `jj diff --git`.
 pub fn read_diff(diff: str) -> Vec<File> {
     let out: Vec<File> = []
@@ -484,7 +493,7 @@ pub fn read_diff(diff: str) -> Vec<File> {
             if l.starts_with("deleted file mode") { f.fate = .Deleted; f.note = "Empty file" }
             for m in [" mode 120000", " mode 160000"] { if l.ends_with(m) { f.solid = true } }
             if l.starts_with("index ") && (l.ends_with(" 120000") || l.ends_with(" 160000")) { f.solid = true }
-            if l.starts_with("old mode") { f.note = "Only the file's mode changed" }
+            if l.starts_with("new mode ") { f.sort = mode_said(l, true); f.note = "Only the file's mode changed" } else if l.starts_with("index ") || l.starts_with("new file mode ") || l.starts_with("deleted file mode ") { if f.sort.is_empty() { f.sort = mode_said(l, false) } }
             if l.starts_with("rename from ") { f.fate = .Renamed; f.note = "Renamed without changes"; f.was = diff_name(l[12..].clone()) }
             if l.starts_with("copy from ") { f.fate = .Copied; f.note = "Copied without changes"; f.was = diff_name(l[10..].clone()) }
             if l.starts_with("rename to ") { f.path = diff_name(l[10..].clone()) }
@@ -494,6 +503,7 @@ pub fn read_diff(diff: str) -> Vec<File> {
             if l.starts_with("Binary files ") { f.note = "Binary file" }
             i = end + 1
         }
+        if f.sort == "submodule" { f.note = "Another repository in a folder. Which commit it's at isn't shown." }
         out.push(move f)
         at = next + 1
     }

@@ -65,6 +65,8 @@ priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
             let (sum, color) = if s.doing == Doing.Trying { ("Looking back…", MUTED) } else { m.sum() }
             // It's no trouble that nothing is different.
             let text = if m.why.is_empty() && s.doing != Doing.Trying && s.pushed_since() { "$sum  ·  what you pushed stays on the remote" } else { sum }
+            let lost = m.why.is_empty() && s.doing != Doing.Trying && s.renamed_since()
+            if lost { text = "A workspace was renamed since, and jj would lose track of its folder  ·  $text"; color = AMBER }
             clipped(mut v, "s", if m.note.is_empty() { text } else { "${m.note}  $text" }, s.w - 330.0, 12.5, ui.FACE_MEDIUM, color)
             v.space()
             push(mut v, "no", "Back to now", false, .No)

@@ -17,7 +17,7 @@ priv fn space_row(s: State, i: u64, w: Space, mut v: ui.View<Msg>) {
                     if mine { chip(mut v, "on", "You're here", GREEN) }
                     clipped(mut v, "c", if w.text.is_empty() { w.change } else { w.text }, (room - 190.0) * 0.6 - 90.0, 12.0, ui.FACE_REGULAR, MUTED)
                 }
-                clipped(mut v, "s", if w.gone { if w.root.is_empty() { "Its folder isn't there" } else { "Its folder isn't there: ${w.root}" } } else { w.root }, room - 130.0, 11.5, ui.FACE_REGULAR, if w.gone { AMBER } else { FAINT })
+                clipped(mut v, "s", if w.gone { if w.root.is_empty() { "jj doesn't know where its folder is" } else { "Its folder isn't there: ${w.root}" } } else { w.root }, room - 130.0, 11.5, ui.FACE_REGULAR, if w.gone { AMBER } else { FAINT })
             }
             v.space()
             if !mine && !w.gone { does(mut v, "open", "Open", w, .Open) }

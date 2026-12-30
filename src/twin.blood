@@ -339,6 +339,27 @@ pub fn State.scroll_twin(mut s: State, to: f32) {
     s.twin = .Some(move next)
 }
 
+/// Goes to a place in the file, by how far down it is, and to the edit in sight that's closest to it.
+pub fn State.jump_twin(mut s: State, y: f32) {
+    let h = s.twin_h()
+    let place = if s.twin is .Some(t) { t.panes.total * y } else { return }
+    s.scroll_twin(place - h * 0.5)
+    let .Some(t) = std.mem.take(mut s.twin) else { return }
+    let next = move t
+    let (top, best): (f32, f32) = (0.0, h)
+    let found: Option<u64> = .None
+    for b in next.panes.blocks {
+        let end = top + b.tall()
+        if b.kin is .Edit(n) {
+            let off = std.num.max<f32>(std.num.max<f32>(top - place, place - end), 0.0)
+            if off < best && end > next.panes.at && top < next.panes.at + h { best = off; found = .Some(n) }
+        }
+        top = end
+    }
+    if found is .Some(n) { next.at = n }
+    s.twin = .Some(move next)
+}
+
 /// The lines of an edit, by their places in the diff.
 priv fn Twin.edit_spots(t: Twin, edit: u64) -> Vec<u64> {
     let out: Vec<u64> = []

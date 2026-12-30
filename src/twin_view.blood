@@ -131,8 +131,9 @@ priv fn twin_heads(s: State, f: File, mut v: ui.View<Msg>) {
         }
         v.row("b", ui.Box { w: .Fixed(w + GUT_W + MAP_W), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: GUT_W + PANE_PAD, right: 14.0 } }) { mut v =>
             say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "This version" } else if s.shows_ages() { "Newer" } else { "After" }, 11.5, ui.FACE_REGULAR, FAINT)
-            if f.fate is .Deleted { say(mut v, "p", "Deleted", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", shown_path(f.path), w - 230.0, 12.5, ui.FACE_SEMIBOLD, TEXT) }
+            if f.fate is .Deleted { say(mut v, "p", "Deleted", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", shown_path(f.path), w - (if !f.sort.is_empty() && w > 420.0 { 350.0 } else { 230.0 }), 12.5, ui.FACE_SEMIBOLD, TEXT) }
             counts(mut v, f.adds, f.dels)
+            if !f.sort.is_empty() && w > 420.0 { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }
             v.space()
             if s.twin is .Some(t) { if t.edits > 0 && t.path == f.path { say(mut v, "at", "${t.at + 1} of ${plural(t.edits, "edit")}", 11.5, ui.FACE_REGULAR, MUTED) } }
         }

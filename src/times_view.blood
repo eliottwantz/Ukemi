@@ -29,6 +29,13 @@ pub fn State.pushed_since(s: State) -> bool {
     false
 }
 
+/// Whether a workspace got another name after the moment you're at. Its folder keeps that name when you go back.
+pub fn State.renamed_since(s: State) -> bool {
+    let ops = s.ops()
+    for i in 0..s.time_at() { if ops[i].text.starts_with("Renamed workspace ") { return true } }
+    false
+}
+
 /// The next older operation, or the next newer one.
 pub fn State.step_time(mut s: State, down: bool) {
     let at = s.time_at()

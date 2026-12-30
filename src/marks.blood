@@ -54,6 +54,15 @@ pub fn Mark.unsent(m: Mark) -> bool {
 /// Whether any remote it tracks has it.
 pub fn Mark.sent(m: Mark) -> bool { for r in m.far { if r.present { return true } }; false }
 
+/// Why there's nothing to push. A push takes only what's between the remote and the working copy, and no bookmark
+/// that's new.
+pub fn State.unpushed_said(s: State) -> str {
+    let left: Vec<str> = []
+    for m in s.log.marks { if m.unsent() { left.push(m.name.clone()) } }
+    if left.is_empty() { return "Nothing to push" }
+    "Nothing to push from the working copy. Bookmarks has ${if left.len() == 1 { "one" } else { "${left.len()}" }} to push${if left.len() == 1 { ": ${left[0]}" } else { "" }}."
+}
+
 /// How it stands with its remotes, in words.
 pub fn Mark.stands(m: Mark) -> str {
     if m.place is .Gone { return "deleted here, still on ${m.remote}" }

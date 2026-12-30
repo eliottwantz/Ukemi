@@ -389,6 +389,8 @@ pub struct State {
     /// The changes there were before something made new ones. The next graph picks the lowest of those.
     pub known: Set<str> = Set.new()
     pub split: f32 = 540.0
+    /// The width you gave the graph. A narrow window can show less of it.
+    pub split_goal: f32 = 540.0
     pub grabbed: bool = false
     /// The versions of a change are shown: of which commit they are and of which change, the one you're at, what it's
     /// compared with, and the commit that `jj` is reading them for.
@@ -741,6 +743,20 @@ priv fn State.find(s: State, c: Change) -> Option<u64> {
     now
 }
 
+/// Whether the change in the row `i` is somewhere on top of the one in `row`. Rows have children before their parents.
+priv fn State.on_top(s: State, row: u64, i: u64) -> bool {
+    if i >= row { return false }
+    let from: Set<str> = Set.new()
+    from.insert(s.log.changes[i].id.clone())
+    for k in i..row {
+        let c = s.log.changes[k]
+        if !from.contains(c.id) { continue }
+        for p in c.near { from.insert(p.clone()) }
+        for p in c.reach { from.insert(p.clone()) }
+    }
+    from.contains(s.log.changes[row].id)
+}
+
 /// Whether a row of a preview isn't in the graph as it is.
 pub fn State.is_new(s: State, id: str) -> bool { s.previews() && s.fresh.contains(id) }
 
@@ -971,6 +987,8 @@ pub fn State.take(mut s: State, move a: Answer) {
                 let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), rift: m.rift.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
                 s.dropped = .Some(move next)
                 s.try_move()
+                // If you say no, the graph isn't what it was either.
+                s.again = true
                 return
             }
             s.asks = .Some(.Trouble("Something else happened in the repository first, so nothing was done.\nLook at what's there now, and try again."))
@@ -997,6 +1015,8 @@ pub fn State.take(mut s: State, move a: Answer) {
                     let real = std.mem.replace(mut s.real, Log {})
                     s.take_log(move real)
                 } else { s.dropped = .Some(move next) }
+                // It may have failed for what changed elsewhere, so if you say no, the graph is listed again.
+                s.again = true
             } else { s.asks = .Some(.Trouble(move why)); s.again = true }
             s.refit()
             s.next()
@@ -1039,7 +1059,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.doing = .Nothing
             // The dry run recorded your edits first.
             s.again = true
-            if lines.is_empty() { if why == "Nothing to push" { s.note = move why } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone(), first: s.push_first.clone() }) }
+            if lines.is_empty() { if why == "Nothing to push" { s.note = s.unpushed_said() } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone(), first: s.push_first.clone() }) }
             s.refit()
             s.next()
         }
@@ -1071,7 +1091,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if sized {
                 s.w = i.w
                 s.h = i.h
-                s.split = s.split_fit(s.split)
+                s.split = s.split_fit(s.split_goal)
                 s.relist()
                 s.reflow(false)
             }
@@ -1115,7 +1135,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Grab => s.grabbed = true
-        .Split(x) => { s.split = s.split_fit(x); s.reflow(false) }
+        .Split(x) => { s.split = s.split_fit(x); s.split_goal = s.split; s.reflow(false) }
         .Drop => s.grabbed = false
         .Describe => {
             if !s.can_write() || s.shows_solve() { return }
@@ -1176,6 +1196,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let on = s.last_op()
             let (snapshot, push): (bool, bool) = if next_undo(s.log.ops) is .Some(o) { (o.snapshot, o.text.starts_with("push ")) } else { return }
             if push { s.asks = .Some(.Trouble("The last thing you did was a push, and undoing that here doesn't take it back from the remote.\nIt would only leave bookmarks in conflict, so Ukemi doesn't.")); s.refit(); return }
+            // The name of a workspace is also in its folder, and undoing leaves it there. Then `jj` doesn't find the workspace anymore.
+            let named = if next_undo(s.log.ops) is .Some(o) { o.text.starts_with("Renamed workspace ") } else { false }
+            if named { s.asks = .Some(.Trouble("The last thing was renaming a workspace, and jj can't undo that without losing track of its folder.\nTo go back to the old name, rename it again in the list of workspaces.")); s.refit(); return }
             // `jj` can't undo that, since there are two ways back.
             let joined = if next_undo(s.log.ops) is .Some(o) { o.text == JOINED } else { false }
             if joined { s.asks = .Some(.Trouble("Before this, two things were done at the same time and jj joined them, so there isn't one step to go back to.\nThe timeline can: pick the moment you want and restore it.")); s.refit(); return }
@@ -1211,7 +1234,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !far { s.timing = false; s.pick(row); cmds.focus(ui.Id.none()); return }
             let i = to ?? return
             if !s.idle() || row >= s.log.changes.len() { return }
-            s.dropped = .Some(Move { from: s.log.changes[row].clone(), onto: s.log.changes[i].clone() })
+            // It can't go onto what's on top of it and bring that along.
+            let how: How = if s.on_top(row, i) { .Alone } else { .Branch }
+            s.dropped = .Some(Move { from: s.log.changes[row].clone(), onto: s.log.changes[i].clone(), how })
             s.try_move()
         }
         .How(how) => {
@@ -1305,7 +1330,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SolveBack => s.rechoose(true)
         .SolveAgain => s.rechoose(false)
         .WheelSolve(dy) => if s.panes is .Some(p) { let to = p.at + dy; s.scroll_panes(to) } else { let _ = s.solve_list.scroll_by(dy) }
-        .PaneJump(y) => if s.shows_twin() { if s.twin is .Some(t) { let to = t.panes.total * y - s.twin_h() * 0.5; s.scroll_twin(to) } } else if s.panes is .Some(p) { let to = p.total * y - s.panes_h() * 0.5; s.scroll_panes(to) }
+        .PaneJump(y) => if s.shows_twin() { s.jump_twin(y) } else if s.panes is .Some(p) { let to = p.total * y - s.panes_h() * 0.5; s.scroll_panes(to) }
         .Flat => { s.flat = !s.flat; s.resolve_rows(); s.reveal_clash() }
         .SolveFile(i) => s.go_file(i)
         .Focus { file, piece } => s.focus_clash(file, piece)

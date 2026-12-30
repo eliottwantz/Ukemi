@@ -106,6 +106,11 @@ test "a change opens side by side, goes from edit to edit and file to file, and 
     // At the end, both panes are.
     send(mut s, .WheelTwin(1.0e6))
     if s.twin is .Some(t) { for k in 0u64..2 { assert std.f32.abs(ui.engine.points(t.panes.lists[k].offset()) + s.twin_h() - t.panes.tops[k][t.panes.rows[k].len()]) < 1.0 } }
+    // A click on the map goes to the edit that's there.
+    send(mut s, .PaneJump(0.0))
+    assert s.twin is .Some(t) && t.at == 0
+    send(mut s, .PaneJump(1.0))
+    assert s.twin is .Some(t) && t.at == 1
     // What's picked here is what's picked in the diff.
     keyed(mut w, mut s, .Char { ch: 's' })
     assert s.cuts() && s.shows_twin()
@@ -270,4 +275,31 @@ test "text is found in the diff, and Return goes from one to the next" {
     assert s.seek.hits.len() == 2
     keyed(mut w, mut s, .Escape)
     assert s.seek_field.value.is_empty() && s.seek.hits.is_empty() && s.beside
+}
+
+test "a file says what it is, and its circle in the list picks it" {
+    let odd = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\nindex 1..2\n--- a/run.sh\n+++ b/run.sh\n@@ -1,1 +1,2 @@\n a\n+b\ndiff --git a/to b/to\nnew file mode 120000\nindex 0..1\n--- /dev/null\n+++ b/to\n@@ -0,0 +1,1 @@\n+a\ndiff --git a/mod b/mod\nindex 1..2 160000\n--- a/mod\n+++ b/mod\n@@ -1,1 +1,1 @@\n-x\n+y\ndiff --git a/off b/off\nold mode 100755\nnew mode 100644\ndiff --git a/t b/t\nindex 1..2 100644\n--- a/t\n+++ b/t\n@@ -1,1 +1,1 @@\n-x\n+y\n"
+    let files = read_diff(odd)
+    let told: str = ""
+    for f in files { told.push("${f.sort}|") }
+    std.test.assert_eq("sorts", told, "now executable|link|submodule|no longer executable||")
+    let s = State {}
+    send(mut s, .Open("/r"))
+    let c = Change { id: "a", change: "ca", head: "c", rest: "a", text: "One" }
+    s.take(Answer { seq: s.outbox[0].seq, got: .Log(Log { root: "/r", revset: "all()", knots: lay_graph([c.links()]), changes: [move c] }) })
+    s.take(Answer { seq: s.seq, got: .Diff { id: "a", files: move files, cut: false } })
+    send(mut s, .Cut)
+    assert s.cuts()
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    paint(mut w, s)
+    let (x, top) = (s.split + 25.0, 400.0f32)
+    // Below the buttons, the second file's circle is the first thing there that picks it.
+    let at = 170.0f32
+    while at < top && !s.picks[1][0] {
+        for m in 0..3 { w.input_with(mut s, if m == 0 { .Move { x, y: at } } else if m == 1 { .Down { x, y: at } } else { .Up { x, y: at } }, draw) { mut s, move m, move cmds => update(mut s, move m, mut cmds); cmds } }
+        paint(mut w, s)
+        at += 6.0
+    }
+    assert s.picks[1][0] && !s.picks[2][0]
 }

@@ -189,6 +189,44 @@ priv fn undone(ops: Vec<Op>) -> Op {
 }
 priv fn plan_of(s: State) -> Move { if s.dropped is .Some(m) { m.clone() } else { let c = change("", ""); Move { from: c.clone(), onto: c.clone() } } }
 
+test "after a refused apply, saying no lists what there is now" {
+    let s = opened([("1", "a"), ("2", "b")])
+    go(mut s, .Absorb)
+    let t = job(mut s)
+    s.take(Answer { seq: t.seq, got: .Tried { log: log([("1", "x"), ("2", "b")]), op: "p", on: "o" } })
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .Yes)
+    let y = job(mut s)
+    s.take(Answer { seq: y.seq, got: .Moved })
+    let again = job(mut s)
+    assert again.what is .Try { .. }
+    s.take(Answer { seq: again.seq, got: .Tried { log: log([("1", "x2"), ("2", "b")]), op: "p2", on: "o2" } })
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .No)
+    assert s.dropped is .None
+    let asked = false
+    for j in s.outbox { if j.what is .Log { .. } { asked = true } }
+    assert asked
+}
+
+test "a change dropped on one that's on top of it moves alone" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c"), ("4", "d")])
+    // "b" is beside the others.
+    s.log.changes[0].near = ["c"]
+    for x in [(3u64, 0u64, How.Alone), (3, 2, .Alone), (0, 3, .Branch), (1, 0, .Branch)] {
+        s.dropped = .None
+        s.doing = .Nothing
+        s.held = .None
+        let y = TOP_H + FILTER_H + ROW_H * (x.1.to_f32() + 0.5)
+        go(mut s, .Drag { row: x.0, x: 60.0, y: TOP_H + FILTER_H + ROW_H * (x.0.to_f32() + 0.5) })
+        go(mut s, .Drag { row: x.0, x: 60.0, y })
+        go(mut s, .LetGo { row: x.0, done: true })
+        assert s.dropped is .Some(m) && m.how == x.2
+    }
+}
+
 test "a description is a draft of its change until it's saved" {
     let s = opened([("1", "a"), ("2", "b")])
     go(mut s, .Describe)
@@ -573,8 +611,8 @@ test "lines, hunks and files are picked by clicking them, and Escape forgets the
     assert j2.what is .Cut { how, .. } && how == How.Above
     s.take(Answer { seq: j2.seq, got: .Failed("No") })
     go(mut s, .No)
-    s.outbox.clear()
-    s.diffing = ""
+    // The graph is listed again, and what was picked stays when the change is still the same.
+    listed(mut s, [("1", "a"), ("2", "b")])
     assert s.cuts() && s.cut_count().0 == 2 && s.log.changes[s.at].id == "a"
     // Another change is shown as usual, and they're there when you come back.
     go(mut s, .Pick(1))
@@ -939,4 +977,23 @@ test "three panes show both files and the result, and scroll so that a conflict 
     show(mut w, s)
     w.input_with(mut s, .Key { key: .Char { ch: 'v' } }, draw, on)
     assert s.panes is .Some(_) && solved(s) == (1, 1)
+}
+
+test "with nothing to push, a bookmark that has something to send is named" {
+    let s = State {}
+    std.test.assert_eq("none", s.unpushed_said(), "Nothing to push")
+    s.log.marks = [Mark { place: .Here, name: "main", far: [Ref { name: "main", remote: "origin", present: true, synced: true }] }, Mark { place: .Here, name: "topic" }]
+    assert s.unpushed_said().ends_with("Bookmarks has one to push: topic.")
+    s.log.marks[0].far[0].synced = false
+    assert s.unpushed_said().ends_with("Bookmarks has 2 to push.")
+}
+
+test "the graph gets its width back when a narrow window grows again" {
+    let s = opened([("1", "a")])
+    go(mut s, .Window(ui.WindowInfo { w: 1400.0, h: 800.0, focused: true }))
+    go(mut s, .Split(620.0))
+    go(mut s, .Window(ui.WindowInfo { w: 860.0, h: 800.0, focused: true }))
+    assert s.split < 400.0
+    go(mut s, .Window(ui.WindowInfo { w: 1400.0, h: 800.0, focused: true }))
+    assert s.split == 620.0
 }

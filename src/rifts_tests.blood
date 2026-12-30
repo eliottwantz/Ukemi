@@ -6,7 +6,7 @@ namespace ukemi
 priv fn torn_apart(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
     std.sys.Fs.make_dir_all(at)?
     let _ = jj(at, ["git", "init"])?
-    let set: Vec<(str, str)> = [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()"), ("snapshot.auto-update-stale", "false")]
+    let set: Vec<(str, str)> = [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.git-sign-on-push", "none()"), ("revsets.log", "all()"), ("snapshot.auto-update-stale", "false")]
     for x in set { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
     std.sys.write_text("$at/f.txt", "a\nb\nc\nd\ne\nf\n")?
     let _ = jj(at, ["commit", "-m", "base"])?
@@ -251,7 +251,7 @@ test "a version from a remote has no past here, and one that's immutable can onl
         let _ = jj(at, ["git", "push", "--bookmark=l", "--allow-new"]) ?? jj(at, ["git", "push", "--bookmark=l"])?
         // Someone else works on it too.
         let _ = jj(t.path(), ["git", "clone", far.clone(), other.clone()])?
-        for x in [("user.name", "Other"), ("user.email", "o@example.com"), ("signing.behavior", "drop")] { let _ = jj(other, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+        for x in [("user.name", "Other"), ("user.email", "o@example.com"), ("signing.behavior", "drop"), ("revsets.git-sign-on-push", "none()")] { let _ = jj(other, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
         let _ = jj(other, ["bookmark", "track", "l@origin"]) ?? ""
         let _ = jj(other, ["edit", "--ignore-immutable", "l"])?
         std.sys.write_text("$other/theirs.txt", "theirs\n")?

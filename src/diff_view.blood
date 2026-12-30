@@ -91,7 +91,13 @@ priv fn hunk_said(f: File, at: u64) -> str {
     // At the start of the file there's nothing above it.
     if first <= 1 && last == 0 { return "" }
     let gap = if first > last + 1 { "⋯ ${plural(first - last - 1, "line")}" } else { "⋯" }
-    if within.is_empty() { gap } else { "$gap   $within" }
+    // `jj` can name a line that's in the part itself, which says nothing about where it is.
+    let inside = false
+    for i in at + 1..f.lines.len() {
+        if f.lines[i].kind is .Hunk { break }
+        if f.lines[i].text.trim().starts_with(within) { inside = true }
+    }
+    if within.is_empty() || inside { gap } else { "$gap   $within" }
 }
 
 /// How much of something is picked, as a mark.
@@ -152,12 +158,14 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
             let f = d.files[i]
             let cuts = s.cuts()
             let (mark, color) = fate_mark(f.fate)
-            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(BG)), hover_bg: .Some(rgb(HOVER)) }) }) { mut v =>
-                if cuts { pick_mark(mut v, s.file_much(i)) }
+            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets { left: if cuts { 0.0 } else { 18.0 }, right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(BG)), hover_bg: .Some(rgb(HOVER)) }) }) { mut v =>
                 v.on_click(.Jump(i))
+                // The circle picks the file, and the rest of the row goes to it.
+                if cuts { v.row("cut", ui.Box { w: .Fixed(30.0), h: .Fill, align: .Center, pad: ui.Insets { left: 18.0 } }) { mut v => v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) } }
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
-                clipped(mut v, "p", file_name(f), w - 170.0, 12.5, ui.FACE_REGULAR, TEXT)
+                clipped(mut v, "p", file_name(f), w - 290.0, 12.5, ui.FACE_REGULAR, TEXT)
                 counts(mut v, f.adds, f.dels)
+                if !f.sort.is_empty() { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }
             }
         }
         .Head(i) => {
@@ -166,8 +174,9 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
             v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
                 if s.cuts() { v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) }
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
-                clipped(mut v, "p", file_name(f), w - 280.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
+                clipped(mut v, "p", file_name(f), w - 400.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
                 counts(mut v, f.adds, f.dels)
+                if !f.sort.is_empty() { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }
                 v.space()
                 if (s.dropped is .None || s.previews()) && s.draft() is .None { tiny(mut v, "twin", "Side by side", false, .TwinFile(i)) }
             }

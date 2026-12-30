@@ -235,6 +235,18 @@ test "the list of workspaces makes, renames, opens and removes them" {
     assert job(mut s).at == "/r-side" && s.root.is_empty()
 }
 
+test "undoing a new name would lose the workspace, so it isn't done and restoring past it warns" {
+    let s = spaced()
+    s.outbox.clear()
+    s.log.ops = [Op { id: "2", text: "Renamed workspace 'a' to 'side'", space: "a" }, Op { id: "1", text: "new" }, Op { id: "0", root: true }]
+    go(mut s, .Undo)
+    assert s.outbox.is_empty() && s.strip_lines()[1].contains("rename it again")
+    go(mut s, .No)
+    s.doing = .Nothing
+    go(mut s, .Visit("1"))
+    assert s.renamed_since()
+}
+
 test "many things that would be lost are cut short" {
     let said = leaving_said("a", "/a", ["f$i" for i in 0..9])
     assert said[1].ends_with("f5 and 3 more")

@@ -135,6 +135,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - Undo is `jj undo`. When it would take back edits to your files, Ukemi asks first. It doesn't undo a push.
   `jj` refuses to undo what was done in another workspace, so Ukemi says what it was and asks. Making a workspace is two
   operations, and one Undo takes back both. Its folder stays.
+  It can't undo renaming a workspace, because the name is also kept in its folder: rename it again instead.
 - Removing a workspace is `jj workspace remove`. Forgetting one leaves its folder alone.
 - When a workspace is updated while it has edits that weren't recorded, `jj` keeps those as another version of the same
   change. Ukemi says so when it happens.
