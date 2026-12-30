@@ -67,17 +67,17 @@ pub fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) 
     v.button_styled(key, label, v.style(st), move msg)
 }
 
-priv fn number(mut v: ui.View<Msg>, no: u64, strong: bool, kin: Kin, file: u64) {
+priv fn number(s: State, mut v: ui.View<Msg>, no: u64, strong: bool, kin: Kin, file: u64) {
     // The text beside it is there to be selected. This is what's pressed through accessibility.
-    if kin is .Clash(piece) { v.row("n", ui.Box { w: .Fixed(PANE_NUM_W - 10.0), h: .Fixed(CODE_H) }) { mut v => v.on_click(.Focus { file, piece }); number_text(mut v, no, strong) }; return }
-    number_text(mut v, no, strong)
+    if kin is .Clash(piece) { v.row("n", ui.Box { w: .Fixed(PANE_NUM_W - 10.0), h: .Fixed(s.line_h()) }) { mut v => v.on_click(.Focus { file, piece }); number_text(s, mut v, no, strong) }; return }
+    number_text(s, mut v, no, strong)
 }
-priv fn number_text(mut v: ui.View<Msg>, no: u64, strong: bool) {
-    let st = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(v, if strong { MUTED } else { 0x4C5560 })) })
-    v.text_box("no", if no > 0 { "$no" } else { "" }, .Fixed(PANE_NUM_W - 10.0), .Fixed(CODE_H), st)
+priv fn number_text(s: State, mut v: ui.View<Msg>, no: u64, strong: bool) {
+    let st = v.style(ui.Style { font: ui.Font.aligned(s.num_pt(), ui.FACE_MONO, .Right), color: .Some(rgb(v, if strong { MUTED } else { 0x4C5560 })) })
+    v.text_box("no", if no > 0 { "$no" } else { "" }, .Fixed(PANE_NUM_W - 10.0), .Fixed(s.line_h()), st)
 }
 
-priv fn pane_row(s: State, t: Solve, p: Panes, pane: u64, r: u64, cw: f32, mut v: ui.View<Msg>) {
+priv fn pane_row(s: State, t: Solve, p: Panes, pane: u64, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     let row = p.rows[pane][r]
     let kin = p.blocks[row.block].kin
     let look = hue(t, p.file, kin, pane)
@@ -99,33 +99,33 @@ priv fn pane_row(s: State, t: Solve, p: Panes, pane: u64, r: u64, cw: f32, mut v
     let at = if kin is .Clash(piece) { t.is_at(p.file, piece) } else { false }
     let ground = if look is .Some(h) { h.ground } else { BG }
     let base = if row.cell is .Side { side, .. } { pane == 1 && side == 1 && (if kin is .Clash(piece) { t.is_open(p.file, piece) } else { false }) } else { false }
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, ground)), clip_children: true }) }) { mut v =>
-        if pane > 0 { v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, if at && pane == 1 { ACCENT } else { ground })) }) }); number(mut v, row.no, look is .Some(_), kin, p.file); v.spacer("g", .Fixed(7.0), .Fill) } else { v.spacer("g", .Fixed(PANE_PAD), .Fill) }
+    v.row_ix(r, ui.Box { h: .Fixed(s.line_h()), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, ground)), clip_children: true }) }) { mut v =>
+        if pane > 0 { v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, if at && pane == 1 { ACCENT } else { ground })) }) }); number(s, mut v, row.no, look is .Some(_), kin, p.file); v.spacer("g", .Fixed(7.0), .Fill) } else { v.spacer("g", .Fixed(PANE_PAD), .Fill) }
         let acts = pane == 1 && row.top && kin is .Clash(_)
         let room = w - PANE_NUM_W - PANE_PAD
-        v.row("t", ui.Box { w: .Fixed(room), h: .Fixed(CODE_H), align: .Center, gap: if acts { 5.0 } else { 0.0 }, style: v.style(ui.Style { clip_children: true, opacity: if base && !acts { 0.55 } else { 1.0 } }) }) { mut v =>
+        v.row("t", ui.Box { w: .Fixed(room), h: .Fixed(s.line_h()), align: .Center, gap: if acts { 5.0 } else { 0.0 }, style: v.style(ui.Style { clip_children: true, opacity: if base && !acts { 0.55 } else { 1.0 } }) }) { mut v =>
             if acts { clash_acts(s, t, p, r, cw, mut v); return }
             if cell_line(t, p.file, row.cell) is .Some(l) { code_text(l, row.from, row.to, cw, if look is .Some(h) { h.mark } else { ground }, s.overs(.Merge, pane, r), mut v) }
         }
-        if pane == 0 { number(mut v, row.no, look is .Some(_), kin, p.file) }
+        if pane == 0 { number(s, mut v, row.no, look is .Some(_), kin, p.file) }
     }
 }
 
 /// The first row of a conflict in the middle. Only what both sides started from may be covered by a button.
-priv fn clash_acts(s: State, t: Solve, p: Panes, r: u64, cw: f32, mut v: ui.View<Msg>) {
+priv fn clash_acts(s: State, t: Solve, p: Panes, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     let row = p.rows[1][r]
     let .Clash(piece) = p.blocks[row.block].kin else { return }
     let file = p.file
     let open = t.is_open(file, piece)
     if cell_line(t, file, row.cell) is .Some(l) {
         let mark = if hue(t, file, .Clash(piece), 1) is .Some(h) { h.mark } else { BG }
-        v.row("code", ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { clip_children: true, opacity: if open { 0.55 } else { 1.0 } }) }) { mut v => code_text(l, row.from, row.to, cw, mark, s.overs(.Merge, 1, r), mut v) }
-    } else { v.row("none", ui.Box { h: .Fixed(CODE_H), align: .Center }) { mut v => say(mut v, "t", if open { "Nothing here before" } else if t.files[file].solved(t.choices[file]) is .None { "The file is deleted" } else { "Nothing" }, 11.0, ui.FACE_REGULAR, FAINT) } }
+        v.row("code", ui.Box { h: .Fixed(s.line_h()), style: v.style(ui.Style { clip_children: true, opacity: if open { 0.55 } else { 1.0 } }) }) { mut v => code_text(l, row.from, row.to, cw, mark, s.overs(.Merge, 1, r), mut v) }
+    } else { v.row("none", ui.Box { h: .Fixed(s.line_h()), align: .Center }) { mut v => say(mut v, "t", if open { "Nothing here before" } else if t.files[file].solved(t.choices[file]) is .None { "The file is deleted" } else { "Nothing" }, 11.0, ui.FACE_REGULAR, FAINT) } }
     if s.own is .Some(_) { return }
     if open && t.mix(file, piece) is .Some(_) { tiny(mut v, "mix", "Combine", true, .Mix { file, piece }) }
 }
 
-priv fn pane(s: State, t: Solve, p: Panes, k: u64, name: str, cw: f32, mut v: ui.View<Msg>) {
+priv fn pane(s: State, t: Solve, p: Panes, k: u64, name: str, cw: Grid, mut v: ui.View<Msg>) {
     v.col(name, ui.Box { w: .Fixed(s.pane_w()), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let at = p.lists[k].shown()
         v.list("list", ui.Box { h: .Fill }, at) { mut v => for r in at.first..std.num.min(at.end, p.rows[k].len()) { pane_row(s, t, p, k, r, cw, mut v) } }
@@ -159,7 +159,7 @@ priv fn gutter(s: State, t: Solve, p: Panes, left: bool, mut v: ui.View<Msg>) {
                 // Next to the side it takes. One that starts above the window keeps its button in sight.
                 let own = if left { b.y[0] } else { b.y[2] }
                 let off = if left { dk } else { dl }
-                let y = std.num.max<f32>(own.0 - off - 1.0, std.num.min<f32>(0.0, own.1 - off - CODE_H))
+                let y = std.num.max<f32>(own.0 - off - 1.0, std.num.min<f32>(0.0, own.1 - off - s.line_h()))
                 if y < used || y > h - 21.0 { continue }
                 v.spacer("s$i", .Fill, .Fixed(y - used))
                 used = y + 21.0
@@ -287,7 +287,7 @@ pub fn merge_side(s: State, p: Panes, mut v: ui.View<Msg>) {
         }
         files_row(s, t, p, mut v)
         pane_heads(s, t, p, mut v)
-        let cw = v.measure_text("0000000000", ui.Font.sized(12.0, ui.FACE_MONO)) / 10.0
+        let cw = s.grid(mut v)
         v.row("panes", ui.Box { h: .Fixed(s.panes_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             pane(s, t, p, 0, "left", cw, mut v)
             gutter(s, t, p, true, mut v)

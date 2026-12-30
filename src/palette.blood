@@ -1,0 +1,94 @@
+/// The command palette: everything you can do now, found by a few letters of its name.
+namespace ukemi
+
+pub struct Offer {
+    pub name: str
+    /// What kind of thing it is, when it's no command.
+    pub kind: str = ""
+    pub keys: str = ""
+    pub msg: Msg
+}
+
+/// How well letters fit a name, or `.None` if they aren't in it in that order. Starts of words count most.
+pub fn fits(name: str, part: str) -> Option<i64> {
+    let (n, p) = (name.lower(), part.trim().lower())
+    if p.is_empty() { return .Some(0) }
+    let at = n.find(p) ?? n.len()
+    // As one piece it's what you meant, all the more at the start of a word.
+    if at < n.len() { return .Some(1000 - at.to_i64() + (if at == 0 { 500 } else if n.byte(at - 1) == ' ' { 250 } else { 0 })) }
+    let (score, i, last): (i64, u64, u64) = (0, 0, 0)
+    for k in 0..p.len() {
+        let c = p.byte(k)
+        if c == ' ' { continue }
+        // A letter that starts a word is taken before one inside of one.
+        let found: Option<u64> = .None
+        if k > 0 && i < n.len() && n.byte(i) == c && i == last + 1 { found = .Some(i); score += 8 }
+        if found is .None { for j in i..n.len() { if n.byte(j) == c && (j == 0 || n.byte(j - 1) == ' ') { found = .Some(j); score += 10; break } } }
+        if found is .None { for j in i..n.len() { if n.byte(j) == c { found = .Some(j); score += 1; break } } }
+        last = found ?? return .None
+        i = last + 1
+    }
+    // A few letters spread over a long name aren't it.
+    if score < p.len().to_i64() * 4 { .None } else { .Some(score) }
+}
+
+const SHOWN_MOST: u64 = 60
+
+/// What the palette offers for what's typed, best first.
+pub fn State.choices(s: State) -> Vec<Offer> {
+    let part = s.pal_field.value.trim()
+    let all: Vec<(i64, Offer)> = []
+    // Before you type anything, what belongs where you are comes first, and what's about the app itself last.
+    let order: Vec<Deed> = [d.clone() for d in deeds() if !d.at.contains(.Always) && !d.at.contains(.Repo)]
+    for d in deeds() { if d.at.contains(.Repo) { order.push(d.clone()) } }
+    for d in deeds() { if d.at.contains(.Always) { order.push(d.clone()) } }
+    for d in order {
+        if !s.hears(d) || !s.can_do(d.id) { continue }
+        let f = fits(d.name, part) ?? continue
+        let ks = s.keys_of(d)
+        all.push((f + 100, Offer { name: d.name.clone(), keys: if ks.is_empty() { "" } else { chord_said(ks[0]) }, msg: s.deed_msg(d.id) }))
+    }
+    if part.is_empty() { return [c.1.clone() for c in all] }
+    for r in s.recent { if r != s.root { if fits(base_name(r), part) is .Some(f) { all.push((f, Offer { name: base_name(r), kind: "Repository", msg: .Open(r.clone()) })) } } }
+    if !s.root.is_empty() && !s.prefs_open && !s.shows_solve() && s.dropped is .None {
+        for m in s.log.marks { if m.place is .Gone { continue }; let name = if m.place is .Here { m.name.clone() } else { m.key() }; if fits(name, part) is .Some(f) { all.push((f, Offer { name, kind: "Bookmark", msg: .Mark { op: .Show, name: m.name.clone(), remote: m.remote.clone() } })) } }
+        let (low, n): (str, u64) = (part.lower(), 0)
+        for i in 0..s.log.changes.len() {
+            let c = s.log.changes[i]
+            let by_id = low.len() > 1 && (c.change.starts_with(low) || c.id.starts_with(low))
+            if !by_id && !(low.len() > 2 && c.title().lower().contains(low)) { continue }
+            // They're in the graph already, so they come after what isn't.
+            all.push((if by_id { 900 } else { 200 - n.to_i64() }, Offer { name: named(c), kind: "Change", msg: .Pick(i) }))
+            n += 1
+            if n == 30 { break }
+        }
+    }
+    let out: Vec<Offer> = []
+    while !all.is_empty() && out.len() < SHOWN_MOST {
+        let best: u64 = 0
+        for i in 1..all.len() { if all[i].0 > all[best].0 { best = i } }
+        let (_, c) = all.remove(best) ?? break
+        out.push(move c)
+    }
+    out
+}
+
+/// Opens it empty, or closes it.
+pub fn State.show_palette(mut s: State, on: bool) {
+    s.pal_open = on
+    s.pal_field.set("")
+    s.pal_at = 0
+    s.pal_top = 0
+}
+
+/// Goes to a line of it, and keeps that in sight.
+pub fn State.pal_go(mut s: State, i: u64) {
+    let n = s.choices().len()
+    if n == 0 { s.pal_at = 0; s.pal_top = 0; return }
+    s.pal_at = std.num.min(i, n - 1)
+    if s.pal_at < s.pal_top { s.pal_top = s.pal_at }
+    if s.pal_at >= s.pal_top + PAL_ROWS { s.pal_top = s.pal_at + 1 - PAL_ROWS }
+}
+
+/// What the line you're at does.
+pub fn State.pal_msg(s: State) -> Option<Msg> { let all = s.choices(); if s.pal_at < all.len() { .Some(all[s.pal_at].msg.clone()) } else { .None } }

@@ -18,11 +18,17 @@ priv fn top_bar(s: State, mut v: ui.View<Msg>) {
         if s.log.spaces.len() > 1 || s.real.spaces.len() > 1 { if s.space() is .Some(w) { chip(mut v, "space", "${w.name}@", GREEN) } }
         v.space()
         if s.doing == Doing.Listing || !s.diffing.is_empty() { say(mut v, "busy", "Working…", 12.0, ui.FACE_REGULAR, FAINT) }
+        if s.prefs_open { return }
         if s.can_seek() { seek_bar(s, mut v) }
         push(mut v, "refresh", "Refresh", false, .Refresh)
+        push(mut v, "commands", with_key(s, "Commands", "palette"), false, .Palette(true))
+        push(mut v, "prefs", "Settings", false, .Prefs(true))
         push(mut v, "all", "Repositories", false, .Leave)
     }
 }
+
+/// What a button says, with the key that does the same.
+priv fn with_key(s: State, label: str, id: str) -> str { let k = s.key_said(id); if k.is_empty() { label.clone() } else { "$label  $k" } }
 
 /// Finds text in the diff that's shown.
 priv fn seek_bar(s: State, mut v: ui.View<Msg>) {
@@ -34,7 +40,7 @@ priv fn seek_bar(s: State, mut v: ui.View<Msg>) {
             if n > 1 { tiny(mut v, "up", "↑", false, .StepHit { down: false }); tiny(mut v, "down", "↓", false, .StepHit { down: true }) }
         }
         let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if some { TEXT } else { FAINT })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
-        v.text_field("text", "Find in this ${if s.shows_twin() { "file" } else { "diff" }}  ⌘F", s.seek_field, ui.FieldSpec { w: .Fixed(190.0), h: .Fixed(27.0), style: st }) { move c => .SeekFor(move c) }
+        v.text_field("text", "Find in this ${if s.shows_twin() { "file" } else { "diff" }}${if s.key_said("find").is_empty() { "" } else { "  ${s.key_said("find")}" }}", s.seek_field, ui.FieldSpec { w: .Fixed(190.0), h: .Fixed(27.0), style: st }) { move c => .SeekFor(move c) }
         v.on_key(.Enter, ui.Mods {}, .StepHit { down: true })
         v.on_key(.Enter, ui.Mods { shift: true }, .StepHit { down: false })
         v.on_key(.Escape, ui.Mods {}, .EndSeek)
@@ -63,22 +69,12 @@ priv fn first_page(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             } }
-            v.row("colors", ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
-                say(mut v, "h", "Colors", 12.0, ui.FACE_MEDIUM, FAINT)
-                v.spacer("s", .Fixed(6.0), .Fill)
-                paint_button(s, mut v, "mac", "Like the Mac", .System)
-                paint_button(s, mut v, "light", "Light", .Light)
-                paint_button(s, mut v, "dark", "Dark", .Dark)
+            v.row("prefs", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+                push(mut v, "set", with_key(s, "Settings", "settings"), false, .Prefs(true))
+                push(mut v, "keys", "Keys", false, .PrefsKeys(true))
             }
         }
     }
-}
-
-priv fn paint_button(s: State, mut v: ui.View<Msg>, key: str, label: str, c: Colors) {
-    let on = s.colors == c
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
-    v.button_styled(key, label, v.style(st), .Paint(c))
-    if on { v.describe(ui.SELECTED, "") }
 }
 
 /// The line between the two sides. Its strip is wider than what's drawn, so that it's easy to grab. It has a
@@ -99,105 +95,39 @@ priv fn edge(s: State, mut v: ui.View<Msg>) {
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     mark_light(mut v, s.is_light())
-    let cmd = ui.Mods { cmd: true }
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), color: .Some(rgb(v, TEXT)) }) }) { mut v =>
-        v.key(.Char { ch: 'o' }, cmd, .Choose)
-        v.key(.Char { ch: 'l' }, ui.Mods { cmd: true, shift: true }, .Paint(s.flipped()))
         v.col("page", ui.Box { h: .Fill }) { mut v =>
+            hear_keys(s, mut v)
             top_bar(s, mut v)
+            if s.prefs_open { prefs_side(s, mut v); return }
             if s.root.is_empty() { first_page(s, mut v); return }
-            v.key(.Char { ch: 'r' }, cmd, .Refresh)
-            v.key(.Char { ch: 'f' }, cmd, .FocusSeek)
-            v.key(.Char { ch: 'g' }, cmd, .StepHit { down: true })
-            if s.sel is .Some(_) { v.key(.Char { ch: 'c' }, cmd, .CopyText) }
-            let up = ui.Mods { cmd: true, shift: true }
-            v.key(.Char { ch: 'g' }, up, .StepHit { down: false })
-            v.key(.Char { ch: 'f' }, up, .Fetch)
-            v.key(.Char { ch: 'p' }, up, .Push)
-            if !s.typing { letters(s, mut v) }
+            if !s.typing { fixed_keys(s, mut v) }
             v.row("sides", ui.Box { h: .Fill }) { mut v => if s.panes is .Some(p) && s.shows_solve() { merge_side(s, p, mut v); return }; if s.shows_twin() { twin_side(s, mut v); return }; log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_spaces() { spaces_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_solve() { solve_side(s, mut v) } else { change_side(s, mut v) } }
             foot(s, mut v)
         }
+        sheets(s, mut v)
     }
 }
 
-/// The shortcuts that would get in the way of writing.
-priv fn letters(s: State, mut v: ui.View<Msg>) {
+/// Yes and no, which are always the same keys, and the sides of a conflict by their number.
+priv fn fixed_keys(s: State, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
-    if s.shows_solve() && s.asks is .None { solve_keys(mut v); return }
-    if s.shows_twin() && s.asks is .None { twin_keys(s, mut v); return }
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
-    v.key(.Escape, none, .No)
-    // Return answers a question only when there's one, so it can still press what has the keyboard.
-    if s.dropped is .Some(_) || s.asks is .Some(_) { v.key(.Enter, none, .Yes) }
-    v.key(.Char { ch: 'd' }, none, .Describe)
-    v.key(.Char { ch: 's' }, none, .Cut)
-    v.key(.Char { ch: 'v' }, none, .Beside)
-    v.key(.Char { ch: 'a' }, none, .Absorb)
-    v.key(.Char { ch: 'r' }, none, .Solve)
-    v.key(.Char { ch: 'h' }, none, .Ages(!s.shows_ages()))
-    v.key(.Char { ch: 'x' }, none, .Rifts(!s.shows_rifts()))
-    age_keys(s, mut v)
-    v.key(.Char { ch: 'n' }, none, .New)
-    v.key(.Char { ch: 'b' }, none, .Marks(true))
-    v.key(.Char { ch: 'w' }, none, .Spaces(true))
-    v.key(.Char { ch: 't' }, none, .Times(!s.shows_times()))
-    v.key(.Char { ch: 'e' }, none, .EditHere)
-    v.key(.Backspace, ui.Mods { cmd: true }, .Abandon)
-    v.key(.Char { ch: '/' }, none, .FocusFilter)
-    v.key(.Char { ch: '@' }, none, .GoHere)
-    v.key(.Char { ch: '@' }, ui.Mods { shift: true }, .GoHere)
-    for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }
-    for k in [ui.KeyIn.Up, ui.KeyIn.Char { ch: 'k' }] { v.key(k, none, .Step { down: false }) }
-    v.key(.Space, none, .Page { down: true })
-    v.key(.Space, ui.Mods { shift: true }, .Page { down: false })
-}
-
-/// To an older version and a newer one, also side by side.
-priv fn age_keys(s: State, mut v: ui.View<Msg>) {
-    if !s.shows_ages() { return }
-    v.key(.Char { ch: '[' }, ui.Mods {}, .AgeStep { older: true })
-    v.key(.Char { ch: ']' }, ui.Mods {}, .AgeStep { older: false })
-}
-
-/// Those for a file side by side.
-priv fn twin_keys(s: State, mut v: ui.View<Msg>) {
-    let none = ui.Mods {}
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
-    // In a preview this goes back to its graph, and only then cancels it.
-    v.key(.Escape, none, if s.dropped is .Some(_) { .Beside } else { .No })
-    if s.dropped is .Some(_) { v.key(.Enter, none, .Yes) }
-    v.key(.Char { ch: 'v' }, none, .Beside)
-    v.key(.Char { ch: 's' }, none, .Cut)
-    age_keys(s, mut v)
-    v.key(.Left, none, .TwinStep { down: false })
-    v.key(.Right, none, .TwinStep { down: true })
-    for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }
-    for k in [ui.KeyIn.Up, ui.KeyIn.Char { ch: 'k' }] { v.key(k, none, .Step { down: false }) }
-    v.key(.Space, none, .Page { down: true })
-    v.key(.Space, ui.Mods { shift: true }, .Page { down: false })
-}
-
-/// Those for conflicts. Nothing here changes the repository, so that a slip of the finger can't either.
-priv fn solve_keys(mut v: ui.View<Msg>) {
-    let none = ui.Mods {}
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .SolveBack)
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .SolveAgain)
-    v.key(.Escape, none, .No)
-    v.key(.Enter, none, .SolveTry)
-    for n in 0u64..9 { v.key(.Char { ch: '1' + n.to_u32() }, none, .TakeNth(n)) }
-    v.key(.Char { ch: '0' }, none, .OpenHere)
-    v.key(.Char { ch: 'c' }, none, .MixHere)
-    v.key(.Char { ch: 'w' }, none, .WriteHere)
-    v.key(.Char { ch: 'o' }, none, .Bases)
-    v.key(.Char { ch: 'n' }, none, .NextOpen)
-    v.key(.Char { ch: 'v' }, none, .Flat)
-    v.key(.Left, none, .TakeNth(0))
-    v.key(.Right, none, .TakeNth(1))
-    for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }
-    for k in [ui.KeyIn.Up, ui.KeyIn.Char { ch: 'k' }] { v.key(k, none, .Step { down: false }) }
-    v.key(.Space, none, .Page { down: true })
-    v.key(.Space, ui.Mods { shift: true }, .Page { down: false })
+    match s.place() {
+        // Nothing here changes the repository, so that a slip of the finger can't either.
+        .Solve => {
+            v.key(.Escape, none, .No)
+            v.key(.Enter, none, .SolveTry)
+            for n in 0u64..9 { v.key(.Char { ch: '1' + n.to_u32() }, none, .TakeNth(n)) }
+        }
+        .Twin => {
+            // In a preview this goes back to its graph, and only then cancels it.
+            v.key(.Escape, none, if s.dropped is .Some(_) { .Beside } else { .No })
+            if s.dropped is .Some(_) { v.key(.Enter, none, .Yes) }
+        }
+        _ => {
+            v.key(.Escape, none, .No)
+            // Return answers a question only when there's one, so it can still press what has the keyboard.
+            if s.dropped is .Some(_) || s.asks is .Some(_) { v.key(.Enter, none, .Yes) }
+        }
+    }
 }

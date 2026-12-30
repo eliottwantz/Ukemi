@@ -53,16 +53,16 @@ priv fn told_twin(p: Panes, lines: Vec<Line>, side: u64) -> str {
 
 test "both sides of a diff have their own lines and numbers, and edits line up" {
     let f = read_diff(THREE_FILES)[0].clone()
-    let p = lay_twin(f.lines, false, 80, 300.0)
+    let p = lay_twin(f.lines, false, 80, 300.0, CODE_H)
     std.test.assert_eq("old", told_twin(p, f.lines, 0), "0 @@ -4,3 +4,4 @@|4 l4|~5 old five|6 l6|0 @@ -40,3 +41,2 @@|40 l40|~41 l41|42 l42|")
     std.test.assert_eq("new", told_twin(p, f.lines, 1), "0 @@ -4,3 +4,4 @@|4 l4|~5 new five|~6 more|7 l6|0 @@ -40,3 +41,2 @@|41 l40|42 l42|")
     // One line became two, and the words that changed are still found.
     assert f.lines[2].marks == [(0, 3)] && f.lines[3].marks == [(0, 3)] && f.lines[4].marks.is_empty()
-    let e = lay_twin([], true, 80, 300.0)
+    let e = lay_twin([], true, 80, 300.0, CODE_H)
     assert e.blocks.is_empty() && e.total == 0.0
     // A last line without an end says so on its own side.
     let g = read_diff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,1 +1,1 @@\n-x\n\\ No newline at end of file\n+x\n")[0].clone()
-    let q = lay_twin(g.lines, true, 80, 300.0)
+    let q = lay_twin(g.lines, true, 80, 300.0, CODE_H)
     assert q.rows[0].len() == 2 && q.rows[1].len() == 1 && q.blocks.len() == 1
 }
 
@@ -182,7 +182,7 @@ priv fn point(mut w: ui.Scene<Msg>, mut s: State, at: Vec<(f32, f32)>) {
 
 test "ribbons join the lines that became one another, and what moved leads to where it is" {
     let fs = read_diff(REWORKED)
-    let p = lay_twin(fs[0].lines, false, 80, 300.0)
+    let p = lay_twin(fs[0].lines, false, 80, 300.0, CODE_H)
     let kinds: Vec<str> = []
     for b in p.blocks { if b.kin is .Edit(n) { kinds.push("$n:${((b.y[0].1 - b.y[0].0) / CODE_H).to_u64()}>${((b.y[1].1 - b.y[1].0) / CODE_H).to_u64()}${match b.tint { .Plain => "", .Soft => " soft", .Moved => " moved" }}") } }
     // An `if` around two lines: its first line, the lines that only moved to the side, and its brace.

@@ -1,0 +1,76 @@
+/// What the menu bar lists, and what choosing something in it does.
+namespace ukemi
+
+/// The line of an item, split at its tabs, in one of the menus.
+priv fn bar_item(bar: str, menu: str, label: str) -> Vec<str> {
+    let inside = false
+    for l in bar.lines() {
+        let f: Vec<str> = [x.clone() for x in l.split("\t")]
+        if f[0] == "M" { inside = f[1] == menu }
+        if inside && f[0] == "I" && f[5] == label { return f }
+    }
+    []
+}
+/// Chooses an item, and gives what's done then.
+priv fn choose_item(mut s: State, menu: str, label: str) -> Option<Msg> {
+    let bar = s.write_bar()
+    let f = bar_item(bar, menu, label)
+    if f.is_empty() || f[1] == "-" { return .None }
+    let cmds = ui.Cmds.new<Msg>()
+    let i = (std.num.parse_i64(f[1]) ?? 0).to_u64()
+    s.run_bar(i, mut cmds)
+    if cmds.is_empty() { .None } else { .Some(s.bar[i].clone()) }
+}
+
+test "the menu bar has what can be done now, with your keys, and the rest in gray" {
+    let s = State {}
+    s.recent = ["/code/one", "/code/two\tthree"]
+    let first = s.write_bar()
+    assert bar_item(first, "File", "Open repository…")[1] != "-" && bar_item(first, "File", "one")[1] != "-"
+    // A tab in a name would end it.
+    assert bar_item(first, "File", "two three").len() == 6
+    assert bar_item(first, "View", "Command palette…")[1] != "-" && bar_item(first, "Repository", "Fetch")[1] == "-" && bar_item(first, "Change", "Describe…")[1] == "-" && bar_item(first, "Conflicts", "Combine both sides")[1] == "-"
+    assert first.starts_with("K\t44\t1\n")
+
+    let s = opened([("1", "a"), ("2", "b")])
+    let bar = s.write_bar()
+    let fetch = bar_item(bar, "Repository", "Fetch")
+    std.test.assert_eq("key", "${fetch[2]} ${fetch[3]}", "102 3")
+    assert bar_item(bar, "Go", "Next")[2] == "63233" && bar_item(bar, "Go", "Next")[1] != "-"
+    // It's the working copy already, and there's nothing to undo.
+    assert bar_item(bar, "Change", "Edit the change")[1] == "-" && bar_item(bar, "Repository", "Undo")[1] == "-"
+    go(mut s, .Pick(1))
+    let bar = s.write_bar()
+    assert bar_item(bar, "Change", "Edit the change")[1] != "-"
+    let .Some(d) = deed_of("fetch") else { assert false; return }
+    s.set_keys(d, ["opt+f5"])
+    let fetch = bar_item(s.write_bar(), "Repository", "Fetch")
+    assert fetch[2] == "63240" && fetch[3] == "4"
+}
+
+test "choosing in the menu bar does it, and shows what's on" {
+    let s = opened([("1", "a"), ("2", "b")])
+    go(mut s, .Pick(1))
+    assert choose_item(mut s, "Change", "Copy the commit ID") is .Some(.CopyThis(id)) && id == "b"
+    assert choose_item(mut s, "File", "Show in Finder") is .Some(.Finder)
+    let .Some(m) = choose_item(mut s, "View", "Bookmarks") else { assert false; return }
+    go(mut s, move m)
+    assert s.shows_marks() && bar_item(s.write_bar(), "View", "Bookmarks")[4] == "1"
+    let .Some(m) = choose_item(mut s, "View", "Bookmarks") else { assert false; return }
+    go(mut s, move m)
+    assert !s.shows_marks()
+    let .Some(m) = choose_item(mut s, "View", "Dark") else { assert false; return }
+    go(mut s, move m)
+    assert s.colors == Colors.Dark && bar_item(s.write_bar(), "View", "Dark")[4] == "1"
+    let .Some(m) = choose_item(mut s, "View", "Larger code") else { assert false; return }
+    go(mut s, move m)
+    assert s.prefs.text == 13
+    // The palette goes away, but a question waits for its answer.
+    go(mut s, .Palette(true))
+    assert choose_item(mut s, "Repository", "Fetch") is .Some(.Fetch) && !s.pal_open
+    s.push_open = true
+    assert choose_item(mut s, "Repository", "Fetch") is .None && bar_item(s.write_bar(), "File", "Open repository…")[1] == "-"
+    s.push_open = false
+    go(mut s, .ForgetAll)
+    assert s.recent.is_empty() && s.save_recent && bar_item(s.write_bar(), "File", "Clear menu")[1] == "-"
+}

@@ -400,6 +400,9 @@ pub fn shown_text(s: str) -> str {
     t
 }
 
+/// Shows lines that moved as ones that went and came.
+pub fn forget_moves(mut files: Vec<File>) { for f in mut files { for l in mut f.lines { l.twin = .None } } }
+
 /// A line of a diff, with how it's written when that isn't how it's shown.
 pub fn line_of(kind: LineKind, s: str, move spans: Vec<syntax.Span>, text: str) -> Line {
     Line { kind, text: text.clone(), spans: move spans, raw: if s != text && s.len() <= LONGEST { s.clone() } else { "" } }

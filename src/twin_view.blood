@@ -9,7 +9,7 @@ priv fn edit_hue(b: Block) -> Option<Hue> {
     .Some(if b.y[0].1 <= b.y[0].0 { USED } else if b.y[1].1 <= b.y[1].0 { OPEN } else { AUTO })
 }
 
-priv fn twin_row(s: State, t: Twin, side: u64, r: u64, cw: f32, mut v: ui.View<Msg>) {
+priv fn twin_row(s: State, t: Twin, side: u64, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     let row = t.panes.rows[side][r]
     let .Line(i) = row.cell else { return }
     let l = t.lines[i]
@@ -20,30 +20,30 @@ priv fn twin_row(s: State, t: Twin, side: u64, r: u64, cw: f32, mut v: ui.View<M
     // Only what's in the diff that's picked from can be.
     let pick: Option<(u64, bool)> = if s.cuts() && t.id == s.drawn && t.path == s.twin_path { if t.spots[i] is .Some(x) { if file < s.picks.len() { .Some((x, s.picks[file][x])) } else { .None } } else { .None } } else { .None }
     let mine = if pick is .Some(p) { p.1 } else { false }
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, ground)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
+    v.row_ix(r, ui.Box { h: .Fixed(s.line_h()), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, ground)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
         if pick is .Some(p) { v.on_click(.CutLine { file, line: p.0 }) }
-        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(v, if mine { ACCENT } else if look is .Some(_) { MUTED } else { 0x4C5560 })) })
+        let num = v.style(ui.Style { font: ui.Font.aligned(s.num_pt(), ui.FACE_MONO, .Right), color: .Some(rgb(v, if mine { ACCENT } else if look is .Some(_) { MUTED } else { 0x4C5560 })) })
         let dot = v.style(ui.Style { font: ui.Font.aligned(9.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(v, if mine { ACCENT } else { FAINT })) })
         let mark: str = if pick is .Some(p) { if row.from > 0 { "" } else if p.1 { "●" } else { "○" } } else { "" }
         let no: str = if row.no > 0 { "${row.no}" } else { "" }
         if side == 1 {
-            v.text_box("dot", mark, .Fixed(TWIN_DOT_W), .Fixed(CODE_H), dot)
-            v.text_box("no", no, .Fixed(PANE_NUM_W - 10.0), .Fixed(CODE_H), num)
+            v.text_box("dot", mark, .Fixed(TWIN_DOT_W), .Fixed(s.line_h()), dot)
+            v.text_box("no", no, .Fixed(PANE_NUM_W - 10.0), .Fixed(s.line_h()), num)
         }
         v.spacer("g", .Fixed(PANE_PAD), .Fill)
-        v.row("t", ui.Box { w: .Fixed(s.twin_w() - PANE_NUM_W - PANE_PAD - TWIN_DOT_W + 10.0), h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("t", ui.Box { w: .Fixed(s.twin_w() - PANE_NUM_W - PANE_PAD - TWIN_DOT_W + 10.0), h: .Fixed(s.line_h()), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if head || l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, row.from, row.to, cw, if look is .Some(h) { h.mark } else { ground }, s.overs(.Twin, side, r), mut v) }
             // Where the same code is, or was.
             if row.from == 0 && l.twin is .Some(_) { if s.diff() is .Some(d) { if t.spots[i] is .Some(x) { if t.path == s.twin_path && x < d.files[file].lines.len() && starts_move(d, file, x) { if moved_said(d, file, l) is .Some(m) { v.spacer("mg", .Fixed(10.0), .Fill); moved_button(mut v, m) } } } } }
         }
         if side == 0 {
-            v.text_box("no", no, .Fixed(PANE_NUM_W - 10.0), .Fixed(CODE_H), num)
-            v.text_box("dot", mark, .Fixed(TWIN_DOT_W), .Fixed(CODE_H), dot)
+            v.text_box("no", no, .Fixed(PANE_NUM_W - 10.0), .Fixed(s.line_h()), num)
+            v.text_box("dot", mark, .Fixed(TWIN_DOT_W), .Fixed(s.line_h()), dot)
         }
     }
 }
 
-priv fn twin_pane(s: State, t: Twin, side: u64, cw: f32, mut v: ui.View<Msg>) {
+priv fn twin_pane(s: State, t: Twin, side: u64, cw: Grid, mut v: ui.View<Msg>) {
     v.col(if side == 0 { "old" } else { "new" }, ui.Box { w: .Fixed(s.twin_w()), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let at = t.panes.lists[side].shown()
         v.list("list", ui.Box { h: .Fill }, at) { mut v => for r in at.first..std.num.min(at.end, t.panes.rows[side].len()) { twin_row(s, t, side, r, cw, mut v) } }
@@ -163,7 +163,7 @@ pub fn twin_side(s: State, mut v: ui.View<Msg>) {
                 twin_heads(s, f, mut v)
                 let .Some(t) = s.twin else { twin_note("Reading the file…", mut v); return }
                 if t.lines.is_empty() { twin_note(if f.note.is_empty() { "No lines changed" } else { f.note }, mut v); return }
-                let cw = v.measure_text("0000000000", ui.Font.sized(12.0, ui.FACE_MONO)) / 10.0
+                let cw = s.grid(mut v)
                 v.row("panes", ui.Box { h: .Fixed(s.twin_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                     twin_pane(s, t, 0, cw, mut v)
                     twin_gutter(s, t, mut v)

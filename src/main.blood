@@ -43,10 +43,22 @@ priv fn choose() -> Option<str> needs { ui.desktop.Host } {
 /// One message: what it needs from outside happens here, and the rest is `ukemi.update`.
 priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Msg>, host: u64, jobs: std.sync.Channel<ukemi.Job>, answers: std.sync.Channel<ukemi.Answer>, recent: str) needs { std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.WindowHost, ukemi.Mac } {
     s.now = now_s()
+    let was_tick = msg is .Tick
+    // Moving the pointer changes nothing in the menus.
+    let moves = msg is .Drag { .. } || msg is .DragMark { .. } || msg is .WheelLog(_) || msg is .WheelDiff(_) || msg is .WheelTwin(_) || msg is .Split(_) || msg is .CutDrag { .. } || msg is .SelMove { .. }
     match move msg {
         .Tick => loop {
             let .Ok(a) = answers.try_recv() else { break }
             s.take(move a)
+        }
+        .PalGo(i) => {
+            // What the palette does may need what's here, such as the clipboard.
+            if i is .Some(n) { s.pal_at = n }
+            let next = s.pal_msg() ?? return
+            s.show_palette(false)
+            cmds.focus(ui.Id.none())
+            step(mut s, move next, mut cmds, host, jobs, answers, recent)
+            return
         }
         .Choose => if choose() is .Some(p) { ukemi.update(mut s, .Open(p.clone()), mut cmds) }
         .Paste => if ui.engine.host_clipboard_read(host) is .Some(t) { ukemi.update(mut s, .Write(.Insert(t.replace("\r\n", "\n"))), mut cmds) }
@@ -55,12 +67,25 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
             if !text.is_empty() && ui.engine.host_clipboard_write(host, text) && cut { ukemi.update(mut s, .Write(.Backspace), mut cmds) }
         }
         .CopyText => { let text = s.selected_text(); if !text.is_empty() { let _ = ui.engine.host_clipboard_write(host, text) } }
-        .MacLook => { ukemi.Mac.look_drain(); s.mac_light = ukemi.Mac.look_light() == 1 }
+        .MacLook => {
+            ukemi.Mac.look_drain()
+            s.mac_light = ukemi.Mac.look_light() == 1
+            let n = ukemi.Mac.chosen()
+            if n >= 0 { s.run_bar(n.to_u64(), mut cmds) }
+        }
+        .CopyThis(text) => if !text.is_empty() && ui.engine.host_clipboard_write(host, text) { s.note = "Copied ${text}" }
+        .Browse(url) => ui.desktop.open_url(url) ?? { s.note = "Couldn't open $url" }
+        .Finder => ui.desktop.reveal_file(s.root) ?? { s.note = "Couldn't show ${s.root}" }
         other => ukemi.update(mut s, move other, mut cmds)
     }
+    if was_tick { s.wake() }
     let out = std.mem.take(mut s.outbox)
     for j in move out { let _ = jobs.send(move j) }
-    save_colors(mut s, recent)
+    save_prefs(mut s, recent)
+    if !recent.is_empty() && !moves && ukemi.Mac.menu_open() == 0 {
+        let bar = s.write_bar()
+        if bar != s.bar_text { ukemi.Mac.menus(std.bytes.of_str(bar)); s.bar_text = move bar }
+    }
     if s.save_recent {
         s.save_recent = false
         if !recent.is_empty() {
@@ -69,12 +94,12 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
     }
 }
 
-/// Remembers which colors you chose.
-priv fn save_colors(mut s: ukemi.State, recent: str) needs { std.sys.Fs } {
-    if !s.save_colors { return }
-    s.save_colors = false
+/// Remembers what you chose.
+priv fn save_prefs(mut s: ukemi.State, recent: str) needs { std.sys.Fs } {
+    if !s.save_prefs { return }
+    s.save_prefs = false
     if recent.is_empty() { return }
-    try { std.sys.Fs.make_dir_all(std.path.parent(recent)?)?; std.sys.write_text(settings_path(recent), std.json.encode(ukemi.Settings { colors: s.colors.id() }))? } catch { std.sys.IoError { .. } | std.NotFound { .. } => s.note = "Couldn't save which colors you chose" }
+    try { std.sys.Fs.make_dir_all(std.path.parent(recent)?)?; std.sys.write_text(settings_path(recent), std.json.encode(ukemi.Settings { colors: s.colors.id(), ..s.prefs.clone() }))? } catch { std.sys.IoError { .. } | std.NotFound { .. } => s.note = "Couldn't save your settings" }
 }
 
 /// What `--shots` does before each picture, and the picture's name.
@@ -116,7 +141,7 @@ pub fn main() -> u8 {
         let looks = if shots.is_empty() { ukemi.Mac.look_start() } else { -1 }
         if looks >= 0 { s.mac_light = ukemi.Mac.look_light() == 1 }
         if bright { s.colors = .Light }
-        if !recent.is_empty() { s.colors = ukemi.Colors.of((std.json.decode<ukemi.Settings>(std.sys.Fs.read_text(settings_path(recent)) ?? "{}") ?? ukemi.Settings {}).colors) }
+        if !recent.is_empty() { s.prefs = std.json.decode<ukemi.Settings>(std.sys.Fs.read_text(settings_path(recent)) ?? "{}") ?? ukemi.Settings {}; s.colors = ukemi.Colors.of(s.prefs.colors) }
         if !recent.is_empty() { s.recent = std.json.decode<Vec<str>>(std.sys.Fs.read_text(recent) ?? "[]") ?? [] }
         let jj = ukemi.Jj.at(ukemi.find_jj())
         jj.ask_through(std.sys.Process.self_path() ?? "")
@@ -126,6 +151,7 @@ pub fn main() -> u8 {
             // A slow diff doesn't hold up the graph.
             let w1 = fork { work(jj, jobs, answers) }
             let w2 = fork { work(jj, jobs, answers) }
+            if start.is_empty() && s.prefs.reopen && s.recent.len() > 0 { start = s.recent[0].clone() }
             if !start.is_empty() {
                 let early = ui.Cmds.new<ukemi.Msg>()
                 step(mut s, .Open(start.clone()), mut early, 0, jobs, answers, recent)
@@ -144,7 +170,7 @@ pub fn main() -> u8 {
                     if looks >= 0 { sh.fd(looks, .MacLook) }
                     sh.on_change { info => .Window(info) }
                     // Looks for answers often while there's one to come, and otherwise only moves the clock.
-                    if s.is_busy() || !shots.is_empty() { sh.every("busy", std.time.millis(16), .Tick) } else { sh.every("idle", std.time.seconds(30), .Tick) }
+                    if s.is_busy() || s.drags() || !shots.is_empty() { sh.every("busy", std.time.millis(16), .Tick) } else { sh.every("idle", std.time.seconds(30), .Tick) }
                 },
                 { _w, s, mut v => ukemi.draw(s, mut v) },
                 { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) },

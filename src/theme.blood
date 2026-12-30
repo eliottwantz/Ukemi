@@ -4,19 +4,21 @@ namespace ukemi
 
 /// The parts of macOS the app calls by itself, in `mac/ukemi_mac.m`.
 pub extern service Mac {
-    /// Something to read there means that the Mac turned light or dark.
+    /// Something to read there means that the Mac turned light or dark, or that you chose something in the menu bar.
     fn look_start() -> i32 = "uk_look_start"
     fn look_drain() = "uk_look_drain"
     fn look_light() -> u32 = "uk_look_light"
+    /// The menus as `State.write_bar` writes them, and the item that was chosen since the last time, or -1.
+    fn menus(text: [u8]) = "uk_menus"
+    /// 1 while one of them is open. They stay as they are until it closes, and then there's something to read.
+    fn menu_open() -> u32 = "uk_menu_open"
+    fn chosen() -> i32 = "uk_chosen"
 }
 
 /// What the window follows: the Mac's own setting, or yours.
 @derive(Copy, Eq, Show) pub enum Colors { System, Light, Dark }
 pub fn Colors.id(l: Colors) -> str { match l { .System => "", .Light => "light", .Dark => "dark" } }
 pub fn Colors.of(id: str) -> Colors { match id { "light" => .Light, "dark" => .Dark, _ => .System } }
-
-/// What's kept between two times you open the app, besides the list of repositories.
-@derive(std.Json) pub struct Settings { pub colors: str = "" }
 
 pub fn State.is_light(s: State) -> bool { match s.colors { .System => s.mac_light, .Light => true, .Dark => false } }
 

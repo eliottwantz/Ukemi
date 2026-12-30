@@ -51,7 +51,7 @@ test "the window is as light as the Mac, until you choose" {
     assert s.is_light() && s.flipped() == .Dark
     let other = s.flipped()
     update(mut s, .Paint(other), mut c)
-    assert !s.is_light() && s.save_colors && s.flipped() == .System
+    assert !s.is_light() && s.save_prefs && s.flipped() == .System
     let sh = ui.FakeShell {}
     let w = ui.Scene.open<Msg>(8192, 1320.0, 840.0)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, mut v); assert !in_light(v) && rgb(v, BG) == ui.Color.from_rgb(BG, 1.0) })

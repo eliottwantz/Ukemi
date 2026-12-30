@@ -49,7 +49,8 @@ pub struct Own { pub file: u64, pub piece: u64, pub text: Edit, pub top: f32 = 0
 /// Lines around a conflict that are shown.
 const AROUND: u64 = 3
 
-pub fn Sow.h(r: Sow) -> f32 {
+/// `line` is how high a line of code is.
+pub fn Sow.h(r: Sow, line: f32) -> f32 {
     match r {
         .Head(_) => HEAD_H
         .Whole(_) => 40.0
@@ -58,7 +59,7 @@ pub fn Sow.h(r: Sow) -> f32 {
         .Clash { .. } => 38.0
         .Side { .. } => 32.0
         .Result { .. } => 28.0
-        .Bare { .. } | .Text { .. } | .OwnText { .. } | .Taken { .. } | .Same { .. } => CODE_H
+        .Bare { .. } | .Text { .. } | .OwnText { .. } | .Taken { .. } | .Same { .. } => line
         .Gap => GAP_H
     }
 }
@@ -240,7 +241,7 @@ pub fn State.reveal_clash(mut s: State) {
         if r is .Head(_) { head = top }
         // Above a file's first conflict is what goes for the whole file.
         if r is .Clash { file, piece, n } { if v.is_at(file, piece) { let to = if n == 1 && top - head < 160.0 { head } else { top - HEAD_H }; let _ = s.solve_list.scroll_to(ui.engine.units(std.num.max<f32>(to, 0.0))); return } }
-        top += r.h()
+        top += r.h(s.line_h())
     }
 }
 
@@ -462,8 +463,8 @@ pub fn State.resolve_rows(mut s: State) {
             rows.push(.Gap)
         }
     }
-    let heights: Vec<i64> = [ui.engine.units(r.h()) for r in rows]
-    s.solve_list = ui.VList.from(rows.len(), 0, heights, [r is .Head(_) for r in rows], s.solve_h(), CODE_H * 12.0)
+    let heights: Vec<i64> = [ui.engine.units(r.h(s.line_h())) for r in rows]
+    s.solve_list = ui.VList.from(rows.len(), 0, heights, [r is .Head(_) for r in rows], s.solve_h(), s.line_h() * 12.0)
     let _ = s.solve_list.scroll_to(keep)
     s.solve_rows = move rows
 }

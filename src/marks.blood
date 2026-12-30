@@ -235,7 +235,16 @@ pub fn State.remark(mut s: State) {
 /// Goes to a commit. If it isn't listed it joins what is. The field says so, and emptying that goes back.
 pub fn State.show_commit(mut s: State, id: str) {
     for i in 0..s.log.changes.len() { if s.log.changes[i].id == id { s.pick(i); return } }
+    if !s.log.more { s.join_commit(id); return }
+    // It may be among those that aren't listed yet, and then the list goes on to there.
+    s.hunt = id.clone()
+    let root = s.root.clone()
+    s.ask(root)
+}
+pub fn State.join_commit(mut s: State, id: str) {
+    if s.asked.ends_with("commit_id($id)") { s.note = "That commit isn't in the repository anymore"; return }
     s.goal = id.clone()
+    s.hunt = id.clone()
     s.asked = "(${s.log.revset}) | commit_id($id)"
     let revset = s.asked.clone()
     s.field.set(revset)
@@ -246,9 +255,11 @@ pub fn State.show_commit(mut s: State, id: str) {
 /// Works out a push of only this, or of what `jj` pushes by itself.
 /// `first` is what `jj` needs before it can.
 pub fn State.plan_push(mut s: State, move args: Vec<str>, move first: Vec<str>) {
+    s.push_none = ""
     s.pushing = args.clone()
     s.push_first = first.clone()
     s.run(.Plan { args: move args, first: move first }, .Planning, "Looking at what a push would send…")
+    s.push_open = true
 }
 
 pub fn State.on_mark(mut s: State, op: MarkOp, name: str, remote: str, mut cmds: ui.Cmds<Msg>) {
@@ -298,3 +309,6 @@ pub fn State.on_mark(mut s: State, op: MarkOp, name: str, remote: str, mut cmds:
         .Pick | .Show | .PushTo => {}
     }
 }
+
+/// The remote that a line such as `Changes to push to origin:` names.
+pub fn push_to_of(line: str) -> str { line.replace("Changes to push to ", "").replace(":", "") }

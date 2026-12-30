@@ -66,7 +66,7 @@ priv fn row_down(tops: Vec<f32>, y: f32) -> u64 {
 
 /// Where a point of an area is: its pane, its row, and the column of its text. `stay` keeps it in that pane,
 /// for a pointer that's dragged out of it.
-pub fn State.spot_at(s: State, area: Area, x: f32, y: f32, cw: f32, stay: Option<u64>) -> Option<(u64, u64, u64)> {
+pub fn State.spot_at(s: State, area: Area, x: f32, y: f32, cw: Grid, stay: Option<u64>) -> Option<(u64, u64, u64)> {
     let (pane, left, tops, off): (u64, f32, Vec<f32>, f32) = match area {
         .Flat => {
             let tops: Vec<f32> = []
@@ -90,7 +90,7 @@ pub fn State.spot_at(s: State, area: Area, x: f32, y: f32, cw: f32, stay: Option
     let n = s.row_count(area, pane)
     if n == 0 || (stay is .None && x < left - 4.0) { return .None }
     let row = std.num.min(row_down(tops, std.num.max<f32>(y + off, 0.0)), n - 1)
-    .Some((pane, row, (std.num.max<f32>(x - left, 0.0) / cw + 0.5).to_u64()))
+    .Some((pane, row, (std.num.max<f32>(x - left, 0.0) / cw.w + 0.5).to_u64()))
 }
 
 /// The byte of a row's text at a column.
@@ -244,7 +244,7 @@ pub fn State.show_line(mut s: State, file: u64, line: u64, byte: u64) {
             let off = ui.engine.points(s.diff_list.offset())
             let h = s.diff_h()
             // The file's name stays over the first rows.
-            if top < off + HEAD_H + CODE_H || top > off + h - CODE_H * 3.0 { let _ = s.diff_list.scroll_to(ui.engine.units(std.num.max<f32>(top - h * 0.4, 0.0))) }
+            if top < off + HEAD_H + s.line_h() || top > off + h - s.line_h() * 3.0 { let _ = s.diff_list.scroll_to(ui.engine.units(std.num.max<f32>(top - h * 0.4, 0.0))) }
             return
         } }
         top += s.heights[i]
@@ -276,7 +276,7 @@ pub fn State.overs(s: State, area: Area, pane: u64, row: u64) -> Vec<(u64, u64, 
 pub const TEXT_INPUT: ui.InputMask = ui.InputMask.pointer().with(.Wheel)
 
 /// What the mouse does to text: `.None` for anything that isn't about selecting it.
-pub fn select_input(s: State, area: Area, ev: ui.InputEvent, cw: f32) -> Option<Msg> {
+pub fn select_input(s: State, area: Area, ev: ui.InputEvent, cw: Grid) -> Option<Msg> {
     match ev.kind {
         .Down { button: .Left, clicks } => {
             // While you pick lines, a click picks one.

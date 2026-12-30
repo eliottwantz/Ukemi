@@ -1,20 +1,9 @@
-# To test
-
-Paths that work as far as the tests go, or were never tried. Take one off once it's been seen working in the app.
-
-## Never tried
-
-- [ ] VoiceOver. Only the accessibility tree and clicks sent through it were checked.
-- [ ] Choosing a valid repository in the Open panel. The panel opened, and a folder without one gave its error.
-- [ ] An SSH key with a passphrase, and a security key: their questions are tested only as text
-
-## Known limits
+# Known limits
 
 - A push asks a remote twice, for the preview and for the push itself. Without a keychain for `git` or an SSH agent, so do its questions.
 - After you say no to one remote's question, a fetch of several remotes doesn't ask anything for the others.
 - A preview takes as long as `jj` does: about 2 seconds with 200 changes to rewrite, and 40 with 5,800.
 - `jj` can't undo renaming a workspace. Going back in the timeline past that makes it lose track of the folder; the preview warns.
-- A drag doesn't scroll the graph, so both changes must be in sight.
 - The timeline lists the last 1000 operations, and shows a moment only if your revset worked then.
 - Dragging over lines to split them works in one column only.
 - Side by side, ⌘F looks through the file that's open. In the panes for conflicts there's no search.
@@ -35,7 +24,7 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - When only whether a file is executable is in conflict, that has to be settled with `jj file chmod`.
 - Edits that touch each other aren't combined, and neither are texts of which a side kept less than half.
 - An absorb takes the whole change. To absorb only some lines, split them off first.
-- Dragging over lines to split them doesn't scroll the diff.
 - A change in conflict, or with a diff too large to show whole, can't be split.
-- A bookmark can't be dragged in the graph.
 - The icon in the Dock follows the Mac, not the colors chosen in Ukemi: macOS picks which one is shown.
+- The graph stops at 100,000 changes. A revset gets to what's older.
+- In the Edit menu, Undo and Redo send `⌘Z` and `⇧⌘Z`, also when you gave those keys to something else. The ones in the Repository menu always undo an operation.

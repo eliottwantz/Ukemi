@@ -1,0 +1,367 @@
+/// Everything the app can do by a key: the name it has in the palette and in the settings, where it works, and its
+/// keys, which you can change.
+namespace ukemi
+
+/// Where a key works. Those of `Always` and `Repo` work beside the ones of the other places.
+@derive(Copy, Eq, Show) pub enum Where { Always, Repo, Graph, Twin, Solve }
+
+pub struct Deed {
+    /// What the settings file calls it.
+    pub id: str
+    pub name: str
+    pub at: Vec<Where>
+    /// Its keys until you choose others, such as `shift+cmd+f`.
+    pub keys: Vec<str>
+}
+
+/// The keys you chose for one of them. None at all is a choice too.
+@derive(Eq, std.Json) pub struct Bind { pub id: str, pub keys: Vec<str> = [] }
+
+priv fn deed(id: str, name: str, at: Vec<Where>, keys: Vec<str>) -> Deed { Deed { id: id.clone(), name: name.clone(), at: at.clone(), keys: keys.clone() } }
+
+/// All of them, in the order the settings show them.
+pub fn deeds() -> Vec<Deed> {
+    let both: Vec<Where> = [.Graph, .Twin]
+    let all: Vec<Where> = [.Graph, .Twin, .Solve]
+    [
+        deed("palette", "Command palette", [.Always], ["cmd+k"])
+        deed("settings", "Settings", [.Always], ["cmd+,"])
+        deed("open", "Open a repository", [.Always], ["cmd+o"])
+        deed("light", "Light or dark", [.Always], ["shift+cmd+l"])
+        deed("bigger", "Larger code", [.Always], ["cmd+plus", "cmd+="])
+        deed("smaller", "Smaller code", [.Always], ["cmd+-"])
+        deed("plain", "Code at its own size", [.Always], ["cmd+0"])
+        deed("keys", "Keyboard shortcuts", [.Always], [])
+        deed("docs", "Read about Jujutsu", [.Always], [])
+        deed("revsets", "Read about revsets", [.Always], [])
+
+        deed("refresh", "Refresh", [.Repo], ["cmd+r"])
+        deed("fetch", "Fetch", [.Repo], ["shift+cmd+f"])
+        deed("push", "Push", [.Repo], ["shift+cmd+p"])
+        deed("find", "Find in the diff", [.Repo], ["cmd+f"])
+        deed("hit-next", "Next hit", [.Repo], ["cmd+g"])
+        deed("hit-back", "Previous hit", [.Repo], ["shift+cmd+g"])
+        deed("copy", "Copy what's selected", [.Repo], ["cmd+c"])
+        deed("copy-change", "Copy the change ID", [.Repo], [])
+        deed("copy-commit", "Copy the commit ID", [.Repo], [])
+        deed("copy-path", "Copy the repository's path", [.Repo], [])
+        deed("finder", "Show in Finder", [.Repo], [])
+        deed("leave", "Back to the list of repositories", [.Repo], [])
+
+        deed("down", "Next one", all, ["down", "j"])
+        deed("up", "Previous one", all, ["up", "k"])
+        deed("page-down", "Page down", all, ["space"])
+        deed("page-up", "Page up", all, ["shift+space"])
+        deed("undo", "Undo", both, ["cmd+z"])
+        deed("redo", "Redo", both, ["shift+cmd+z"])
+        deed("beside", "Side by side, or one column", both, ["v"])
+        deed("split", "Split the change", both, ["s"])
+        deed("older", "Older version", both, ["["])
+        deed("newer", "Newer version", both, ["]"])
+        deed("here", "Go to the working copy", [.Graph], ["@"])
+        deed("filter", "Type a revset", [.Graph], ["/"])
+        deed("describe", "Describe the change", [.Graph], ["d"])
+        deed("new", "New change on top", [.Graph], ["n"])
+        deed("edit", "Edit the change", [.Graph], ["e"])
+        deed("abandon", "Abandon the change", [.Graph], ["cmd+backspace"])
+        deed("absorb", "Absorb into earlier changes", [.Graph], ["a"])
+        deed("resolve", "Resolve conflicts", [.Graph], ["r"])
+        deed("versions", "Versions of the change", [.Graph], ["h"])
+        deed("settle", "Settle a divergent change", [.Graph], ["x"])
+        deed("bookmarks", "Bookmarks", [.Graph], ["b"])
+        deed("workspaces", "Workspaces", [.Graph], ["w"])
+        deed("timeline", "Timeline", [.Graph], ["t"])
+
+        deed("file-next", "Next file", [.Twin], ["right"])
+        deed("file-back", "Previous file", [.Twin], ["left"])
+
+        deed("open-next", "Next open conflict", [.Solve], ["n"])
+        deed("take-left", "Take the left side", [.Solve], ["left"])
+        deed("take-right", "Take the right side", [.Solve], ["right"])
+        deed("combine", "Combine both sides", [.Solve], ["c"])
+        deed("write", "Write the result", [.Solve], ["w"])
+        deed("reopen", "Reopen the conflict", [.Solve], ["0"])
+        deed("base", "Show what the sides started from", [.Solve], ["o"])
+        deed("panes", "Three panes, or a list", [.Solve], ["v"])
+        deed("choice-back", "Take a choice back", [.Solve], ["cmd+z"])
+        deed("choice-again", "Do a choice again", [.Solve], ["shift+cmd+z"])
+    ]
+}
+
+/// The title of the group a command is in.
+pub fn Deed.group(d: Deed) -> str {
+    match d.at[0] { .Always => "Anywhere", .Repo => "In a repository", .Graph => if d.at.len() == 3 { "Moving around" } else if d.at.len() == 2 { "Graph, and side by side" } else { "Graph" }, .Twin => "Side by side", .Solve => "Conflicts" }
+}
+
+pub fn State.deed_msg(s: State, id: str) -> Msg {
+    match id {
+        "palette" => .Palette(true)
+        "settings" => .Prefs(!s.prefs_open)
+        "open" => .Choose
+        "light" => .Paint(s.flipped())
+        "bigger" => .Set(Settings { text: std.num.min(s.prefs.text + 1, TEXT_MOST), ..s.prefs.clone() })
+        "smaller" => .Set(Settings { text: std.num.max(s.prefs.text, TEXT_LEAST + 1) - 1, ..s.prefs.clone() })
+        "plain" => .Set(Settings { text: Settings {}.text, ..s.prefs.clone() })
+        "keys" => .PrefsKeys(true)
+        "docs" => .Browse("https://docs.jj-vcs.dev/latest/")
+        "revsets" => .Browse("https://docs.jj-vcs.dev/latest/revsets/")
+        "copy-change" => .CopyThis(if s.picked() is .Some(c) { c.change.clone() } else { "" })
+        "copy-commit" => .CopyThis(if s.picked() is .Some(c) { c.id.clone() } else { "" })
+        "copy-path" => .CopyThis(s.root.clone())
+        "finder" => .Finder
+        "refresh" => .Refresh
+        "fetch" => .Fetch
+        "push" => .Push
+        "find" => .FocusSeek
+        "hit-next" => .StepHit { down: true }
+        "hit-back" => .StepHit { down: false }
+        "copy" => .CopyText
+        "leave" => .Leave
+        "down" => .Step { down: true }
+        "up" => .Step { down: false }
+        "page-down" => .Page { down: true }
+        "page-up" => .Page { down: false }
+        "undo" => .Undo
+        "redo" => .Redo
+        "beside" => .Beside
+        "split" => .Cut
+        "older" => .AgeStep { older: true }
+        "newer" => .AgeStep { older: false }
+        "here" => .GoHere
+        "filter" => .FocusFilter
+        "describe" => .Describe
+        "new" => .New
+        "edit" => .EditHere
+        "abandon" => .Abandon
+        "absorb" => .Absorb
+        "resolve" => .Solve
+        "versions" => .Ages(!s.shows_ages())
+        "settle" => .Rifts(!s.shows_rifts())
+        "bookmarks" => .Marks(!s.shows_marks())
+        "workspaces" => .Spaces(!s.shows_spaces())
+        "timeline" => .Times(!s.shows_times())
+        "file-next" => .TwinStep { down: true }
+        "file-back" => .TwinStep { down: false }
+        "open-next" => .NextOpen
+        "take-left" => .TakeNth(0)
+        "take-right" => .TakeNth(1)
+        "combine" => .MixHere
+        "write" => .WriteHere
+        "reopen" => .OpenHere
+        "base" => .Bases
+        "panes" => .Flat
+        "choice-back" => .SolveBack
+        "choice-again" => .SolveAgain
+        _ => .Tick
+    }
+}
+
+/// Where you are, for the keys that only work in one place. A question is answered in the graph.
+pub fn State.place(s: State) -> Where {
+    if s.root.is_empty() || s.prefs_open { return .Always }
+    if s.shows_solve() && s.asks is .None { return .Solve }
+    if s.shows_twin() && s.asks is .None { return .Twin }
+    .Graph
+}
+pub fn State.hears(s: State, d: Deed) -> bool {
+    let p = s.place()
+    d.at.contains(.Always) || (p != Where.Always && (d.at.contains(.Repo) || d.at.contains(p)))
+}
+
+/// Whether it would do something now. The palette only offers what does.
+pub fn State.can_do(s: State, id: str) -> bool {
+    let still = s.idle() && s.dropped is .None
+    let write = still && s.can_write()
+    match id {
+        "palette" | "down" | "up" | "page-down" | "page-up" => false
+        "hit-next" | "hit-back" => s.seek.hits.len() > 1
+        "bigger" => s.prefs.text < TEXT_MOST
+        "smaller" => s.prefs.text > TEXT_LEAST
+        "plain" => s.prefs.text != Settings {}.text
+        "copy-change" | "copy-commit" => s.picked() is .Some(_)
+        "find" => s.can_seek()
+        "copy" => s.sel is .Some(_)
+        "fetch" | "push" | "new" => still
+        "undo" => still && next_undo(s.log.ops) is .Some(_)
+        "redo" => still && can_redo(s.log.ops)
+        "older" | "newer" => s.shows_ages()
+        "describe" | "abandon" => write
+        "edit" => write && (if s.picked() is .Some(c) { !c.here } else { false })
+        "absorb" => write && s.can_absorb() && !s.cuts()
+        "split" => still && s.can_cut() && !s.cuts()
+        "resolve" => still && s.can_solve()
+        "settle" => still && (if s.picked() is .Some(c) { c.split } else { false })
+        "versions" | "bookmarks" | "workspaces" => s.dropped is .None
+        "timeline" => s.dropped is .None || s.in_past()
+        "combine" => if s.solve is .Some(v) { !v.mixable().is_empty() } else { false }
+        _ => true
+    }
+}
+
+/// The keys it has: yours if you chose some.
+pub fn State.keys_of(s: State, d: Deed) -> Vec<str> {
+    for b in s.prefs.keys { if b.id == d.id { return b.keys.clone() } }
+    d.keys.clone()
+}
+pub fn State.is_rebound(s: State, id: str) -> bool { for b in s.prefs.keys { if b.id == id { return true } }; false }
+/// The first key of a command as it's written, or nothing.
+pub fn State.key_said(s: State, id: str) -> str { for d in deeds() { if d.id == id { let ks = s.keys_of(d); return if ks.is_empty() { "" } else { chord_said(ks[0]) } } }; "" }
+
+const NAMED: [(str, str); 12] = [("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"), ("space", "Space"), ("backspace", "⌫"), ("delete", "⌦"), ("home", "↖"), ("end", "↘"), ("pageup", "⇞"), ("pagedown", "⇟"), ("plus", "+")]
+
+/// The modifiers of a chord, and its key.
+priv fn split_chord(chord: str) -> (ui.Mods, str) {
+    let m = ui.Mods {}
+    let key: str = ""
+    for p in chord.split("+") { match p { "cmd" => m.cmd = true, "shift" => m.shift = true, "opt" => m.opt = true, "ctrl" => m.ctrl = true, _ => key = p.clone() } }
+    (m, key)
+}
+
+/// A chord as a menu writes it.
+pub fn chord_said(chord: str) -> str {
+    let (m, key) = split_chord(chord)
+    let out: str = ""
+    if m.ctrl { out.push("⌃") }
+    if m.opt { out.push("⌥") }
+    if m.shift { out.push("⇧") }
+    if m.cmd { out.push("⌘") }
+    for n in NAMED { if n.0 == key { out.push(n.1); return out } }
+    out.push(key.upper())
+    out
+}
+
+/// What's pressed for a chord, or `.None` if the settings file has something that isn't one.
+pub fn chord_key(chord: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let (m, key) = split_chord(chord)
+    let k: ui.KeyIn = match key {
+        "up" => .Up, "down" => .Down, "left" => .Left, "right" => .Right, "space" => .Space, "backspace" => .Backspace, "delete" => .Delete
+        "home" => .Home, "end" => .End, "pageup" => .PageUp, "pagedown" => .PageDown, "plus" => .Char { ch: '+' }
+        _ => {
+            if key.len() > 1 && key.starts_with("f") { let n = std.num.parse_i64(key[1..].clone()) ?? return .None; if n < 1 || n > 20 { return .None }; .F { n: n.to_u8() } } else {
+                if key.len() != 1 || key.byte(0) <= ' ' || key.byte(0) >= 127 { return .None }
+                .Char { ch: key.byte(0).to_u32() }
+            }
+        }
+    }
+    .Some((k, m))
+}
+
+priv fn is_letter(c: u32) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// The chord of a key that was pressed, or nothing if it can't be one.
+pub fn chord_of(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let shift = mods.shift
+    let name: str = match key {
+        .Up => "up", .Down => "down", .Left => "left", .Right => "right", .Space => "space", .Backspace => "backspace", .Delete => "delete"
+        .Home => "home", .End => "end", .PageUp => "pageup", .PageDown => "pagedown", .F { n } => "f$n"
+        .Char { ch } => {
+            if ch <= 32 || ch >= 127 { return "" }
+            // Which signs need Shift depends on the keyboard, so for those it isn't part of the chord.
+            if !is_letter(ch) && !mods.cmd && !mods.ctrl && !mods.opt { shift = false }
+            if ch == '+' { "plus" } else { let t: str = ""; t.push_char(std.text.Char.check(ch) ?? ' '); t.lower() }
+        }
+        _ => return ""
+    }
+    let out: str = ""
+    if mods.ctrl { out.push("ctrl+") }
+    if mods.opt { out.push("opt+") }
+    if shift { out.push("shift+") }
+    if mods.cmd { out.push("cmd+") }
+    out.push(name)
+    out
+}
+/// The same for a letter or a sign that was typed.
+pub fn chord_typed(text: str) -> str {
+    if text.len() != 1 { return "" }
+    let c = text.byte(0).to_u32()
+    if c == ' ' { return "space" }
+    chord_of(.Char { ch: c }, ui.Mods { shift: c >= 'A' && c <= 'Z' })
+}
+
+/// Why a chord can't be used, or nothing.
+pub fn chord_trouble(d: Deed, chord: str) -> str {
+    if chord.is_empty() { return "That can't be a key here. Try another one." }
+    let taken: Vec<str> = ["cmd+q", "cmd+w", "cmd+h", "cmd+m", "opt+cmd+h", "cmd+v", "cmd+x", "cmd+a", "cmd+tab", "cmd+space"]
+    if taken.contains(chord) { return "macOS uses ${chord_said(chord)} itself" }
+    if d.at.contains(.Solve) && chord.len() == 1 && chord.byte(0) >= '1' && chord.byte(0) <= '9' { return "In conflicts, ${chord} takes that side" }
+    ""
+}
+
+priv fn meets(a: Vec<Where>, b: Vec<Where>) -> bool {
+    if a.contains(.Always) || a.contains(.Repo) || b.contains(.Always) || b.contains(.Repo) { return true }
+    for x in a { if b.contains(x) { return true } }
+    false
+}
+
+/// The other command that has a chord where this one would need it.
+pub fn State.clash_with(s: State, d: Deed, chord: str) -> Option<Deed> {
+    for o in deeds() { if o.id != d.id && meets(o.at, d.at) && s.keys_of(o).contains(chord) { return .Some(o.clone()) } }
+    .None
+}
+
+/// Gives a command these keys, and takes them from whatever had them. Its own are no choice.
+pub fn State.set_keys(mut s: State, d: Deed, keys: Vec<str>) {
+    for k in keys { loop {
+        let .Some(o) = s.clash_with(d, k) else { break }
+        let rest: Vec<str> = [x.clone() for x in s.keys_of(o) if x != k]
+        s.put_keys(o, rest)
+    } }
+    s.put_keys(d, keys)
+    s.save_prefs = true
+}
+priv fn State.put_keys(mut s: State, d: Deed, keys: Vec<str>) {
+    s.prefs.keys.retain { b => b.id != d.id }
+    if keys != d.keys { s.prefs.keys.push(Bind { id: d.id.clone(), keys: keys.clone() }) }
+}
+
+/// The key you're choosing for a command.
+pub struct Binding {
+    pub id: str
+    /// It's one more key, and those it has stay.
+    pub more: bool
+    /// What you pressed, when that's another command's or can't be used.
+    pub got: str = ""
+    pub why: str = ""
+    pub taken: bool = false
+}
+
+pub fn deed_of(id: str) -> Option<Deed> { for d in deeds() { if d.id == id { return .Some(d.clone()) } }; .None }
+
+/// A key was pressed for the command that waits for one.
+pub fn State.bound(mut s: State, chord: str) {
+    let (id, more): (str, bool) = if s.binding is .Some(b) { (b.id.clone(), b.more) } else { return }
+    let .Some(d) = deed_of(id) else { return }
+    let why = chord_trouble(d, chord)
+    if !why.is_empty() { s.binding = .Some(Binding { id, more, got: chord.clone(), why }); return }
+    if s.clash_with(d, chord) is .Some(o) { s.binding = .Some(Binding { id, more, got: chord.clone(), why: "${chord_said(chord)} is “${o.name}”", taken: true }); return }
+    s.use_chord(d, more, chord)
+}
+
+/// The same key again, now that you know whose it was.
+pub fn State.bind_anyway(mut s: State) {
+    let (id, more, got): (str, bool, str) = if s.binding is .Some(b) { if !b.taken { return }; (b.id.clone(), b.more, b.got.clone()) } else { return }
+    if deed_of(id) is .Some(d) { s.use_chord(d, more, got) }
+}
+priv fn State.use_chord(mut s: State, d: Deed, more: bool, chord: str) {
+    let keys: Vec<str> = if more { [k.clone() for k in s.keys_of(d) if k != chord] } else { [] }
+    keys.push(chord.clone())
+    s.set_keys(d, keys)
+    s.binding = .None
+}
+
+/// Makes the keys work that belong where you are.
+pub fn hear_keys(s: State, mut v: ui.View<Msg>) {
+    for d in deeds() {
+        if !s.hears(d) { continue }
+        let wide = d.at.contains(.Always) || d.at.contains(.Repo)
+        if (d.id == "copy" && s.sel is .None) || ((d.id == "older" || d.id == "newer") && !s.shows_ages()) { continue }
+        // Those of a place would get in the way of writing, and so does a letter alone.
+        if s.typing && !wide { continue }
+        for k in s.keys_of(d) {
+            let .Some(c) = chord_key(k) else { continue }
+            if s.typing && !c.1.cmd && !c.1.ctrl { continue }
+            v.key(c.0, c.1, s.deed_msg(d.id))
+            if c.0 is .Char { ch } { if !is_letter(ch) && ((!c.1.cmd && !c.1.ctrl && !c.1.opt) || ch == '+' || ch == '=') { v.key(c.0, ui.Mods { shift: true, cmd: c.1.cmd, opt: c.1.opt, ctrl: c.1.ctrl }, s.deed_msg(d.id)) } }
+        }
+    }
+}

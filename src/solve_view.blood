@@ -11,8 +11,8 @@ pub fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg:
     v.button_styled(key, label, v.style(st), move msg)
 }
 
-priv fn text_row(r: u64, l: Line, from: u64, to: u64, cw: f32, bg: u32, mark: u32, edge: Option<u32>, mut v: ui.View<Msg>) {
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, bg)), clip_children: true }) }) { mut v => stripe(mut v, edge); code_text(l, from, to, cw, mark, [], mut v) }
+priv fn text_row(r: u64, l: Line, from: u64, to: u64, cw: Grid, bg: u32, mark: u32, edge: Option<u32>, mut v: ui.View<Msg>) {
+    v.row_ix(r, ui.Box { h: .Fixed(cw.h), pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, bg)), clip_children: true }) }) { mut v => stripe(mut v, edge); code_text(l, from, to, cw, mark, [], mut v) }
 }
 
 /// The line along everything that's part of a conflict. Lines that all sides share have none.
@@ -23,7 +23,7 @@ priv fn edge_of(t: Solve, file: u64, piece: u64) -> Option<u32> { .Some(if t.is_
 
 priv fn size_of(n: u64) -> str { if n < 1000 { plural(n, "byte") } else if n < 1_000_000 { "${n / 1000} KB" } else { "${n / 1_000_000} MB" } }
 
-priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
+priv fn solve_row(s: State, t: Solve, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     let w = s.diff_w()
     match s.solve_rows[r] {
         .Gap => v.row_ix(r, ui.Box { h: .Fixed(GAP_H) }) { _v => }
@@ -94,7 +94,7 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
             let .Clash { sides, .. } = t.files[file].pieces[piece] else { return }
             let d = sides[side]
             let text = if d.gone { "Deletes the file" } else if d.bytes.is_empty() { "Nothing here" } else if t.files[file].plain { "The same as before" } else { "Not text, ${size_of(d.bytes.len())}" }
-            v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, if t.place_of(file, piece, side) > 0 { TAKEN } else { BG })) }) }) { mut v => stripe(mut v, edge_of(t, file, piece)); say(mut v, "t", text, 11.5, ui.FACE_REGULAR, FAINT) }
+            v.row_ix(r, ui.Box { h: .Fixed(cw.h), align: .Center, pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, if t.place_of(file, piece, side) > 0 { TAKEN } else { BG })) }) }) { mut v => stripe(mut v, edge_of(t, file, piece)); say(mut v, "t", text, 11.5, ui.FACE_REGULAR, FAINT) }
         }
         .Text { file, piece, side, line, from, to } => {
             let .Clash { sides, .. } = t.files[file].pieces[piece] else { return }
@@ -165,7 +165,7 @@ pub fn solve_side(s: State, mut v: ui.View<Msg>) {
                 text_box(s, o.text, "Nothing: these lines are left out", s.own_lines(), o.first(), lang_of(t.files[o.file].path), mut v)
             }
         }
-        let cw = v.measure_text("0000000000", ui.Font.sized(12.0, ui.FACE_MONO)) / 10.0
+        let cw = s.grid(mut v)
         v.row("rows", ui.Box { h: .Fixed(s.solve_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let at = s.solve_list.shown()
             v.list("list", ui.Box { h: .Fill }, at) { mut v =>
@@ -173,7 +173,7 @@ pub fn solve_side(s: State, mut v: ui.View<Msg>) {
                 if at.sticky is .Some(k) { solve_row(s, t, k.row, cw, mut v) }
             }
             let total: f32 = 0.0
-            for r in s.solve_rows { total += r.h() }
+            for r in s.solve_rows { total += r.h(cw.h) }
             thumb(mut v, s.solve_list, total, s.solve_h())
         }
         v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelSolve(dy)) } else { .Pass } }

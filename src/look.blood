@@ -5,8 +5,11 @@ namespace ukemi
 pub const TOP_H: f32 = 52.0
 /// The revset field and the space around it.
 pub const FILTER_H: f32 = 46.0
-/// A change in the graph.
+/// A change in the graph, on two lines or on one.
 pub const ROW_H: f32 = 46.0
+pub const ROW_LOW_H: f32 = 28.0
+/// What says that older changes are on their way.
+pub const TAIL_H: f32 = 40.0
 /// The last operation, undo, fetch and push.
 pub const BAR_H: f32 = 40.0
 /// The buttons for what's picked.
@@ -43,6 +46,7 @@ pub const FILE_H: f32 = 26.0
 pub const GAP_H: f32 = 14.0
 pub const HEAD_H: f32 = 34.0
 pub const NOTE_H: f32 = 40.0
+/// A line of code, when that's 12 points large.
 pub const CODE_H: f32 = 19.0
 pub const NUM_W: f32 = 46.0
 pub const SIGN_W: f32 = 22.0
@@ -83,13 +87,22 @@ pub fn State.error_h(s: State) -> f32 {
 pub fn State.said(s: State) -> str {
     if !s.log_error.is_empty() { return s.log_error.clone() }
     if s.log.stale { return "The files here are older than the change they belong to.\nIt was rewritten from somewhere else." }
-    if s.log.changes.len() >= MOST { return "Only the first $MOST changes are listed" }
+    if s.log.more && s.log.changes.len() >= MOST { return "Only the first $MOST changes are listed" }
     ""
 }
+pub fn State.row_h(s: State) -> f32 { if s.prefs.low { ROW_LOW_H } else { ROW_H } }
+/// How large code is, how high a line of it, and how wide a column. Drawing measures the real width.
+pub fn State.code_pt(s: State) -> f32 { std.num.clamp<u64>(s.prefs.text, TEXT_LEAST, TEXT_MOST).to_f32() }
+pub fn State.line_h(s: State) -> f32 { std.f32.floor(s.code_pt() * CODE_H / 12.0 + 0.5) }
+pub fn State.mono_w(s: State) -> f32 { s.code_pt() * MONO_W / 12.0 }
+/// Line numbers stay in their column when code gets larger.
+pub fn State.num_pt(s: State) -> f32 { std.num.min<f32>(s.code_pt() - 1.0, 11.0) }
+@derive(Copy) pub struct Grid { pub w: f32, pub pt: f32, pub h: f32 }
+pub fn State.grid(s: State, mut v: ui.View<Msg>) -> Grid { Grid { w: v.measure_text("0000000000", ui.Font.sized(s.code_pt(), ui.FACE_MONO)) / 10.0, pt: s.code_pt(), h: s.line_h() } }
 pub fn State.list_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - FILTER_H - s.error_h() - s.foot_h(), 40.0) }
 pub fn State.diff_w(s: State) -> f32 { std.num.max<f32>(s.w - s.split - EDGE_W, 300.0) }
 /// Columns of code that fit between the line numbers and the scroll thumb.
-pub fn State.code_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - NUM_W * 2.0 - SIGN_W - THUMB_W - 12.0) / MONO_W).to_u64(), 20) }
+pub fn State.code_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - NUM_W * 2.0 - SIGN_W - THUMB_W - 12.0) / s.mono_w()).to_u64(), 20) }
 pub fn State.body_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - 44.0) / MONO_W).to_u64(), 20) }
 
 /// The description below its first line, wrapped.
@@ -135,7 +148,9 @@ pub fn State.strip_lines(s: State) -> Vec<str> {
         .Some(.Trouble(why)) => why.lines()
         .Some(.UndoEdits(_)) => ["The last thing jj recorded is edits to your files. Undoing that puts those files back as they were on disk.", "Redo brings the edits back."]
         .Some(.UndoFar { space, said, .. }) => ["The last thing was done in the workspace “$space”: $said", "Undoing it from here changes that workspace too. Redo brings it back."]
-        .Some(.Push { lines, .. }) => lines.clone()
+        // That has a place of its own over the window.
+        .Some(.Push { .. }) => []
+        .Some(.Abandon { name, .. }) => ["Abandon “$name”? What's on top of it stays, without what it changed.", "Undo brings it back."]
         .Some(.Remove { name, root, lost, .. }) => leaving_said(name, root, lost)
         .None => []
     }
@@ -143,7 +158,7 @@ pub fn State.strip_lines(s: State) -> Vec<str> {
 pub fn State.strip_h(s: State) -> f32 {
     if s.dropped is .Some(_) || (s.cuts() && s.asks is .None) { return 76.0 }
     if s.shows_solve() && s.asks is .None { return 48.0 }
-    if s.asks is .None { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0, 48.0) }
+    if s.asks is .None || s.asks is .Some(.Push { .. }) { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0, 48.0) }
 }
 /// Everything below the two sides.
 pub fn State.foot_h(s: State) -> f32 { BAR_H + s.strip_h() }
@@ -167,7 +182,7 @@ pub const TWIN_DOT_W: f32 = 14.0
 pub fn State.twin_side(s: State) -> f32 { let n: u64 = if s.diff() is .Some(d) { d.files.len() } else { 0 }; if n > 1 && s.w >= 1100.0 { 240.0 } else { 0.0 } }
 pub fn State.twin_w(s: State) -> f32 { (s.w - s.twin_side() - GUT_W - MAP_W) / 2.0 }
 pub fn State.twin_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - TWIN_TOP_H - TWIN_HEAD_H - s.foot_h(), 40.0) }
-pub fn State.twin_cols(s: State) -> u64 { std.num.max<u64>(((s.twin_w() - PANE_NUM_W - PANE_PAD - TWIN_DOT_W + 6.0) / MONO_W).to_u64(), 12) }
+pub fn State.twin_cols(s: State) -> u64 { std.num.max<u64>(((s.twin_w() - PANE_NUM_W - PANE_PAD - TWIN_DOT_W + 6.0) / s.mono_w()).to_u64(), 12) }
 
 /// Columns of text in the description's box.
 pub fn State.box_cols(s: State) -> u64 {

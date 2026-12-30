@@ -61,12 +61,12 @@ pub fn State.panes_stale(s: State) -> bool {
 pub fn Panes.box_row(p: Panes) -> u64 { for i in 0..p.rows[1].len() { if p.rows[1][i].cell is .Box { .. } { return i } }; 0 }
 
 /// Panes being laid out.
-pub struct Loom { pub rows: Vec<Vec<Pow>>, pub tops: Vec<Vec<f32>>, pub y: Vec<f32>, pub blocks: Vec<Block>, pub cols: u64, pub total: f32 }
+pub struct Loom { pub rows: Vec<Vec<Pow>>, pub tops: Vec<Vec<f32>>, pub y: Vec<f32>, pub blocks: Vec<Block>, pub cols: u64, pub line: f32, pub total: f32 }
 
 pub fn Loom.put(mut l: Loom, pane: u64, cell: Cell, text: str, no: u64, fresh: bool) {
     // Most lines fit, and then there's nothing to work out.
     let ends: Vec<(u64, u64)> = if text.len() <= l.cols { [(0u64, text.len())] } else { wrap_cols(text, 0, text.len(), l.cols) }
-    for i in 0..ends.len() { l.lay(pane, Pow { cell, from: ends[i].0, to: ends[i].1, no: if i == 0 { no } else { 0 }, block: l.blocks.len(), top: fresh && i == 0 }, CODE_H) }
+    for i in 0..ends.len() { l.lay(pane, Pow { cell, from: ends[i].0, to: ends[i].1, no: if i == 0 { no } else { 0 }, block: l.blocks.len(), top: fresh && i == 0 }, l.line) }
 }
 pub fn Loom.lay(mut l: Loom, pane: u64, move r: Pow, h: f32) {
     l.rows[pane].push(move r)
@@ -82,12 +82,12 @@ pub fn Loom.finish(mut l: Loom, kin: Kin, tint: Tint, from: Vec<f32>) {
 }
 /// The finished panes, `h` high, at the start.
 pub fn Loom.end(move l: Loom, file: u64, h: f32) -> Panes {
-    let Loom { rows, tops, y, blocks, total, .. } = move l
+    let Loom { rows, tops, y, blocks, total, line, .. } = move l
     let lists: Vec<ui.VList> = []
     let all = move tops
     for k in 0..rows.len() {
         all[k].push(y[k])
-        lists.push(ui.VList.from(rows[k].len(), 0, [ui.engine.units(all[k][i + 1] - all[k][i]) for i in 0..rows[k].len()], Vec.filled(rows[k].len(), false), h, CODE_H * 4.0))
+        lists.push(ui.VList.from(rows[k].len(), 0, [ui.engine.units(all[k][i + 1] - all[k][i]) for i in 0..rows[k].len()], Vec.filled(rows[k].len(), false), h, line * 4.0))
     }
     Panes { file, blocks: move blocks, rows: move rows, tops: move all, lists: move lists, total }
 }
@@ -98,7 +98,7 @@ pub fn State.lay_panes(mut s: State) {
     let .Some(spot) = v.spot() else { return }
     let f = spot.0
     let t = v.files[f]
-    let l = Loom { rows: [[], [], []], tops: [[], [], []], y: [0.0, 0.0, 0.0], blocks: [], cols: std.num.max<u64>(((s.pane_w() - PANE_NUM_W - PANE_PAD - 4.0) / MONO_W).to_u64(), 12), total: 0.0 }
+    let l = Loom { rows: [[], [], []], tops: [[], [], []], y: [0.0, 0.0, 0.0], blocks: [], cols: std.num.max<u64>(((s.pane_w() - PANE_NUM_W - PANE_PAD - 4.0) / s.mono_w()).to_u64(), 12), line: s.line_h(), total: 0.0 }
     // The numbers of the lines that come next.
     let (a, m, b): (u64, u64, u64) = (1, 1, 1)
     let laid = t.parts.len() == t.pieces.len()
@@ -141,7 +141,7 @@ pub fn State.lay_panes(mut s: State) {
                         .Own { lines, .. } | .Mixed { lines, .. } => for j in 0..lines.len() { l.put(1, .Made { piece: i, line: j }, lines[j].text, m, j == 0); m += 1 }
                     }
                     // Its buttons need a row.
-                    if l.y[1] == y { l.lay(1, Pow { cell: .Hole { piece: i }, from: 0, to: 0, no: 0, block: l.blocks.len(), top: true }, CODE_H) }
+                    if l.y[1] == y { l.lay(1, Pow { cell: .Hole { piece: i }, from: 0, to: 0, no: 0, block: l.blocks.len(), top: true }, l.line) }
                 }
                 l.done(.Clash(i), from)
             }

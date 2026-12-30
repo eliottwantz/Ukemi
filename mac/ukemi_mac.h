@@ -1,9 +1,17 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
-// A file descriptor that has something to read whenever the Mac turns light or dark, or -1.
+// A file descriptor that has something to read whenever the Mac turns light or dark, or something
+// is chosen in the menu bar. -1 if that failed.
 int32_t uk_look_start(void);
 // Forgets what was there to read.
 void uk_look_drain(void);
 // 1 while the Mac is light.
 uint32_t uk_look_light(void);
+// Fills the menu bar with what `State.write_bar` wrote.
+void uk_menus(const uint8_t *text, size_t n);
+// 1 while one of the menus is open. They stay as they are until it closes.
+uint32_t uk_menu_open(void);
+// The item that was chosen since the last time, or -1.
+int32_t uk_chosen(void);

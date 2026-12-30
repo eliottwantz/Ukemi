@@ -18,9 +18,9 @@ pub fn fate_mark(f: Fate) -> (str, u32) { match f { .Added => ("A", GREEN), .Del
 
 priv fn file_name(f: File) -> str { if f.was.is_empty() { shown_path(f.path) } else { "${f.was} → ${f.path}" } }
 
-/// A piece of a line, on the grid of the monospaced font. `cw` is how wide a column is, `mark` is behind the words
+/// A piece of a line, on the grid of the monospaced font. `cw` has how large that is, `mark` is behind the words
 /// that changed, and `over` has what's behind others, the first of them on top.
-pub fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, over: Vec<(u64, u64, u32)>, mut v: ui.View<Msg>) {
+pub fn code_text(l: Line, from: u64, to: u64, cw: Grid, mark: u32, over: Vec<(u64, u64, u32)>, mut v: ui.View<Msg>) {
     let (at, ix, k, m): (u64, u64, u64, u64) = (from, 0, 0, 0)
     while at < to {
         while k < l.spans.len() && l.spans[k].end <= at { k += 1 }
@@ -47,15 +47,15 @@ pub fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, over: Vec<(u64
         while i < end { let d = std.text.decode_char(l.text, i); cols += char_cols(d.c); i += d.len }
         // Colored words can't be read on the bright ground of the hit you're at.
         if back is .Some(FOUND_AT) { color = ON_FOUND } else if back is .Some(_) && color == tone_ink(.Comment) { color = 0xB4BCC8 }
-        let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(v, color)), skip_text_measure: true, text_trim: .Cap })
-        let w = cols.to_f32() * cw
+        let st = v.style(ui.Style { font: ui.Font.sized(cw.pt, ui.FACE_MONO), color: .Some(rgb(v, color)), skip_text_measure: true, text_trim: .Cap })
+        let w = cols.to_f32() * cw.w
         // Text draws no background of its own.
-        if back is .Some(ink) { v.row("s$ix", ui.Box { w: .Fixed(w), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(v, ink)) }) }) { mut v => v.text_box("t", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) } } else { v.text_box("s$ix", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) }
+        if back is .Some(ink) { v.row("s$ix", ui.Box { w: .Fixed(w), h: .Fixed(cw.h), style: v.style(ui.Style { bg: .Some(rgb(v, ink)) }) }) { mut v => v.text_box("t", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(cw.h), st) } } else { v.text_box("s$ix", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(cw.h), st) }
         ix += 1
         at = end
     }
     // An empty line in a selection shows that it's in it.
-    if from == to { for o in over { if o.2 == SELECTED { v.rect("none", ui.Box { w: .Fixed(cw * 0.6), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(v, SELECTED)) }) }) } } }
+    if from == to { for o in over { if o.2 == SELECTED { v.rect("none", ui.Box { w: .Fixed(cw.w * 0.6), h: .Fixed(cw.h), style: v.style(ui.Style { bg: .Some(rgb(v, SELECTED)) }) }) } } }
 }
 
 /// The place that code moved to, or came from.
@@ -106,8 +106,10 @@ priv fn much_mark(m: Much) -> (str, u32) { match m { .None => ("○", FAINT), .S
 /// The mark in front of a file or a hunk while you pick lines.
 pub fn pick_mark(mut v: ui.View<Msg>, m: Much) { let (t, c) = much_mark(m); say(mut v, "pick", t, 13.0, ui.FACE_REGULAR, c) }
 
+priv fn line_drag(r: u64, mut v: ui.View<Msg>) { v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .CutDrag { row: r, y: ev.y }, .End => .CutLet { row: r, done: true }, .Cancel => .CutLet { row: r, done: false } }) } }
+
 /// `pick` is there while you pick lines: which one it is, and how much of it is picked.
-priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, to: u64, first: bool, cw: f32, pick: Option<(u64, u64, Much)>, mut v: ui.View<Msg>) {
+priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, to: u64, first: bool, cw: Grid, pick: Option<(u64, u64, Much)>, mut v: ui.View<Msg>) {
     let (bg, mark, sign, ink): (u32, u32, str, u32) = match l.kind {
         .Add if l.twin is .Some(_) => (MOVED.ground, MOVED.mark, "+", VIOLET)
         .Delete if l.twin is .Some(_) => (MOVED.ground, MOVED.mark, "−", VIOLET)
@@ -118,21 +120,21 @@ priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, 
         .Hunk => (0x181C22, BG, "", FAINT)
         _ => (BG, BG, "", FAINT)
     }
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(v, bg)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
+    v.row_ix(r, ui.Box { h: .Fixed(cw.h), style: v.style(ui.Style { bg: .Some(rgb(v, bg)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
         let pm: str = if pick is .Some(p) { if first { much_mark(p.2).0 } else { "" } } else { "" }
         if pick is .Some(p) {
             let (file, line, _) = p
             if l.kind is .Hunk { v.on_click(.CutHunk { file, line }) } else {
                 v.on_click(.CutLine { file, line })
-                v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .CutDrag { row: r, y: ev.y }, .End => .CutLet { row: r, done: true }, .Cancel => .CutLet { row: r, done: false } }) }
+                line_drag(r, mut v)
             }
         } else if l.kind is .Hunk && !s.previews() { v.on_click(.TwinAt { file: at.0, line: at.1 }) }
         let mine = if pick is .Some(p) { p.2 != Much.None } else { false }
-        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(v, if mine { ACCENT } else { 0x59626E })) })
-        v.text_box("o", if first && l.old > 0 { "${l.old}" } else if !(l.kind is .Delete) { pm.clone() } else { "" }, .Fixed(NUM_W - 6.0), .Fixed(CODE_H), num)
-        v.text_box("n", if first && l.new > 0 { "${l.new}" } else if l.kind is .Delete { pm.clone() } else { "" }, .Fixed(NUM_W), .Fixed(CODE_H), num)
-        let sg = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Center), color: .Some(rgb(v, ink)) })
-        v.text_box("g", if first { sign } else { "" }, .Fixed(SIGN_W), .Fixed(CODE_H), sg)
+        let num = v.style(ui.Style { font: ui.Font.aligned(s.num_pt(), ui.FACE_MONO, .Right), color: .Some(rgb(v, if mine { ACCENT } else { 0x59626E })) })
+        v.text_box("o", if first && l.old > 0 { "${l.old}" } else if !(l.kind is .Delete) { pm.clone() } else { "" }, .Fixed(NUM_W - 6.0), .Fixed(cw.h), num)
+        v.text_box("n", if first && l.new > 0 { "${l.new}" } else if l.kind is .Delete { pm.clone() } else { "" }, .Fixed(NUM_W), .Fixed(cw.h), num)
+        let sg = v.style(ui.Style { font: ui.Font.aligned(cw.pt, ui.FACE_MONO, .Center), color: .Some(rgb(v, ink)) })
+        v.text_box("g", if first { sign } else { "" }, .Fixed(SIGN_W), .Fixed(cw.h), sg)
         if l.kind is .Hunk { say(mut v, "m", hunk_said(d.files[at.0], at.1), 11.0, ui.FACE_MONO, FAINT) } else if l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, from, to, cw, mark, s.overs(.Flat, 0, r), mut v) }
         if first && l.twin is .Some(_) && starts_move(d, at.0, at.1) { if moved_said(d, at.0, l) is .Some(m) { v.spacer("mg", .Fixed(10.0), .Fill); moved_button(mut v, m) } }
     }
@@ -143,7 +145,7 @@ pub fn counts(mut v: ui.View<Msg>, adds: u64, dels: u64) {
     if dels > 0 { say(mut v, "x", "−$dels", 11.5, ui.FACE_MEDIUM, RED) }
 }
 
-priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
+priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     let w = s.diff_w()
     match s.rows[r] {
         .Gap => v.row_ix(r, ui.Box { h: .Fixed(GAP_H) }) { _v => }
@@ -253,11 +255,13 @@ pub fn change_side(s: State, mut v: ui.View<Msg>) {
             }
             return
         }
-        let cw = v.measure_text("0000000000", ui.Font.sized(12.0, ui.FACE_MONO)) / 10.0
+        let cw = s.grid(mut v)
         v.row("rows", ui.Box { h: .Fixed(s.diff_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let at = s.diff_list.shown()
             v.list("list", ui.Box { h: .Fill }, at) { mut v =>
                 for r in at.first..std.num.min(at.end, s.rows.len()) { diff_row(s, d, r, cw, mut v) }
+                // The row that a drag started on takes no room once it's out of sight, but without it the drag would end.
+                if s.cut_pull is .Some(c) { if c.0 < at.first || c.0 >= at.end { v.row_ix(c.0, ui.Box { h: .Fixed(0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => line_drag(c.0, mut v) } } }
                 // The file you're in stays at the top. The list wants its row last.
                 if at.sticky is .Some(k) { diff_row(s, d, k.row, cw, mut v) }
             }

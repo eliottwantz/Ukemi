@@ -14,6 +14,10 @@ pub fn Move.sum(m: Move) -> (str, u32) {
     if !m.why.is_empty() { return (m.why.replace("\n", " "), RED) }
     if m.op.is_empty() { return ("Working out a preview…", MUTED) }
     let bits: Vec<str> = []
+    if m.how == How.Mark {
+        if m.ahead { return ("It moves forward from “${named(m.from)}”", GREEN) }
+        return ("It moves backwards or sideways from “${named(m.from)}”. If that was pushed, the next push replaces what's on the remote.", AMBER)
+    }
     if m.how == How.Past {
         // It's told from then: these are what came after.
         if m.changed > 0 { bits.push("${plural(m.changed, "change")} rewritten since") }
@@ -81,7 +85,7 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Preview", ACCENT)
             let room = std.num.max<f32>((s.w - 700.0) / 2.0, 60.0)
-            clipped(mut v, "f", named(m.from), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
+            clipped(mut v, "f", named(if m.how == How.Mark { m.onto } else { m.from }), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
             if m.cut is .Some(_) {
                 say(mut v, "to", "split in two", 12.5, ui.FACE_REGULAR, MUTED)
                 v.space()
@@ -98,6 +102,7 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
                 return
             }
             if m.old is .Some(a) { say(mut v, "to", "with its files as they were ${ago(s.now, a.at)}", 12.5, ui.FACE_REGULAR, MUTED); return }
+            if m.how == How.Mark { say(mut v, "to", "gets the bookmark", 12.5, ui.FACE_REGULAR, MUTED); chip(mut v, "mk", m.mark, VIOLET); return }
             if m.how == How.Absorb { say(mut v, "to", "absorbed into the changes that last touched its lines", 12.5, ui.FACE_REGULAR, MUTED); return }
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
@@ -149,13 +154,13 @@ priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
         }
         v.space()
         push(mut v, "no", if bad { "Close" } else { "Cancel" }, false, .No)
-        match a { .UndoFar { .. } => push(mut v, "yes", "Undo it", true, .Yes), .UndoEdits(_) => push(mut v, "yes", "Undo the edits", true, .Yes), .Push { .. } => push(mut v, "yes", "Push", true, .Yes), .Remove { .. } => push(mut v, "yes", "Remove", true, .Yes), .Trouble(_) => {} }
+        match a { .UndoFar { .. } => push(mut v, "yes", "Undo it", true, .Yes), .UndoEdits(_) => push(mut v, "yes", "Undo the edits", true, .Yes), .Abandon { .. } => push(mut v, "yes", "Abandon", true, .Yes), .Push { .. } => {}, .Remove { .. } => push(mut v, "yes", "Remove", true, .Yes), .Trouble(_) => {} }
     }
 }
 
 pub fn foot(s: State, mut v: ui.View<Msg>) {
     v.col("foot", ui.Box { h: .Fixed(s.foot_h()) }) { mut v =>
-        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) }
+        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) && !(a is .Push { .. }) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) }
         v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)) }) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
             let still = s.dropped is .None

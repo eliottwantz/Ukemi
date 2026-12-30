@@ -1,0 +1,110 @@
+/// The menu bar of the Mac: what each menu lists, and what an item does. `mac/ukemi_mac.m` shows it.
+namespace ukemi
+
+/// What `Settings…` answers with, which is there from the start.
+const BAR_SETTINGS: u64 = 9999
+
+/// One item: what it says, its key, whether it has a check mark, and what it does, or `.None` while it can't.
+struct BarItem { label: str, chord: str = "", on: bool = false, msg: Option<Msg> = .None }
+
+/// The menus are written down as lines for the other side, with tabs between: `M` and a title starts a menu, `S` one
+/// inside of it that `E` ends, `L` is a line, and `I` an item with its number, key, modifiers and check mark.
+struct Bar { text: str = "", does: Vec<Msg> = [], rests: bool = false }
+
+priv fn one_line(t: str) -> str { t.replace("\t", " ").replace("\n", " ") }
+priv fn Bar.title(mut b: Bar, kind: str, name: str) { b.text.push("$kind\t${one_line(name)}\n") }
+
+/// A key and its modifiers the way AppKit has them.
+priv fn native_key(chord: str) -> str {
+    let .Some((key, m)) = chord_key(chord) else { return "0\t0" }
+    let code: u32 = match key {
+        .Char { ch } => ch, .Space => 32, .Backspace => 8, .Delete => 0xF728, .Up => 0xF700, .Down => 0xF701, .Left => 0xF702, .Right => 0xF703
+        .Home => 0xF729, .End => 0xF72B, .PageUp => 0xF72C, .PageDown => 0xF72D, .F { n } => 0xF703 + n.to_u32(), _ => 0
+    }
+    let bits: u64 = (if m.cmd { 1 } else { 0 }) + (if m.shift { 2 } else { 0 }) + (if m.opt { 4 } else { 0 }) + (if m.ctrl { 8 } else { 0 })
+    "$code\t$bits"
+}
+
+priv fn Bar.item(mut b: Bar, move i: BarItem) {
+    let n: str = "-"
+    if !b.rests { if i.msg is .Some(m) { n = "${b.does.len()}"; b.does.push(m.clone()) } }
+    b.text.push("I\t$n\t${native_key(i.chord)}\t${if i.on { "1" } else { "0" }}\t${one_line(i.label)}\n")
+}
+
+/// Commands by their id, each with what it's called here, or nothing for its own name. An empty id is a line.
+priv fn Bar.deeds(mut b: Bar, s: State, ids: Vec<(str, str)>) {
+    for x in ids {
+        if x.0.is_empty() { b.text.push("L\n"); continue }
+        let .Some(d) = deed_of(x.0) else { continue }
+        let ks = s.keys_of(d)
+        let can = s.hears(d) && (s.can_do(d.id) || d.id == "palette" || d.at.len() == 3)
+        b.item(BarItem { label: if x.1.is_empty() { d.name.clone() } else { x.1.clone() }, chord: if ks.is_empty() { "" } else { ks[0].clone() }, on: s.is_on(d.id), msg: if can { .Some(s.deed_msg(d.id)) } else { .None } })
+    }
+}
+
+/// Whether what a command shows is shown now.
+priv fn State.is_on(s: State, id: str) -> bool {
+    if s.root.is_empty() || s.prefs_open { return false }
+    match id { "beside" => s.shows_twin(), "versions" => s.shows_ages(), "timeline" => s.shows_times(), "bookmarks" => s.shows_marks(), "workspaces" => s.shows_spaces(), _ => false }
+}
+
+/// A name with what it's about, such as the operation that Undo takes back.
+priv fn about_what(name: str, what: str) -> str {
+    let t = one_line(what).trim()
+    if t.is_empty() { name.clone() } else { "$name “${if t.len() > 50 { "${t[0..t.floor_char_boundary(50)]}…" } else { t }}”" }
+}
+
+/// Writes the menus down, and keeps what each item does.
+pub fn State.write_bar(mut s: State) -> str {
+    // The palette goes away when you choose something here. The other two wait for an answer.
+    let b = Bar { rests: s.binding is .Some(_) || s.push_open }
+    b.text.push("K\t${native_key(if deed_of("settings") is .Some(d) { let ks = s.keys_of(d); if ks.is_empty() { "" } else { ks[0].clone() } } else { "" })}\n")
+    let open = !s.root.is_empty()
+
+    b.title("M", "File")
+    b.deeds(s, [("open", "Open repository…")])
+    b.title("S", "Open recent")
+    for r in s.recent { b.item(BarItem { label: base_name(r), on: r == s.root, msg: .Some(.Open(r.clone())) }) }
+    if s.recent.len() > 0 { b.text.push("L\n") }
+    b.item(BarItem { label: "Clear menu", msg: if s.recent.is_empty() { .None } else { .Some(.ForgetAll) } })
+    b.text.push("E\n")
+    b.deeds(s, [("", ""), ("finder", ""), ("copy-path", ""), ("", ""), ("leave", "Close repository")])
+
+    b.title("M", "Edit")
+    b.deeds(s, [("find", "Find in the diff…"), ("hit-next", ""), ("hit-back", "")])
+
+    b.title("M", "View")
+    b.deeds(s, [("palette", "Command palette…"), ("filter", "Filter by revset…"), ("refresh", ""), ("", ""), ("beside", "Side by side"), ("versions", ""), ("timeline", ""), ("bookmarks", ""), ("workspaces", ""), ("", "")])
+    b.title("S", "Colors")
+    for c in [(Colors.System, "Like the Mac"), (.Light, "Light"), (.Dark, "Dark")] { b.item(BarItem { label: c.1.clone(), on: s.colors == c.0, msg: .Some(.Paint(c.0)) }) }
+    b.text.push("E\n")
+    b.item(BarItem { label: "One line for each change", on: s.prefs.low, msg: .Some(.Set(Settings { low: !s.prefs.low, ..s.prefs.clone() })) })
+    b.deeds(s, [("bigger", ""), ("smaller", ""), ("plain", "")])
+
+    b.title("M", "Change")
+    b.deeds(s, [("new", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("", ""), ("abandon", "")])
+
+    b.title("M", "Repository")
+    b.deeds(s, [("fetch", ""), ("push", "Push…"), ("", "")])
+    let last: str = if open { if next_undo(s.log.ops) is .Some(o) { o.said() } else { "" } } else { "" }
+    b.deeds(s, [("undo", about_what("Undo", last)), ("redo", "")])
+
+    b.title("M", "Go")
+    b.deeds(s, [("here", "Working copy"), ("", ""), ("down", "Next"), ("up", "Previous"), ("page-down", ""), ("page-up", ""), ("", ""), ("file-next", ""), ("file-back", ""), ("", ""), ("older", ""), ("newer", "")])
+
+    b.title("M", "Conflicts")
+    b.deeds(s, [("open-next", ""), ("", ""), ("take-left", ""), ("take-right", ""), ("combine", ""), ("write", "Write the result…"), ("reopen", ""), ("", ""), ("choice-back", ""), ("choice-again", ""), ("", ""), ("base", ""), ("panes", "")])
+
+    b.title("M", "Help")
+    b.deeds(s, [("keys", ""), ("", ""), ("docs", ""), ("revsets", "")])
+    let Bar { text, does, .. } = move b
+    s.bar = move does
+    text
+}
+
+/// You chose an item of the menu bar. What it does is sent rather than done here, because it may need the clipboard.
+pub fn State.run_bar(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.binding is .Some(_) || s.push_open { return }
+    if s.pal_open { s.show_palette(false); cmds.focus(ui.Id.none()) }
+    if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }
+}

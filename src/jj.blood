@@ -1,10 +1,13 @@
 /// Everything the app asks of `jj`. It runs the one you installed, so your config and aliases apply.
 namespace ukemi
 
-/// More changes than this aren't listed.
-pub const MOST: u64 = 20_000
-/// A diff larger than this is cut.
+/// More changes than this aren't listed, however far you scroll.
+pub const MOST: u64 = 100_000
+/// How many are listed at first, and at least how many more each time you get near the end of them.
+pub const PAGE: u64 = 300
+/// A diff larger than this is cut, and a list of changes larger than that isn't read.
 const DIFF_BYTES: u64 = 32_000_000
+const LIST_BYTES: u64 = 256_000_000
 pub const NO_JJ: str = "Can't find jj. Install it, or set UKEMI_JJ to where it is."
 
 /// One change in the graph, as `LOG` below writes it.
@@ -77,6 +80,12 @@ pub struct Log {
     pub spaces: Vec<Space> = []
     /// The commits that took lines in, in the preview of an absorb.
     pub into: Vec<str> = []
+    /// There are older ones that aren't listed yet.
+    pub more: bool = false
+    /// In a preview: every commit that's only there then, with its change, and the change of every commit that's only
+    /// there now. A list that isn't whole can't tell which changes are gone.
+    pub came: Vec<(str, str)> = []
+    pub left: Vec<str> = []
 }
 
 /// One entry of `jj op log`.
@@ -150,10 +159,14 @@ priv fn is_id(w: str) -> bool {
     true
 }
 
-pub struct Job { pub seq: u64, pub at: str, pub what: What }
+/// `most` is how many changes it lists. If `find` is a commit, it lists as many as it takes to get to that one.
+/// `around` is how many lines a diff shows around an edit.
+pub struct Job { pub seq: u64, pub at: str, pub what: What, pub most: u64 = MOST, pub find: str = "", pub around: u64 = 3 }
 pub enum What {
     /// Everything about the repository at `at`. An empty revset is your own default.
     Log { revset: str }
+    /// The same list with more of it, as it was after the operation `op`: that's what's shown.
+    More { revset: str, op: str }
     /// `op` is the preview it's in, or empty. An `id` such as `old..new` is what was added to a commit when it was
     /// rewritten, without what changed under it.
     Diff { id: str, op: str }
@@ -165,6 +178,8 @@ pub enum What {
     Act { args: Vec<str>, on: str }
     /// Every remote, or those that your own `git.fetch` names.
     Fetch
+    /// The same without asking you for anything, since you didn't ask for it either.
+    FetchQuietly
     /// What the repository would look like after that. Nothing in it changes.
     Try { args: Vec<str>, revset: str }
     /// The same for splitting a change, or doing it if `on` isn't empty.
@@ -188,6 +203,8 @@ pub enum What {
 pub enum Found {
     Log(Log)
     Bad(str)
+    More { revset: str, op: str, changes: Vec<Change>, knots: Vec<Knot>, more: bool }
+    NoMore { revset: str, op: str, why: str }
     Diff { id: str, files: Vec<File>, cut: bool }
     BadDiff { id: str, why: str }
     /// `.None` if it couldn't be read, or is too large.
@@ -211,6 +228,8 @@ pub enum Found {
 }
 pub struct Answer { pub seq: u64, pub got: Found }
 
+pub const EVERY: str = "all()"
+
 /// Text as a string in `jj`'s template language.
 pub fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")}\"" }
 
@@ -220,17 +239,19 @@ pub fn log_template(revset: str) -> str {
     let within = "contained_in(${quoted(revset)})"
     let reach = "revset(\"heads(::\" ++ commit_id ++ \"- & (\" ++ ${quoted(revset)} ++ \"))\").map(|c| c.commit_id())"
     let near = "parents.filter(|p| p.$within).map(|p| p.commit_id())"
+    // With every change listed no parent is left out, and there's nothing to look for.
+    if revset == EVERY { near = "parents.map(|p| p.commit_id())"; reach = near.clone() } else { reach = "if(parents.all(|p| p.$within), $near, $reach)" }
     let fields: Vec<(str, str)> = [
         ("id", "commit_id"), ("change", "change_id")
         ("head", "change_id.shortest(8).prefix()"), ("rest", "change_id.shortest(8).rest()")
         ("offset", "change_offset"), ("text", "description")
         ("author", "author.name()"), ("email", "stringify(author.email())")
         ("at", "author.timestamp().format(\"%s\")")
-        ("marks", "bookmarks.map(|b| stringify(b))"), ("tags", "tags.map(|t| stringify(t))")
+        ("marks", "bookmarks.filter(|b| !(b.remote() == \"git\")).map(|b| stringify(b))"), ("tags", "tags.map(|t| stringify(t))")
         ("spaces", "working_copies.map(|w| stringify(w.name()))")
         ("here", "current_working_copy"), ("fixed", "immutable"), ("empty", "empty"), ("torn", "conflict")
         ("split", "divergent"), ("root", "root"), ("parents", "parents.map(|p| p.commit_id())")
-        ("reach", "if(parents.all(|p| p.$within), $near, $reach)"), ("near", move near)
+        ("reach", move reach), ("near", move near)
     ]
     let parts: Vec<str> = ["${quoted(f.0)} => ${f.1}" for f in fields]
     "json({${std.text.join(parts, ", ")}}) ++ \"\\n\""
@@ -267,7 +288,14 @@ pub fn reason(err: str) -> str {
 }
 
 /// The `jj` to run, and the environment it gets.
-pub struct Jj { pub path: str, pub env: Vec<str>, pub tmp: str }
+pub struct Jj {
+    pub path: str
+    pub env: Vec<str>
+    pub tmp: str
+    /// How many changes it lists, and the commit that must be among them.
+    pub most: u64 = MOST
+    pub find: str = ""
+}
 
 /// Programs that `jj` starts, such as `git` and its helpers, are looked for on `PATH`, and an app opened from
 /// Finder gets a bare one. Nothing may wait for an answer in a terminal: there is none.
@@ -296,10 +324,11 @@ priv fn jj_command(jj: Jj, at: str, args: Vec<str>) -> std.sys.Command {
 }
 
 /// `jj` with these arguments, in the folder `at`: what it wrote, or why it failed.
-pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } {
+pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } { run_up_to(jj, at, args, DIFF_BYTES) }
+priv fn run_up_to(jj: Jj, at: str, args: Vec<str>, most: u64) -> Result<Said, str> needs { std.sys.Process } {
     let cmd = jj_command(jj, at, args)
     try {
-        let o = std.sys.run_bytes(cmd, DIFF_BYTES)?
+        let o = std.sys.run_bytes(cmd, most)?
         if o.timed_out { return .Err("jj took too long to answer") }
         let err = std.text.from_utf8_lossy(o.stderr.view_of())
         if o.truncated || o.status is .Code(0) { return .Ok(Said { out: std.text.from_utf8_lossy(o.stdout.view_of()), err: move err, cut: o.truncated }) }
@@ -326,31 +355,74 @@ priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs 
     if revset.is_empty() {
         revset = match run_jj(jj, root, ["config", "get", "revsets.log", "--ignore-working-copy"]) { .Ok(o) => o.out.trim(), .Err(e) => return .Err(e.clone()) }
     }
+    // The one command that records what changed in your files, as any `jj` command in a terminal does.
+    let got = list(jj, root, revset, op, jj.most, false)
+    let stale = if got is .Err(e) { e.contains("working copy is stale") } else { false }
+    if stale { got = list(jj, root, revset, op, jj.most, true) }
+    let (changes, more): (Vec<Change>, bool) = match move got { .Ok(l) => move l, .Err(e) => return .Err(move e) }
+    // You want to see one that's further down.
+    if more && !jj.find.is_empty() {
+        let there = false
+        for c in changes { if c.id == jj.find { there = true } }
+        if !there { if place_of(jj, root, revset, op) is .Some(n) { if list(jj, root, revset, op, n + PAGE, true) is .Ok(l) { changes = l.0.clone(); more = l.1 } } }
+    }
+    let links: Vec<Links> = [c.links() for c in changes]
+    let ops = if op.is_empty() { run_ops(jj, root, OPS) } else { [] }
+    let marks: Vec<Mark> = if op.is_empty() { run_marks(jj, root, "") } else { unstar(mut changes, run_marks(jj, root, op)); [] }
+    let remotes: Vec<str> = if op.is_empty() { run_remotes(jj, root) } else { [] }
+    .Ok(Log { marks: move marks, spaces: if op.is_empty() { run_spaces(jj, root) } else { [] }, remotes: move remotes, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops, more })
+}
+
+/// The first `most` changes that a revset picks, and whether there are more.
+priv fn list(jj: Jj, root: str, revset: str, op: str, most: u64, as_is: bool) -> Result<(Vec<Change>, bool), str> needs { std.sys.Process } {
     let args: Vec<str> = [
-        "log", "--revision=$revset", "--limit=$MOST", "--template=${log_template(revset)}"
+        // One more than that says whether there's more.
+        "log", "--revision=$revset", "--limit=${most + 1}", "--template=${log_template(revset)}"
         // Your own look of the graph could make its lines hard to tell from ours.
         "--config=ui.graph.style=\"ascii\"", "--config=templates.log_node='\"o\"'", "--config=ui.log-word-wrap=false"
     ]
     if !op.is_empty() { args.push("--at-operation=$op") }
-    // The one command that records what changed in your files, as any `jj` command in a terminal does.
-    let got = run_jj(jj, root, args)
-    let stale = if got is .Err(e) { e.contains("working copy is stale") } else { false }
-    if stale {
-        args.push("--ignore-working-copy")
-        got = run_jj(jj, root, args)
-    }
-    match got {
-        .Err(e) => .Err(e.clone())
-        .Ok(o) => {
-            if o.cut { return .Err("That's too much history to list at once. Try a narrower revset.") }
-            let changes = try { read_log(o.out)? } catch { std.json.Bad { .. } => return .Err("Couldn't read what jj wrote. Ukemi needs jj 0.48 or newer.") }
-            let links: Vec<Links> = [c.links() for c in changes]
-            let ops = if op.is_empty() { run_ops(jj, root, OPS) } else { [] }
-            let marks: Vec<Mark> = if op.is_empty() { run_marks(jj, root, "") } else { unstar(mut changes, run_marks(jj, root, op)); [] }
-            let remotes: Vec<str> = if op.is_empty() { run_remotes(jj, root) } else { [] }
-            .Ok(Log { marks: move marks, spaces: if op.is_empty() { run_spaces(jj, root) } else { [] }, remotes: move remotes, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
+    if as_is { args.push("--ignore-working-copy") }
+    let o = match move run_up_to(jj, root, args, LIST_BYTES) { .Ok(o) => move o, .Err(e) => return .Err(move e) }
+    if o.cut { return .Err("That's too much history to list at once. Try a narrower revset.") }
+    let all = try { read_log(o.out)? } catch { std.json.Bad { .. } => return .Err("Couldn't read what jj wrote. Ukemi needs jj 0.48 or newer.") }
+    let more = all.len() > most
+    if more { all.truncate(most) }
+    .Ok((move all, more))
+}
+
+/// How far down in the list the commit is that it's to find. Going by the commits alone takes a fraction of a second, also for a long history.
+priv fn place_of(jj: Jj, root: str, revset: str, op: str) -> Option<u64> needs { std.sys.Process } {
+    let args: Vec<str> = ["log", "--revision=$revset", "--limit=$MOST", "--template=\"=\" ++ commit_id ++ \"\\n\"", "--ignore-working-copy", "--config=ui.graph.style=\"ascii\"", "--config=templates.log_node='\"o\"'", "--config=ui.log-word-wrap=false"]
+    if !op.is_empty() { args.push("--at-operation=$op") }
+    let .Ok(o) = run_up_to(jj, root, args, LIST_BYTES) else { return .None }
+    let n: u64 = 0
+    for l in o.out.lines() { if !l.contains("=") { continue }; if l.ends_with(jj.find) { return .Some(n) }; n += 1 }
+    .None
+}
+
+priv fn run_more(jj: Jj, at: str, revset: str, op: str) -> Found needs { std.sys.Process } {
+    match move list(jj, at, revset, op, jj.most, true) {
+        .Ok(l) => {
+            let (changes, more) = move l
+            if !op.is_empty() { unstar(mut changes, run_marks(jj, at, op)) }
+            .More { revset: revset.clone(), op: op.clone(), knots: lay_graph([c.links() for c in changes]), changes: move changes, more }
         }
+        .Err(why) => .NoMore { revset: revset.clone(), op: op.clone(), why: move why }
     }
+}
+
+@derive(std.Json) priv struct Other { id: str, change: str, hidden: bool }
+
+/// Fills in what's different between two operations: the commits that only the later one has, and those that only the earlier one has.
+priv fn run_others(jj: Jj, at: str, op: str, on: str, mut l: Log) needs { std.sys.Process } {
+    let now = "::visible_heads()"
+    let was = "at_operation($on, $now)"
+    let args: Vec<str> = ["log", "--no-graph", "--at-operation=$op", "--revision=($now ~ $was) | ($was ~ $now)", "--template=json({\"id\" => commit_id, \"change\" => change_id, \"hidden\" => hidden}) ++ \"\\n\""]
+    if run_jj(jj, at, args) is .Ok(o) { for t in o.out.lines() { if t.starts_with("{") {
+        let c = try { std.json.decode<Other>(t.clone())? } catch { std.json.Bad { .. } => continue }
+        if c.hidden { l.left.push(c.change.clone()) } else { l.came.push((c.id.clone(), c.change.clone())) }
+    } } }
 }
 
 /// The last operations. None of them if they can't be read: then there's no undo, and the graph still shows.
@@ -424,7 +496,7 @@ pub fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { st
     let (op, said) = match move aside(jj, at, all) { .Ok(o) => move o, .Err(e) => return .Failed(if absorbs && e == NOTHING { NO_HOME.clone() } else if restores && e == NOTHING { SAME.clone() } else { move e }) }
     // Without its workspace there would be no working copy to be on.
     if restores && said.contains("no longer exists after this operation") { return .Failed("This workspace didn't exist yet") }
-    match move run_log(jj, at, revset, op) { .Ok(l) => { l.into = read_into(said); .Tried { log: move l, op: move op, on: move on } }, .Err(e) => .Failed(if restores { "The graph can't be listed as it was then: $e" } else { move e }) }
+    match move run_log(jj, at, revset, op) { .Ok(l) => { l.into = read_into(said); run_others(jj, at, op, on, mut l); .Tried { log: move l, op: move op, on: move on } }, .Err(e) => .Failed(if restores { "The graph can't be listed as it was then: $e" } else { move e }) }
 }
 const NOTHING: str = "That changes nothing"
 const SAME: str = "That's how the repository is now"
@@ -440,7 +512,7 @@ pub fn attempt_all(jj: Jj, at: str, steps: Vec<Vec<str>>, revset: str, on: str) 
         match move aside(jj, at, all) { .Ok(o) => op = o.0.clone(), .Err(e) => if e != NOTHING { return .Failed(move e) } }
     }
     if op == on { return .Failed(NOTHING.clone()) }
-    match move run_log(jj, at, revset, op) { .Ok(l) => .Tried { log: move l, op: move op, on: on.clone() }, .Err(e) => .Failed(move e) }
+    match move run_log(jj, at, revset, op) { .Ok(l) => { run_others(jj, at, op, on, mut l); .Tried { log: move l, op: move op, on: on.clone() } }, .Err(e) => .Failed(move e) }
 }
 
 /// The commits that `jj absorb` says it moved lines to.
@@ -520,11 +592,15 @@ priv fn diff_args(id: str, op: str) -> Vec<str> {
 }
 
 /// Answers a job. The diff names a commit, which never changes, so it can't disagree with the graph.
-pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let jj = Jj { path: any.path.clone(), env: any.env.clone(), tmp: any.tmp.clone(), most: job.most, find: job.find.clone() }
     let got: Found = match job.what {
         .Log { revset } => match move run_log(jj, job.at, revset, "") { .Ok(l) => .Log(move l), .Err(e) => .Bad(move e) }
+        .More { revset, op } => run_more(jj, job.at, revset, op)
         .Diff { id, op } => {
-            match run_jj(jj, job.at, diff_args(id, op)) {
+            let args = diff_args(id, op)
+            args.push("--context=${job.around}")
+            match run_jj(jj, job.at, args) {
                 .Ok(o) => .Diff { id: id.clone(), files: read_diff(o.out), cut: o.cut }
                 .Err(e) => .BadDiff { id: id.clone(), why: e.clone() }
             }
@@ -539,6 +615,7 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.
         }
         .Ages { id } => run_ages(jj, job.at, id)
         .Fetch => fetch(jj, job.at)
+        .FetchQuietly => fetch(jj.unasked(), job.at)
         .Leave { name, root } => run_leaving(jj, job.at, name, root)
         .Act { args, on } => act(jj, job.at, args, on)
         .Try { args, revset } => attempt(jj, job.at, args, revset)

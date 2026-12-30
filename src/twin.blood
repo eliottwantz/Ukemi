@@ -46,8 +46,8 @@ pub fn spots_of(all: Vec<Line>, some: Vec<Line>) -> Vec<Option<u64>> {
 }
 
 /// Lays lines out in two panes: what stayed in both, what went on the left, and what came on the right.
-pub fn lay_twin(lines: Vec<Line>, whole: bool, cols: u64, h: f32) -> Panes {
-    let l = Loom { rows: [[], []], tops: [[], []], y: [0.0, 0.0], blocks: [], cols, total: 0.0 }
+pub fn lay_twin(lines: Vec<Line>, whole: bool, cols: u64, h: f32, line: f32) -> Panes {
+    let l = Loom { rows: [[], []], tops: [[], []], y: [0.0, 0.0], blocks: [], cols, line, total: 0.0 }
     let i: u64 = 0
     let n: u64 = 0
     while i < lines.len() {
@@ -55,7 +55,7 @@ pub fn lay_twin(lines: Vec<Line>, whole: bool, cols: u64, h: f32) -> Panes {
         let start = i
         if lines[i].kind is .Hunk {
             // The heading of the only part of a file says nothing.
-            if !(whole && i == 0) { for k in 0u64..2 { l.lay(k, Pow { cell: .Line(i), from: 0, to: lines[i].text.len(), no: 0, block: l.blocks.len(), top: true }, CODE_H) }; l.done(.Same, from) }
+            if !(whole && i == 0) { for k in 0u64..2 { l.lay(k, Pow { cell: .Line(i), from: 0, to: lines[i].text.len(), no: 0, block: l.blocks.len(), top: true }, l.line) }; l.done(.Same, from) }
             i += 1
             continue
         }
@@ -163,7 +163,7 @@ pub fn State.lay_twin_out(mut s: State) {
         let .Some(t) = std.mem.take(mut s.twin) else { return }
         let next = move t
         let at = next.panes.at
-        next.panes = lay_twin(next.lines, next.whole, s.twin_cols(), h)
+        next.panes = lay_twin(next.lines, next.whole, s.twin_cols(), h, s.line_h())
         next.panes.scroll(at, h)
         s.twin = .Some(move next)
         s.go_twin_line()
@@ -209,7 +209,7 @@ priv fn State.set_twin(mut s: State, move lines: Vec<Line>, whole: bool) {
     let spots: Vec<Option<u64>> = if s.diff() is .Some(d) { spots_of(all, d.files[s.twin_file()].lines) } else { [] }
     // What moved is known from the diff of all files.
     if s.diff() is .Some(d) { let f = d.files[s.twin_file()]; for i in 0..all.len() { all[i].twin = if spots[i] is .Some(k) { f.lines[k].twin } else { .None } } }
-    let panes = lay_twin(all, whole, s.twin_cols(), h)
+    let panes = lay_twin(all, whole, s.twin_cols(), h, s.line_h())
     let edits: u64 = 0
     for b in panes.blocks { if b.kin is .Edit(n) { edits = n + 1 } }
     // A change that was rewritten is shown where you were in it.

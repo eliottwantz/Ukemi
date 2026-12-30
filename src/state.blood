@@ -176,9 +176,44 @@ pub enum Msg {
     /// It's let go, or the drag was broken off.
     LetGo { row: u64, done: bool }
     How(How)
-    /// Yes and no to whatever the strip at the bottom asks.
+    /// The same for a bookmark, by its place in the row.
+    DragMark { row: u64, name: str, x: f32, y: f32 }
+    /// Yes and no to whatever is asked.
     Yes
     No
+    /// Opens or closes the settings, and their page with the keys.
+    Prefs(bool)
+    PrefsKeys(bool)
+    Set(Settings)
+    OwnRevset(ui.FieldChange)
+    SaveRevset
+    /// Asks before a reset, or stops asking.
+    Sure(bool)
+    ResetPrefs
+    ResetKeys
+    FindKey(ui.FieldChange)
+    /// Waits for another key for a command, or for one more.
+    Rebind { id: str, more: bool }
+    Bound(str)
+    BindAnyway
+    BindEnd
+    /// Takes the keys of a command away, or gives it back those it came with.
+    Unbind(str)
+    ResetKey(str)
+    Palette(bool)
+    PalType(ui.FieldChange)
+    PalStep { down: bool }
+    PalWheel(f32)
+    /// Does what a line of the palette says, or the one you're at. `main.blood` answers this one.
+    PalGo(Option<u64>)
+    /// These are for `main.blood`: text for the clipboard, a page for the browser, and the repository's folder.
+    CopyThis(str)
+    Browse(str)
+    Finder
+    /// Empties the list of repositories.
+    ForgetAll
+    /// A click on a card, which does nothing to what's under it.
+    Hold
 }
 
 /// What dropping a change on another one does.
@@ -202,6 +237,8 @@ pub enum Msg {
     Settle
     /// Each line goes to the earlier change that last touched it. There's no change it's dropped on.
     Absorb
+    /// Only a bookmark moves, from the one change to the other.
+    Mark
 }
 
 @derive(Copy, Eq, Show) pub enum MarkOp { Pick, Show, Move, Push, PushTo, Rename, Track, Untrack, Delete }
@@ -224,6 +261,9 @@ pub struct Move {
     pub old: Option<Age> = .None
     /// How a divergent change is settled, when it's that.
     pub rift: Option<Settle> = .None
+    /// The bookmark that moves, when it's that, and whether it goes to something on top of where it was.
+    pub mark: str = ""
+    pub ahead: bool = false
     /// How many changes were divergent and aren't anymore, and how many still are.
     pub settled: u64 = 0
     pub rifts: u64 = 0
@@ -245,7 +285,7 @@ pub struct Move {
 }
 
 /// What the strip above the bottom bar says or asks, when there's no preview.
-pub enum Ask { Trouble(str), UndoEdits(str), UndoFar { on: str, space: str, said: str }, Remove { name: str, root: str, lost: Vec<str>, on: str }, Push { lines: Vec<str>, on: str, args: Vec<str>, first: Vec<str> } }
+pub enum Ask { Trouble(str), UndoEdits(str), Abandon { rev: str, name: str }, UndoFar { on: str, space: str, said: str }, Remove { name: str, root: str, lost: Vec<str>, on: str }, Push { lines: Vec<str>, on: str, args: Vec<str>, first: Vec<str> } }
 
 /// A description you're writing. It stays with its change while you look at others.
 pub struct Draft { pub change: str, pub text: Edit }
@@ -285,7 +325,38 @@ pub struct State {
     /// The colors you chose, whether the Mac is light, and whether your choice is to be saved.
     pub colors: Colors = Colors.System
     pub mac_light: bool = false
-    pub save_colors: bool = false
+    /// What else you chose, whether it's to be saved, and whether the settings are open, on which page.
+    pub prefs: Settings = Settings {}
+    pub save_prefs: bool = false
+    pub prefs_open: bool = false
+    pub key_tab: bool = false
+    pub key_field: ui.TextField = ui.TextField {}
+    pub own_revset: ui.TextField = ui.TextField {}
+    /// You were asked whether to reset them.
+    pub sure: bool = false
+    /// The command that waits for a key.
+    pub binding: Option<Binding> = .None
+    /// The palette: whether it's open, what's typed, the line you're at and the first one that's shown.
+    pub pal_open: bool = false
+    pub pal_field: ui.TextField = ui.TextField {}
+    pub pal_at: u64 = 0
+    pub pal_top: u64 = 0
+    pub pal_wheel: f32 = 0.0
+    /// What a push would send is shown over the window, and why there's nothing to send.
+    pub push_open: bool = false
+    pub push_none: str = ""
+    /// More of the graph is on its way.
+    pub growing: bool = false
+    /// A commit to go to that isn't listed yet, and the one that the job that's running looks for.
+    pub hunt: str = ""
+    pub hunting: str = ""
+    /// The bookmark that's dragged with `pull`, or nothing when it's the change.
+    pub pull_mark: str = ""
+    /// The row that a drag over lines went down on, and how far down in the window the pointer is.
+    pub cut_pull: Option<(u64, f32)> = .None
+    /// When something was last fetched, and whether what's running is a fetch that you didn't ask for.
+    pub fetched_at: i64 = 0
+    pub hushed: bool = false
     pub outbox: Vec<Job> = []
     /// The repository you're in, or empty on the first page.
     pub root: str = ""
@@ -317,6 +388,9 @@ pub struct State {
     pub saving: str = ""
     /// The text box has the keyboard.
     pub typing: bool = false
+    /// What the items of the menu bar do, and the menus as they were last written down.
+    pub bar: Vec<Msg> = []
+    pub bar_text: str = ""
     pub pull: Option<Pull> = .None
     pub dropped: Option<Move> = .None
     /// The graph as it is, while `log` is a preview.
@@ -430,7 +504,7 @@ pub struct State {
 
 pub fn State.picked(s: State) -> Option<view Change> { s.log.changes.get_view(s.at) }
 
-pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.age_job.is_empty() || !s.rift_job.is_empty() }
+pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.age_job.is_empty() || !s.rift_job.is_empty() || s.growing }
 
 /// `log` shows a preview.
 pub fn State.previews(s: State) -> bool { if s.dropped is .Some(m) { !m.op.is_empty() } else { false } }
@@ -451,8 +525,8 @@ pub fn State.over(s: State) -> Option<u64> {
     let .Some(p) = s.pull else { return .None }
     let top = TOP_H + FILTER_H + s.error_h()
     if !p.far || p.x > s.split || p.y < top || p.y >= top + s.list_h() { return .None }
-    let i = ((p.y - top + ui.engine.points(s.list.offset())) / ROW_H).to_u64()
-    if i < s.log.changes.len() && i != p.row { .Some(i) } else { .None }
+    let i = ((p.y - top + ui.engine.points(s.list.offset())) / s.row_h()).to_u64()
+    if i >= s.log.changes.len() || i == p.row || (!s.pull_mark.is_empty() && s.log.changes[i].root) { .None } else { .Some(i) }
 }
 
 /// The diff that's shown, once it's here.
@@ -468,7 +542,10 @@ pub fn State.answers_first(s: State, text: str) -> bool { s.asks is .Some(_) && 
 pub fn State.relist(mut s: State) {
     let keep = s.list.offset()
     let n = s.log.changes.len()
-    s.list = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(ROW_H)), Vec.filled(n, false), s.list_h(), ROW_H * 6.0)
+    let heights = Vec.filled(n, ui.engine.units(s.row_h()))
+    if s.log.more { heights.push(ui.engine.units(TAIL_H)) }
+    let all = heights.len()
+    s.list = ui.VList.from(all, 0, heights, Vec.filled(all, false), s.list_h(), s.row_h() * 6.0)
     let _ = s.list.scroll_to(keep)
     s.remark()
     s.respace()
@@ -504,10 +581,10 @@ pub fn State.reflow(mut s: State, top: bool) {
         if d.files.len() > 0 { rows.push(.Gap) }
     }
     for r in rows {
-        heights.push(match r { .Sum => SUM_H, .File(_) => FILE_H, .Gap => GAP_H, .Head(_) => HEAD_H, .Note(_) => NOTE_H, .Code { .. } => CODE_H })
+        heights.push(match r { .Sum => SUM_H, .File(_) => FILE_H, .Gap => GAP_H, .Head(_) => HEAD_H, .Note(_) => NOTE_H, .Code { .. } => s.line_h() })
         heads.push(r is .Head(_))
     }
-    s.diff_list = ui.VList.from(rows.len(), 0, [ui.engine.units(h) for h in heights], heads, s.diff_h(), CODE_H * 12.0)
+    s.diff_list = ui.VList.from(rows.len(), 0, [ui.engine.units(h) for h in heights], heads, s.diff_h(), s.line_h() * 12.0)
     let _ = s.diff_list.scroll_to(keep)
     if top || rows.len() != s.rows.len() { s.sel = .None }
     s.rows = move rows
@@ -545,15 +622,15 @@ priv fn State.show(mut s: State) {
     if id.is_empty() || s.diff() is .Some(_) || !s.diffing.is_empty() || !s.diff_error.is_empty() { return }
     s.diffing = id.clone()
     let op: str = if s.dropped is .Some(m) { m.op.clone() } else { "" }
-    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Diff { id: move id, op } })
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Diff { id: move id, op }, around: s.prefs.around })
 }
 
 /// Scrolls the graph so that what's picked is in sight.
 priv fn State.reveal(mut s: State) {
-    let top = s.at.to_f32() * ROW_H
+    let top = s.at.to_f32() * s.row_h()
     let off = ui.engine.points(s.list.offset())
     let room = s.list_h()
-    let to = if top < off { top } else if top + ROW_H > off + room { top + ROW_H - room } else { return }
+    let to = if top < off { top } else if top + s.row_h() > off + room { top + s.row_h() - room } else { return }
     let _ = s.list.scroll_to(ui.engine.units(to))
 }
 
@@ -561,14 +638,74 @@ priv fn State.start(mut s: State, at: str, move what: What, doing: Doing, label:
     s.seq += 1
     s.doing = doing
     s.label = label.clone()
-    s.outbox.push(Job { seq: s.seq, at: at.clone(), what: move what })
+    let find: str = if what is .Log { .. } { s.hunting = s.hunt.clone(); s.hunt.clone() } else { "" }
+    s.outbox.push(Job { seq: s.seq, at: at.clone(), what: move what, most: s.reach(), find: move find })
+}
+
+/// How many changes to list again: those you scrolled past, what's picked, and some more.
+priv fn State.reach(s: State) -> u64 {
+    let seen = ((ui.engine.points(s.list.offset()) + s.list_h()) / s.row_h()).to_u64()
+    std.num.min(std.num.max(seen, s.at) + PAGE, MOST)
+}
+
+/// The operation that the graph is of.
+priv fn State.graph_op(s: State) -> str { if s.previews() { if s.dropped is .Some(m) { return m.op.clone() } }; s.last_op() }
+
+/// Rows below what's in sight that should be there before you get to them.
+const AHEAD: f32 = 60.0
+
+/// Asks for older changes when you're near the end of those that are listed.
+pub fn State.grow(mut s: State) {
+    let n = s.log.changes.len()
+    if !s.log.more || s.growing || s.root.is_empty() || n >= MOST { return }
+    let below = (n.to_f32() * s.row_h() - ui.engine.points(s.list.offset()) - s.list_h()) / s.row_h()
+    if below > AHEAD && s.at + 60 < n { return }
+    s.growing = true
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .More { revset: s.log.revset.clone(), op: s.graph_op() }, most: std.num.min(n + std.num.max(PAGE, n / 2), MOST) })
+}
+
+/// Takes a longer list. It starts with what's listed, so nothing moves.
+priv fn State.take_more(mut s: State, revset: str, op: str, move changes: Vec<Change>, move knots: Vec<Knot>, more: bool) {
+    s.growing = false
+    let n = s.log.changes.len()
+    if s.root.is_empty() || revset != s.log.revset || op != s.graph_op() || changes.len() < n { return }
+    if n > 0 && changes[n - 1].id != s.log.changes[n - 1].id { return }
+    s.log.more = more && changes.len() > n
+    s.log.changes = move changes
+    s.log.knots = move knots
+    s.relist()
+}
+
+/// What goes on by itself: a drag near an edge scrolls, and a fetch may be due.
+pub fn State.wake(mut s: State) {
+    if s.pull is .Some(p) { if p.far && p.x <= s.split {
+        let top = TOP_H + FILTER_H + s.error_h()
+        let by = edge_pull(p.y, top, top + s.list_h())
+        if by != 0.0 { let _ = s.list.scroll_by(by) }
+    } }
+    if s.cut_from is .Some(_) { if s.cut_pull is .Some(c) {
+        let top = TOP_H + s.about_h()
+        let by = edge_pull(c.1, top, top + s.diff_h())
+        if by != 0.0 { let _ = s.diff_list.scroll_by(by); s.take_over(c.0, c.1) }
+    } }
+    s.fetch_when_due()
+    s.grow()
+}
+pub fn State.drags(s: State) -> bool { (if s.pull is .Some(p) { p.far } else { false }) || s.cut_from is .Some(_) }
+
+/// How far a list scrolls while the pointer is held near its top or bottom: faster the closer it is, and past it.
+priv fn edge_pull(y: f32, top: f32, bottom: f32) -> f32 {
+    let zone = std.num.min<f32>(44.0, (bottom - top) / 4.0)
+    if y < top + zone { return -std.num.min<f32>((top + zone - y) / zone, 2.0) * 9.0 }
+    if y > bottom - zone { return std.num.min<f32>((y - bottom + zone) / zone, 2.0) * 9.0 }
+    0.0
 }
 
 /// Asks for the graph again. What comes in between makes one more. A preview isn't replaced under your eyes.
 pub fn State.ask(mut s: State, at: str) {
     if s.doing != Doing.Nothing || s.dropped is .Some(_) { s.again = true; return }
     s.again = false
-    let revset = s.asked.clone()
+    let revset = s.revset()
     s.start(at, .Log { revset: move revset }, .Listing, "Working…")
 }
 
@@ -585,6 +722,15 @@ pub fn State.run(mut s: State, move what: What, doing: Doing, label: str) {
 pub fn State.idle(s: State) -> bool { !s.root.is_empty() && s.held is .None && (s.doing == Doing.Nothing || s.doing == Doing.Listing) }
 
 pub fn State.act(mut s: State, move args: Vec<str>, on: str, label: str) { s.run(.Act { args: move args, on: on.clone() }, .Acting, label) }
+
+/// Follows a drag from a row.
+priv fn State.pull_to(mut s: State, row: u64, x: f32, y: f32) {
+    match s.pull {
+        .None => s.pull = .Some(Pull { row, x, y, far: false })
+        // A click may shake a little.
+        .Some(p) => if p.row == row { let far = p.far || std.f32.abs(p.y - y) > 6.0 || std.f32.abs(p.x - x) > 6.0; s.pull = .Some(if far { Pull { row, x, y, far } } else { Pull { row, x: p.x, y: p.y, far } }) }
+    }
+}
 
 /// Something ended: what waited for it is next.
 priv fn State.next(mut s: State) {
@@ -615,6 +761,14 @@ priv fn State.close(mut s: State) {
     s.to_here = false
     s.asks = .None
     s.note = ""
+    s.push_open = false
+    s.push_none = ""
+    s.growing = false
+    s.hunt = ""
+    s.hunting = ""
+    s.pull_mark = ""
+    s.hushed = false
+    s.fetched_at = s.now
     s.drafts.clear()
     s.saving = ""
     s.marking = false; s.spacing = false
@@ -701,6 +855,10 @@ priv fn State.take_log(mut s: State, move l: Log) {
         if c.near.len() > 0 { for i in at + 1..s.log.changes.len() { if s.log.changes[i].id == c.near[0] { below = .Some(i); break } } }
         at = below ?? break
     }
+    // They were asked for with this list, and it's only of now.
+    let hunted = if !s.hunting.is_empty() && s.hunting == s.hunt { s.hunt = ""; std.mem.take(mut s.hunting) } else { "" }
+    if !hunted.is_empty() { s.goal = hunted.clone() }
+    let short = s.log.more
     s.log = move l
     s.root = s.log.root.clone()
     s.opening = ""
@@ -712,7 +870,12 @@ priv fn State.take_log(mut s: State, move l: Log) {
     if !s.to_here { for o in old { if s.find(o) is .Some(i) { kept = i; break } } }
     let goal = std.mem.take(mut s.goal)
     if !goal.is_empty() { for i in 0..s.log.changes.len() { if s.log.changes[i].id == goal { kept = i; break } } }
-    if !s.known.is_empty() { for i in 0..s.log.changes.len() { if !s.known.contains(s.log.changes[i].change) { kept = i } } }
+    if !s.known.is_empty() {
+        // Past the end of the list as it was, all are unknown and none is new.
+        let end = s.log.changes.len()
+        while short && end > 0 && !s.known.contains(s.log.changes[end - 1].change) { end -= 1 }
+        for i in 0..end { if !s.known.contains(s.log.changes[i].change) { kept = i } }
+    }
     s.known = Set.new()
     if s.cutting && s.dropped is .None {
         let still = false
@@ -729,7 +892,7 @@ priv fn State.take_log(mut s: State, move l: Log) {
     if s.renewing && s.dropped is .None {
         s.renewing = false
         // `jj` keeps edits it hadn't recorded as another version of the same change.
-        if here < s.log.changes.len() && s.log.changes[here].here && s.log.changes[here].split { s.note = "Up to date. Your edits from before are in another version of this change: press X." }
+        if here < s.log.changes.len() && s.log.changes[here].here && s.log.changes[here].split { s.note = "Up to date. Your edits from before are in another version of this change: press ${s.key_said("settle")}." }
     }
     let moved = kept != s.at || s.to_here
     s.to_here = false
@@ -737,6 +900,7 @@ priv fn State.take_log(mut s: State, move l: Log) {
     s.relist()
     if fresh || moved { s.reveal() }
     s.show()
+    if !hunted.is_empty() && (if s.picked() is .Some(c) { c.id != hunted } else { true }) { s.join_commit(hunted) }
     if newer.is_empty() { return }
     // What you chose stays while the conflicts of the new commit are read.
     if std.mem.take(mut s.solve) is .Some(v) { let next = move v; next.id = newer.clone(); s.solve = .Some(move next) }
@@ -775,7 +939,10 @@ pub fn State.is_new(s: State, id: str) -> bool { s.previews() && s.fresh.contain
 pub fn State.is_made(s: State, change: str) -> bool {
     if !s.previews() { return false }
     for c in s.real.changes { if c.change == change { return false } }
-    true
+    if s.log.left.contains(change) { return false }
+    // One that only came into the list because others left it was there all along.
+    for c in s.log.changes { if c.change == change { return s.fresh.contains(c.id) } }
+    false
 }
 
 /// Shows what the dropped change would do.
@@ -788,10 +955,14 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     for c in before.changes { was.insert(c.change.clone(), c.torn); ids.insert(c.id.clone()) }
     let now: Set<str> = Set.new()
     let fresh: Set<str> = Set.new()
-    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), rift: m.rift.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
+    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), rift: m.rift.clone(), mark: m.mark.clone(), ahead: m.ahead, op: op.clone(), on: on.clone(), note: m.note.clone() }
+    // Of a list that isn't whole, some are only past its end.
+    let part = before.more || l.more
+    let came: Set<str> = Set.new()
+    for c in l.came { came.insert(c.0.clone()) }
     for c in l.changes {
         now.insert(c.change.clone())
-        if ids.contains(c.id) { continue }
+        if ids.contains(c.id) || (part && !came.contains(c.id)) { continue }
         fresh.insert(c.id.clone())
         if was.get_cloned(c.change) is .None { next.made += 1; first = c.id.clone() } else { next.changed += 1 }
         let t = was.get(c.change) ?? false
@@ -799,6 +970,14 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
         if !c.torn && t { next.mended += 1 }
     }
     for c in before.changes { if !now.contains(c.change) { next.gone += 1 } }
+    if part {
+        let (kept, lost): (Set<str>, Set<str>) = (Set.new(), Set.new())
+        for c in l.left { lost.insert(c.clone()) }
+        for c in l.came { kept.insert(c.1.clone()) }
+        next.made = 0; next.changed = 0; next.gone = 0
+        for c in kept.items_view() { if lost.contains(c) { next.changed += 1 } else { next.made += 1 } }
+        for c in lost.items_view() { if !kept.contains(c) { next.gone += 1 } }
+    }
     next.into = l.into.len()
     let (were, are): (Set<str>, Set<str>) = (Set.new(), Set.new())
     for c in before.changes { if c.split { were.insert(c.change.clone()) } }
@@ -817,6 +996,8 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     s.goal = first.clone()
     s.take_log(move l)
     if !first.is_empty() { return }
+    // A bookmark is looked at where it goes.
+    if s.dropped is .Some(m) { if m.how == How.Mark { if s.find(onto) is .Some(i) { s.pick(i); return } } }
     let to = if s.find(from) is .Some(i) { i } else { s.find(onto) ?? s.at }
     s.pick(to)
 }
@@ -826,7 +1007,7 @@ pub fn State.try_move(mut s: State) {
     // What's compared isn't what the preview is of.
     if s.aging { s.end_ages(); s.show(); s.reflow(true) }
     let .Some(m) = s.dropped else { return }
-    let revset = s.asked.clone()
+    let revset = s.revset()
     if m.cut is .Some(c) { s.run(.Cut { cut: c.clone(), how: m.how, revset: move revset, on: "" }, .Trying, "Working out a preview…"); return }
     if m.mend is .Some(d) { s.run(.Mend { mend: d.clone(), revset: move revset, on: "" }, .Trying, "Working out a preview…"); return }
     if m.rift is .Some(r) { s.run(.Settle { settle: r.clone(), revset: move revset, on: "" }, .Trying, "Working out a preview…"); return }
@@ -843,6 +1024,8 @@ pub fn move_args(m: Move) -> Vec<str> {
         // That's a `Mend`, and a `Settle`.
         .Solve | .Settle => []
         .Old => ["restore", "--from=${if m.old is .Some(a) { a.id.clone() } else { "none()" }}", "--into=${m.from.rev()}"]
+        // It may go backwards: the preview says so.
+        .Mark => ["bookmark", "move", exact(m.mark), "--to=${m.onto.rev()}", "--allow-backwards"]
         .Absorb => ["absorb", "--from=${m.from.rev()}"]
         // What's on the remotes stays as it's known to be: they don't go back, and a push compares with that.
         .Past => ["op", "restore", if m.past is .Some(o) { o.id.clone() } else { "@" }, "--what=repo"]
@@ -875,9 +1058,11 @@ priv fn State.end_cut(mut s: State) {
     s.cut_of = ""
     s.picks.clear()
     s.cut_from = .None
+    s.cut_pull = .None
     s.cut_was.clear()
     s.cut_say.set("")
 }
+pub fn State.drop_cut(mut s: State) { if s.cutting { s.end_cut(); s.note = "The diff is another one now, so what you picked is gone" } }
 
 /// Shows the repository as it was after an operation. That's a preview of going back to it.
 pub fn State.visit(mut s: State, id: str) {
@@ -925,16 +1110,23 @@ priv fn State.stop_space(mut s: State) {
 }
 
 /// An answer from a worker.
-pub fn State.take(mut s: State, move a: Answer) {
+pub fn State.take(mut s: State, move a: Answer) { s.take_in(move a); s.grow() }
+priv fn State.take_in(mut s: State, move a: Answer) {
     let Answer { seq, got } = move a
     match move got {
         .Diff { id, files, cut } => {
             if id != s.diffing { return }
             s.diffing = ""
             if s.diffs.len() >= KEPT { let _ = s.diffs.remove(0) ?? Diff { id: "", files: [], cut: false } }
+            if !s.prefs.moves { forget_moves(mut files) }
             s.diffs.push(Diff { id: id.clone(), files: move files, cut })
             if id == s.drawn { s.reflow(true) }
             s.show()
+        }
+        .More { revset, op, changes, knots, more } => s.take_more(revset, op, move changes, move knots, more)
+        .NoMore { revset, op, why } => {
+            s.growing = false
+            if revset == s.log.revset && op == s.graph_op() { s.log.more = false; s.note = "Couldn't list older changes: $why"; s.relist() }
         }
         .Whole { id, path, file } => s.take_whole_file(id, path, move file)
         .Ages { id, ages } => s.take_ages(id, move ages, "")
@@ -964,6 +1156,8 @@ pub fn State.take(mut s: State, move a: Answer) {
             if !s.saving.is_empty() { let done = std.mem.take(mut s.saving); s.drafts.retain { d => d.change != done }; s.typing = false }
             if s.naming { s.naming = false; s.renaming = ""; s.mark_field.set("") }
             s.note = note_of(said)
+            // Nobody asked for it, so it says nothing.
+            if std.mem.take(mut s.hushed) { s.again = true; s.next(); return }
             let more = std.mem.take(mut s.to_say)
             if !more.is_empty() { s.note = move more }
             if s.space_saving { s.end_space() }
@@ -995,7 +1189,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
-                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), rift: m.rift.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
+                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), rift: m.rift.clone(), mark: m.mark.clone(), ahead: m.ahead, op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
                 s.dropped = .Some(move next)
                 s.try_move()
                 // If you say no, the graph isn't what it was either.
@@ -1015,6 +1209,8 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.naming = false
             s.stop_space()
             s.to_here = false
+            if std.mem.take(mut s.hushed) { s.note = "Couldn't fetch by itself. Fetch says why."; s.again = true; s.next(); return }
+            if s.push_open { s.push_none = move why; s.again = true; s.next(); return }
             if s.dropped is .Some(m) {
                 let next = m.clone()
                 next.why = move why
@@ -1070,7 +1266,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.doing = .Nothing
             // The dry run recorded your edits first.
             s.again = true
-            if lines.is_empty() { if why == "Nothing to push" { s.note = s.unpushed_said() } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone(), first: s.push_first.clone() }) }
+            if lines.is_empty() { s.push_none = if why == "Nothing to push" { s.unpushed_said() } else { move why } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone(), first: s.push_first.clone() }) }
             s.refit()
             s.next()
         }
@@ -1092,10 +1288,12 @@ pub fn State.take(mut s: State, move a: Answer) {
     }
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) { act_out(mut s, move msg, mut cmds); s.grow() }
+priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Tick | .Choose | .MacLook => {}
-        .Paint(c) => { s.colors = c; s.save_colors = true }
+        .Tick | .Choose | .MacLook | .CopyThis(_) | .Browse(_) | .Finder => {}
+        .ForgetAll => { s.recent.clear(); s.save_recent = true }
+        .Paint(c) => { s.colors = c; s.save_prefs = true }
         .Window(i) => {
             let back = i.focused && !s.focused
             let sized = i.w != s.w || i.h != s.h
@@ -1112,11 +1310,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Open(path) => {
             s.close()
+            s.prefs_open = false
             s.trouble = ""
             s.opening = path.clone()
             s.ask(path)
         }
-        .Leave => { s.close(); s.opening = ""; s.trouble = "" }
+        .Leave => { s.close(); s.prefs_open = false; s.opening = ""; s.trouble = "" }
         .Forget(path) => { s.recent.retain { r => r != path }; s.save_recent = true }
         .Refresh => if !s.root.is_empty() { s.diff_error = ""; let root = s.root.clone(); s.ask(root) }
         .Type(c) => { let _ = s.field.apply_change(c) }
@@ -1135,10 +1334,15 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FocusFilter => if !s.root.is_empty() { s.field.select_all(); cmds.focus(field_id()) }
         .Pick(i) => { s.timing = false; s.pick(i); cmds.focus(ui.Id.none()) }
         .Step { down } => if s.shows_solve() { s.step_clash(down) } else if s.shows_times() { s.step_time(down) } else if s.shows_twin() { s.step_edit(down) } else if s.shows_rifts() { if down { s.go_rift(s.rift_at + 1) } else if s.rift_at > 0 { s.go_rift(s.rift_at - 1) } } else if s.shows_ages() { s.step_age(down) } else if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
-        .GoHere => for i in 0..s.log.changes.len() { if s.log.changes[i].here { s.pick(i); return } }
+        .GoHere => {
+            for i in 0..s.log.changes.len() { if s.log.changes[i].here { s.pick(i); return } }
+            // It may be further down than what's listed.
+            let id: str = if s.space() is .Some(w) { w.id.clone() } else { "" }
+            if !id.is_empty() && s.dropped is .None { s.show_commit(id) }
+        }
         .WheelLog(dy) => { let _ = s.list.scroll_by(dy) }
         .WheelDiff(dy) => { let _ = s.diff_list.scroll_by(dy) }
-        .Page { down } => if s.panes is .Some(p) && s.shows_solve() { let by = s.panes_h() - CODE_H * 3.0; let to = p.at + (if down { by } else { -by }); s.scroll_panes(to) } else if s.shows_solve() { let by = s.solve_h() - HEAD_H - CODE_H * 2.0; let _ = s.solve_list.scroll_by(if down { by } else { -by }) } else if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else if s.shows_twin() { if s.twin is .Some(t) { let by = s.twin_h() - CODE_H * 3.0; let to = t.panes.at + (if down { by } else { -by }); s.scroll_twin(to) } } else { let by = s.diff_h() - HEAD_H - CODE_H * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
+        .Page { down } => if s.panes is .Some(p) && s.shows_solve() { let by = s.panes_h() - s.line_h() * 3.0; let to = p.at + (if down { by } else { -by }); s.scroll_panes(to) } else if s.shows_solve() { let by = s.solve_h() - HEAD_H - s.line_h() * 2.0; let _ = s.solve_list.scroll_by(if down { by } else { -by }) } else if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else if s.shows_twin() { if s.twin is .Some(t) { let by = s.twin_h() - s.line_h() * 3.0; let to = t.panes.at + (if down { by } else { -by }); s.scroll_twin(to) } } else { let by = s.diff_h() - HEAD_H - s.line_h() * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
         .Jump(file) => {
             let top: f32 = 0.0
             for i in 0..s.rows.len() {
@@ -1200,7 +1404,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Abandon => {
             if !s.idle() || !s.can_write() { return }
-            let rev: str = if s.picked() is .Some(c) { c.rev() } else { return }
+            let (rev, name): (str, str) = if s.picked() is .Some(c) { (c.rev(), named(c)) } else { return }
+            if s.prefs.ask_abandon { s.asks = .Some(.Abandon { rev: move rev, name: move name }); s.refit(); return }
             s.act(["abandon", rev], "", "Abandoning…")
         }
         .Undo => {
@@ -1228,26 +1433,34 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let n = redo_steps(s.log.ops)
             if n > 1 { s.run(.Steps { steps: Vec.filled(n, args), on: move on }, .Acting, "Redoing…") } else { s.act(move args, on, "Redoing…") }
         }
-        .Fetch => if s.idle() && s.dropped is .None { s.run(.Fetch, .Acting, "Fetching…") }
+        .Fetch => if s.idle() && s.dropped is .None { s.fetched_at = s.now; s.run(.Fetch, .Acting, "Fetching…") }
         .Push => if s.idle() && s.dropped is .None { s.plan_push([], []) }
+        .DragMark { row, name, x, y } => {
+            if s.dropped is .Some(_) || row >= s.log.changes.len() { return }
+            s.pull_mark = move name
+            s.pull_to(row, x, y)
+        }
         .Drag { row, x, y } => {
             if s.dropped is .Some(_) || row >= s.log.changes.len() || s.log.changes[row].fixed { return }
-            match s.pull {
-                .None => s.pull = .Some(Pull { row, x, y, far: false })
-                // A click may shake a little.
-                .Some(p) => if p.row == row { let far = p.far || std.f32.abs(p.y - y) > 6.0 || std.f32.abs(p.x - x) > 6.0; s.pull = .Some(if far { Pull { row, x, y, far } } else { Pull { row, x: p.x, y: p.y, far } }) }
-            }
+            s.pull_mark = ""
+            s.pull_to(row, x, y)
         }
         .LetGo { row, done } => {
             let to = s.over()
             let far = if s.pull is .Some(p) { p.far } else { false }
+            let mark = std.mem.take(mut s.pull_mark)
             s.pull = .None
             if !done { return }
             if !far { s.timing = false; s.pick(row); cmds.focus(ui.Id.none()); return }
             let i = to ?? return
             if !s.idle() || row >= s.log.changes.len() { return }
+            if !mark.is_empty() {
+                s.dropped = .Some(Move { from: s.log.changes[row].clone(), onto: s.log.changes[i].clone(), how: .Mark, mark: move mark, ahead: s.on_top(row, i) })
+                s.try_move()
+                return
+            }
             // It can't go onto what's on top of it and bring that along.
-            let how: How = if s.on_top(row, i) { .Alone } else { .Branch }
+            let how: How = if s.on_top(row, i) && s.prefs.drop != "squash" { .Alone } else { s.drop_how() }
             s.dropped = .Some(Move { from: s.log.changes[row].clone(), onto: s.log.changes[i].clone(), how })
             s.try_move()
         }
@@ -1272,25 +1485,38 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.act(move args, on, "Applying…")
                 return
             }
+            if s.push_open && s.asks is .None { if !s.push_none.is_empty() { update(mut s, .No, mut cmds) }; return }
             if !s.idle() { return }
             match std.mem.take(mut s.asks) {
                 .Some(.UndoEdits(on)) => s.act(["undo"], on, "Undoing…")
+                .Some(.Abandon { rev, .. }) => s.act(["abandon", rev.clone()], "", "Abandoning…")
                 .Some(.UndoFar { on, .. }) => s.undo(["undo", "--allow-cross-workspace"], on)
                 .Some(.Remove { name, root, on, .. }) => {
                     let args: Vec<str> = ["workspace", "remove", "--", name.clone()]
                     s.leaving = root.clone()
                     s.act(move args, on, "Removing…")
                 }
-                .Some(.Push { on, args, first, .. }) => {
+                .Some(.Push { on, args, first, lines }) => {
+                    s.push_open = false
+                    let far: str = if lines.len() > 0 && lines[0].starts_with("Changes to push to ") { " to ${push_to_of(lines[0])}" } else { "" }
                     let all: Vec<str> = ["git", "push"]
                     for a in args { all.push(a.clone()) }
                     if first.is_empty() { s.act(move all, on, "Pushing…") } else { s.run(.Steps { steps: [first.clone(), move all], on: on.clone() }, .Acting, "Pushing…") }
+                    s.to_say = "Pushed$far"
                 }
                 _ => s.refit()
             }
         }
         .No => {
-            if s.pull is .Some(_) { s.pull = .None; return }
+            if s.pull is .Some(_) { s.pull = .None; s.pull_mark = ""; return }
+            if s.push_open {
+                s.push_open = false
+                s.push_none = ""
+                s.asks = .None
+                // It may still be looking.
+                if s.doing == Doing.Planning { s.seq += 1; s.doing = .Nothing; s.again = true; s.next() }
+                return
+            }
             if s.dropped is .Some(_) { if s.doing != Doing.Acting { s.end_move() }; return }
             if s.asks is .None && s.cuts() { s.end_cut(); s.refit(); return }
             if s.asks is .None && s.shows_solve() { s.end_solve(); s.refit(); return }
@@ -1375,13 +1601,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.refit()
         }
         .CutLine { file, line } => s.take_lines(file, line, line + 1)
-        .CutDrag { row, y } => s.take_over(row, y)
+        .CutDrag { row, y } => { s.cut_pull = .Some((row, y)); s.take_over(row, y) }
         .CutLet { row, done } => {
             if s.cut_from is .Some(_) { if !done { s.picks = s.cut_was.clone() } } else if done && row < s.rows.len() {
                 // It went nowhere, so it was a click.
                 if s.rows[row] is .Code { file, line, .. } { s.take_lines(file, line, line + 1) }
             }
             s.cut_from = .None
+            s.cut_pull = .None
             s.cut_was.clear()
         }
         .CutEdit(n) => s.take_edit(n)
@@ -1465,7 +1692,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !s.cuts() || !s.idle() || !s.cut_trouble().is_empty() { return }
             let c: Change = if s.picked() is .Some(c) { c.to_owned() } else { return }
             let cut = s.cut()
-            s.dropped = .Some(Move { from: c.clone(), onto: move c, how: .Below, cut: .Some(move cut) })
+            s.dropped = .Some(Move { from: c.clone(), onto: move c, how: s.part_how(), cut: .Some(move cut) })
             cmds.focus(ui.Id.none())
             s.try_move()
         }
@@ -1527,5 +1754,45 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .WheelTimes(dy) => { let _ = s.time_list.scroll_by(dy) }
         .Visit(id) => s.visit(id)
+        .Prefs(on) => {
+            s.prefs_open = on
+            s.sure = false
+            s.binding = .None
+            s.key_field.set("")
+            let own = s.prefs.revset.clone()
+            s.own_revset.set(own)
+            cmds.focus(ui.Id.none())
+        }
+        .PrefsKeys(on) => { if !s.prefs_open { update(mut s, .Prefs(true), mut cmds) }; s.key_tab = on; s.sure = false }
+        .Set(p) => s.adopt(move p)
+        .OwnRevset(c) => { let _ = s.own_revset.apply_change(c) }
+        .SaveRevset => { let next = Settings { revset: s.own_revset.value.trim(), ..s.prefs.clone() }; s.adopt(move next); cmds.focus(ui.Id.none()) }
+        .Sure(on) => s.sure = on
+        .ResetPrefs => { s.colors = .System; let next = Settings { keys: s.prefs.keys.clone() }; s.adopt(move next) }
+        .ResetKeys => { s.prefs.keys.clear(); s.save_prefs = true; s.sure = false }
+        .FindKey(c) => { let _ = s.key_field.apply_change(c) }
+        .Rebind { id, more } => { s.binding = .Some(Binding { id: move id, more }); cmds.focus(bind_id()) }
+        .Bound(chord) => s.bound(chord)
+        .BindAnyway => s.bind_anyway()
+        .BindEnd => { s.binding = .None; cmds.focus(ui.Id.none()) }
+        .Unbind(id) => if deed_of(id) is .Some(d) { s.set_keys(d, []) }
+        .ResetKey(id) => if deed_of(id) is .Some(d) { let keys = d.keys.clone(); s.set_keys(d, keys) }
+        .Palette(on) => { s.show_palette(on); cmds.focus(if on { pal_field_id() } else { ui.Id.none() }) }
+        .PalType(c) => { let was = s.pal_field.value.clone(); let _ = s.pal_field.apply_change(c); if s.pal_field.value != was { s.pal_at = 0; s.pal_top = 0 } }
+        .PalStep { down } => { let to = if down { s.pal_at + 1 } else if s.pal_at > 0 { s.pal_at - 1 } else { 0 }; s.pal_go(to) }
+        .PalWheel(dy) => {
+            s.pal_wheel += dy
+            let n = s.choices().len()
+            while s.pal_wheel >= 36.0 { s.pal_wheel -= 36.0; if s.pal_top + PAL_ROWS < n { s.pal_top += 1 } }
+            while s.pal_wheel <= -36.0 { s.pal_wheel += 36.0; if s.pal_top > 0 { s.pal_top -= 1 } }
+        }
+        .PalGo(i) => {
+            if i is .Some(n) { s.pal_at = n }
+            let m = s.pal_msg() ?? return
+            s.show_palette(false)
+            cmds.focus(ui.Id.none())
+            update(mut s, move m, mut cmds)
+        }
+        .Hold => if s.pal_open { cmds.focus(pal_field_id()) } else if s.binding is .Some(_) { cmds.focus(bind_id()) }
     }
 }

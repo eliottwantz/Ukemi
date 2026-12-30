@@ -5,7 +5,15 @@ A native macOS app for [Jujutsu](https://github.com/jj-vcs/jj) (`jj`), written i
 
 Open a repository, see its graph and read the diff of a change. Describe changes, make new ones, abandon them,
 fetch and push. Drag a change onto another one to rebase or squash it: Ukemi shows what the repository would
-look like, conflicts included, and nothing happens until you apply it. Everything but a push can be undone.
+look like, conflicts included, and nothing happens until you apply it. Everything but a push can be undone. Drag a
+bookmark to move it, the same way. Near its edge the graph scrolls along.
+
+The graph lists the whole history, and older changes come as you scroll. Type a revset to narrow it, or choose in the
+settings what it lists by itself.
+
+`⌘K` opens the command palette: everything that can be done now, and any bookmark, change or repository by a few letters.
+The menu bar has it all too. The settings have colors, the size of code, rows on one line, what a drop does first, fetching by
+itself, and more. Every key can be changed there, and put back one by one or all at once.
 
 Split a change by picking files, hunks or single lines of its diff. They become a new change below it, above it or
 beside it, and you see both before you apply it.
@@ -71,10 +79,16 @@ asks your login shell. `UKEMI_JJ` overrides that.
 
 ## Keys
 
+These are the ones it comes with. *Keyboard shortcuts* in the Help menu shows yours and changes them, apart from `Return`,
+`Esc` and the numbers in conflicts.
+
 | Key | Does |
 |---|---|
+| `⌘K` | Command palette |
+| `⌘,` | Settings |
+| `⌘+` / `⌘-` / `⌘0` | Larger or smaller code, or its own size |
 | `⌘O` | Open a repository |
-| `⇧⌘L` | Light or dark. The window follows the Mac until you choose, and the first page can put that back. |
+| `⇧⌘L` | Light or dark. The window follows the Mac until you choose, and the settings can put that back. |
 | `⌘R` | Refresh. Coming back to the window does too. |
 | `↓` / `↑`, `J` / `K` | Next or previous change |
 | `@` | Go to the working copy |
@@ -106,7 +120,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `⇧⌘F` / `⇧⌘P` | Fetch, or see what a push would send |
 | `Return` / `Esc` | Yes or no to a preview or a question |
 | `Space` / `⇧Space` | Page through the diff |
-| `/` | Type a revset. `Return` lists it, `Esc` puts the old one back, and an empty one is your own default. |
+| `/` | Type a revset. `Return` lists it, `Esc` puts the old one back, and an empty one lists what the settings say: everything, at first. |
 
 ## How it changes a repository
 
@@ -115,6 +129,10 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - A preview runs the real command with `--no-integrate-operation` and lists the result with `--at-operation`.
   Applying it runs the command again. `jj op integrate` would add operations of its own, so that one undo isn't
   enough, and can leave divergent changes when something else ran in between.
+- The graph lists 300 changes at first, and more when you get near the end. In a preview of such a list, the numbers of
+  changes that are new, rewritten or gone are still for the whole repository.
+- A push always asks first, and lists what it would send. When there's nothing, it says why.
+- Fetching by itself is off until you turn it on in the settings. It waits while you're in the middle of something.
 - Applying, undoing and pushing first check that the last operation is still the one you were shown.
 - Splitting runs `jj split` with a small script as its diff editor, which writes the lines you picked. The change you split
   keeps its ID, description and bookmarks; what you picked is the new one. If the change was rewritten meanwhile,
@@ -179,6 +197,11 @@ Xcode 26 or later.
 | `src/spaces.blood`, `src/spaces_view.blood` | Workspaces, and the list of them |
 | `src/rifts.blood`, `src/rifts_view.blood` | Settling divergent changes, and steps that are undone together |
 | `src/times_view.blood` | The timeline |
+| `src/keys.blood` | Every command with its name and keys, and changing those |
+| `src/palette.blood`, `src/menus.blood` | What the palette and the menu bar offer |
+| `src/prefs.blood`, `src/prefs_view.blood` | The settings, and their two pages |
+| `src/sheets_view.blood` | What opens over the window: the palette, a push and the question for a key |
+| `mac/ukemi_mac.m` | The menu bar, the About panel, and whether the Mac is light or dark |
 | `src/state.blood` | The state, and what each message does to it |
 | `src/*_view.blood`, `src/view.blood`, `src/look.blood` | Drawing |
 | `src/main.blood` | The window, the workers and the disk |

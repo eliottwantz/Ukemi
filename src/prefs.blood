@@ -1,0 +1,82 @@
+/// What you chose in the settings, and what a change of it does.
+namespace ukemi
+
+/// What's kept between two times you open the app, besides the list of repositories. What a file lacks is as it is here.
+@derive(Eq, std.Json) pub struct Settings {
+    pub colors: str = ""
+    /// How large code is, in points.
+    pub text: u64 = 12
+    /// One line for each change in the graph instead of two.
+    pub low: bool = false
+    /// The graph shows bookmarks that are only on remotes.
+    pub far: bool = true
+    /// What an empty revset field lists: `all`, `mine`, `jj` for your own `revsets.log`, or `own` for the one below.
+    pub lists: str = "all"
+    pub revset: str = ""
+    /// Lines around an edit.
+    pub around: u64 = 3
+    /// Lines that moved look different from those that came or went.
+    pub moves: bool = true
+    /// What dropping a change on another one tries first: `branch`, `alone` or `squash`.
+    pub drop: str = "branch"
+    /// Where lines go that are split off: `below`, `above` or `beside`.
+    pub part: str = "below"
+    pub ask_abandon: bool = false
+    /// Opens the last repository when the app starts.
+    pub reopen: bool = false
+    /// Minutes between two fetches that you didn't ask for, or 0 for never.
+    pub fetch: u64 = 0
+    pub keys: Vec<Bind> = []
+}
+
+/// Between these the size of code can be.
+pub const TEXT_LEAST: u64 = 9
+pub const TEXT_MOST: u64 = 20
+
+/// Your own changes and bookmarks, with all of the history below them.
+const MINE: str = "::(trunk() | @ | bookmarks() | mutable())"
+
+/// The revset that's listed. Nothing is what `revsets.log` in your config says.
+pub fn State.revset(s: State) -> str {
+    if !s.asked.is_empty() { return s.asked.clone() }
+    match s.prefs.lists { "mine" => MINE.clone(), "jj" => "", "own" if !s.prefs.revset.trim().is_empty() => s.prefs.revset.trim(), _ => EVERY.clone() }
+}
+/// What the empty field says that is.
+pub fn State.lists_said(s: State) -> str {
+    match s.prefs.lists { "mine" => "Your work and its history", "jj" | "own" if !s.log.revset.is_empty() && s.asked.is_empty() => s.log.revset.clone(), _ => "All changes. Type a revset to narrow them." }
+}
+
+pub fn State.drop_how(s: State) -> How { match s.prefs.drop { "alone" => .Alone, "squash" => .Squash, _ => .Branch } }
+pub fn State.part_how(s: State) -> How { match s.prefs.part { "above" => .Above, "beside" => .Beside, _ => .Below } }
+
+/// Takes other settings, and shows what's different with them.
+pub fn State.adopt(mut s: State, move p: Settings) {
+    let was = std.mem.replace(mut s.prefs, move p)
+    let now = s.prefs.clone()
+    s.save_prefs = true
+    s.sure = false
+    if was.fetch != now.fetch { s.fetched_at = s.now }
+    if s.root.is_empty() { return }
+    if was.around != now.around || was.moves != now.moves {
+        // What's picked is of the diff as it was.
+        s.drop_cut()
+        s.diffs.clear()
+        s.twin = .None
+        s.diff_error = ""
+        s.reshow()
+    }
+    s.relist()
+    s.reflow(false)
+    if (was.lists != now.lists || was.revset != now.revset) && s.asked.is_empty() { let root = s.root.clone(); s.ask(root) }
+}
+
+/// Fetches by itself when it's time, and nothing else is going on.
+pub fn State.fetch_when_due(mut s: State) {
+    if s.prefs.fetch == 0 || s.root.is_empty() || s.now - s.fetched_at < s.prefs.fetch.to_i64() * 60 { return }
+    if s.doing != Doing.Nothing || s.held is .Some(_) || s.dropped is .Some(_) || s.asks is .Some(_) || s.push_open || s.cuts() || s.shows_solve() || s.pull is .Some(_) || s.log.remotes.is_empty() { return }
+    s.fetched_at = s.now
+    s.hushed = true
+    let note = s.note.clone()
+    s.run(.FetchQuietly, .Acting, "Fetching…")
+    s.note = move note
+}

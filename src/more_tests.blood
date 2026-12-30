@@ -1,0 +1,422 @@
+/// A list that goes on as you scroll, dragging to what isn't in sight, keys of your own, the palette and the settings.
+namespace ukemi
+
+priv fn window(s: State) -> ui.Scene<Msg> { let w = ui.Scene.open<Msg>(16384, s.w, s.h); w.prefer(.Instant); show(mut w, s); w }
+priv fn press_key(mut s: State, mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) { w.input_with(mut s, .Key { key, mods }, draw, on); show(mut w, s) }
+priv fn many(n: u64) -> Vec<(str, str)> { [("$i", "i$i") for i in 0..n] }
+/// The job of a kind that's waiting, which goes from the list.
+priv fn more_job(mut s: State) -> Option<Job> { for i in 0..s.outbox.len() { if s.outbox[i].what is .More { .. } { let j = s.outbox[i].clone(); s.outbox.clear(); return .Some(move j) } }; .None }
+priv fn longer(n: u64, more: bool) -> Found { let l = log(many(n)); .More { revset: "all()", op: "", changes: l.changes.clone(), knots: l.knots.clone(), more } }
+
+test "older changes are asked for before you get to the end, and nothing moves when they come" {
+    let s = opened(many(200))
+    s.log.more = true
+    s.relist()
+    s.grow()
+    assert s.outbox.is_empty()
+    go(mut s, .WheelLog(130.0 * ROW_H))
+    let j = more_job(mut s) ?? { assert false; return }
+    assert j.most == 500 && s.is_busy()
+    // It's asked for once.
+    go(mut s, .WheelLog(10.0))
+    assert more_job(mut s) is .None
+    let (off, at) = (s.list.offset(), s.log.changes[s.at].id.clone())
+    s.take(Answer { seq: 0, got: longer(500, true) })
+    assert s.log.changes.len() == 500 && s.log.knots.len() == 500 && s.list.offset() == off && s.log.changes[s.at].id == at && !s.growing
+    // The end is reached, and then there's nothing to ask for.
+    go(mut s, .WheelLog(1.0e6))
+    assert more_job(mut s) is .Some(_)
+    s.take(Answer { seq: 0, got: longer(600, false) })
+    go(mut s, .WheelLog(1.0e6))
+    assert more_job(mut s) is .None && !s.log.more
+    // A refresh lists what you scrolled past again.
+    s.outbox.clear()
+    go(mut s, .Refresh)
+    assert job(mut s).most == 600 + PAGE
+}
+
+test "older changes of another list are left out" {
+    let s = opened(many(60))
+    s.log.more = true
+    s.grow()
+    assert more_job(mut s) is .Some(_)
+    s.log.revset = "mine()"
+    s.take(Answer { seq: 0, got: longer(300, false) })
+    assert s.log.changes.len() == 60 && more_job(mut s) is .Some(_)
+    s.take(Answer { seq: 0, got: .NoMore { revset: "mine()", op: "", why: "no" } })
+    assert !s.log.more && !s.note.is_empty() && more_job(mut s) is .None
+}
+
+/// A repository of `n` changes in a row, made at once.
+priv fn long(at: str, n: u64) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    let out: str = ""
+    for i in 1..n + 1 {
+        let (m, f) = ("c$i", "$i\n")
+        out.push("commit refs/heads/main\nmark :$i\ncommitter T <t@example.com> ${1_500_000_000 + i * 60} +0000\ndata ${m.len()}\n$m\n")
+        if i > 1 { out.push("from :${i - 1}\n") }
+        out.push("M 100644 inline f.txt\ndata ${f.len()}\n$f\n")
+    }
+    std.sys.write_text("$at.import", out)?
+    sh(at, "git init -q . && git fast-import --quiet < \"$at.import\" && rm \"$at.import\"")?
+    let _ = jj(at, ["git", "init", "--colocate", "--config=user.name=Test", "--config=user.email=test@example.com"])?
+    for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revset-aliases.'immutable_heads()'", "none()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+
+}
+priv fn doing_some(at: str, what: What, most: u64, find: str) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } { let a = move run(Jj.at("jj"), Job { seq: 1, at: at.clone(), what: what.clone(), most, find: find.clone() }); a.got.clone() }
+
+test "a long history comes in parts, and a preview of a part counts what's really different" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        long(at, 700)?
+        let .Log(l) = doing_some(at, .Log { revset: EVERY }, 300, "") else { assert false; return }
+        assert l.more && l.changes.len() == 300 && l.changes[299].title() == "c402"
+        // The rest is of the same operation, and starts the same.
+        let .More { changes, knots, more, .. } = doing_some(at, .More { revset: EVERY, op: l.ops[0].id.clone() }, 900, "") else { assert false; return }
+        assert !more && changes.len() == 702 && knots.len() == 702 && changes[299].id == l.changes[299].id && changes[701].root
+        // One that's far down is listed with everything above it.
+        let far = changes[650].id.clone()
+        let .Log(deep) = doing_some(at, .Log { revset: EVERY }, 300, far) else { assert false; return }
+        assert deep.changes.len() == 702 && deep.changes[650].id == far
+        // Abandoning one makes room at the end of the list. That's nothing new, and nothing else is gone.
+        let s = State {}
+        go(mut s, .Open(at.clone()))
+        s.outbox.clear()
+        s.take(Answer { seq: s.seq, got: .Log(l.clone()) })
+        let c = l.changes[10].clone()
+        s.dropped = .Some(Move { from: c.clone(), onto: l.changes[5].clone(), how: .Squash })
+        s.seq = 7
+        s.doing = .Trying
+        s.take(Answer { seq: 7, got: doing_some(at, .Try { args: ["abandon", c.rev()], revset: EVERY }, 300, "") })
+        // Each of them edits the same line, so those on top are in conflict.
+        let m = plan_of(s)
+        std.test.assert_eq("counts", "${m.made} ${m.changed} ${m.gone} ${m.torn}", "0 10 1 10")
+        assert s.previews() && s.is_new(s.log.changes[3].id) && !s.is_new(s.log.changes[299].id) && !s.is_made(s.log.changes[299].change)
+    }
+}
+
+test "a commit further down than the list is gone to" {
+    let s = opened(many(100))
+    s.log.more = true
+    s.log.marks = [Mark { place: .Here, name: "old", at: ["i250"] }]
+    go(mut s, .Mark { op: .Show, name: "old", remote: "" })
+    let j = s.outbox[0].clone()
+    assert j.what is .Log { revset } && revset == EVERY && j.find == "i250"
+    s.outbox.clear()
+    s.take(Answer { seq: j.seq, got: .Log(log(many(550))) })
+    assert s.at == 250 && s.hunt.is_empty() && s.asked.is_empty()
+    // One that the list doesn't have at all joins it.
+    s.outbox.clear()
+    s.log.more = true
+    s.show_commit("zzz")
+    let k = s.outbox[0].clone()
+    s.outbox.clear()
+    s.take(Answer { seq: k.seq, got: .Log(log(many(550))) })
+    assert s.asked == "(all()) | commit_id(zzz)"
+}
+
+test "a change can be dropped on one that's out of sight" {
+    let s = opened(many(100))
+    let w = window(s)
+    let (x, top) = (200.0f32, TOP_H + FILTER_H)
+    w.input_with(mut s, .Move { x, y: top + 60.0 }, draw, on)
+    w.input_with(mut s, .Down { x, y: top + 60.0 }, draw, on)
+    w.input_with(mut s, .Move { x, y: top + 200.0 }, draw, on)
+    let low = top + s.list_h() - 6.0
+    w.input_with(mut s, .Move { x, y: low }, draw, on)
+    show(mut w, s)
+    assert s.drags() && went(s.list) == 0.0
+    for _i in 0..200 { s.wake(); show(mut w, s) }
+    // The row it started on is long gone, and the drag goes on.
+    assert went(s.list) > 1000.0 && s.drags()
+    w.input_with(mut s, .Move { x, y: top + 200.0 }, draw, on)
+    show(mut w, s)
+    let off = went(s.list)
+    for _i in 0..10 { s.wake(); show(mut w, s) }
+    assert went(s.list) == off
+    let to = s.over() ?? 0
+    assert to > 20
+    w.input_with(mut s, .Up { x, y: top + 200.0 }, draw, on)
+    assert plan_of(s).from.id == "i1" && plan_of(s).onto.id == "i$to" && s.pull is .None
+}
+
+test "a drag over lines scrolls the diff, and picks those that come" {
+    let (s, w) = tall()
+    go(mut s, .Cut)
+    show(mut w, s)
+    let (x, top) = (s.split + 200.0, TOP_H + s.about_h())
+    let y = top + SUM_H + FILE_H + GAP_H + HEAD_H + s.line_h() * 3.5
+    w.input_with(mut s, .Move { x, y }, draw, on)
+    w.input_with(mut s, .Down { x, y }, draw, on)
+    let low = top + s.diff_h() - 4.0
+    w.input_with(mut s, .Move { x, y: low }, draw, on)
+    show(mut w, s)
+    let (some, _) = s.cut_count()
+    assert some > 5
+    for _i in 0..150 { s.wake(); show(mut w, s) }
+    let (now, _) = s.cut_count()
+    assert now > some + 40 && s.drags()
+    w.input_with(mut s, .Up { x, y: low }, draw, on)
+    assert !s.drags() && s.cut_pull is .None && s.cut_count().0 == now
+}
+
+test "a bookmark is dragged to another change, and that's previewed" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    s.log.changes[1].marks = ["main*", "main@origin"]
+    let w = window(s)
+    let top = TOP_H + FILTER_H
+    let (x, y) = (52.0f32, top + ROW_H * 1.35)
+    w.input_with(mut s, .Move { x, y }, draw, on)
+    w.input_with(mut s, .Down { x, y }, draw, on)
+    w.input_with(mut s, .Move { x, y: top + 20.0 }, draw, on)
+    show(mut w, s)
+    std.test.assert_eq("held", s.pull_mark, "main")
+    w.input_with(mut s, .Up { x, y: top + 20.0 }, draw, on)
+    let m = plan_of(s)
+    assert m.how == .Mark && m.ahead && m.onto.id == "a" && s.pull_mark.is_empty()
+    std.test.assert_eq("runs", args_of(s.outbox[s.outbox.len() - 1]), "bookmark move exact:\"main\" --to=exactly(change_id(c1), 1) --allow-backwards")
+    show(mut w, s)
+    // A click on it is one on its row.
+    let r = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    r.log.changes[1].marks = ["main"]
+    let q = window(r)
+    click(mut q, mut r, x, y)
+    assert r.at == 1 && r.dropped is .None
+}
+
+test "moving a bookmark is previewed by jj itself, backwards too" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        sample(at)?
+        let l = log_of(at, "")
+        let (first, left) = (titled(l, "first \"quoted\" {\"a\": 1}"), titled(l, "left"))
+        let there = Move { from: first.clone(), onto: left.clone(), how: .Mark, mark: "base" }
+        let .Tried { log: seen, on: before, .. } = doing(at, .Try { args: move_args(there), revset: "" }) else { assert false; return }
+        assert titled(seen, "left").marks == ["base"] && seen.came.is_empty() && titled(log_of(at, ""), "left").marks.is_empty()
+        assert doing(at, .Act { args: move_args(there), on: before }) is .Did(_)
+        let back_again = Move { from: left.clone(), onto: first.clone(), how: .Mark, mark: "base" }
+        std.test.assert_eq("back", act_on(at, move_args(back_again)), "ok")
+        assert titled(log_of(at, ""), "left").marks.is_empty()
+    }
+}
+
+test "a push is asked about over the window, from the start until you say yes" {
+    let s = opened([("1", "a"), ("2", "b")])
+    let w = window(s)
+    press_key(mut s, mut w, .Char { ch: 'p' }, ui.Mods { cmd: true, shift: true })
+    assert s.push_open
+    let j = job(mut s)
+    // Nothing to send says so there too, with what could be sent.
+    s.log.marks = [Mark { place: .Here, name: "topic" }]
+    s.take(Answer { seq: j.seq, got: .Plan { lines: [], why: "Nothing to push", on: "o" } })
+    show(mut w, s)
+    assert s.push_open && s.push_none.contains("topic") && s.asks is .None && s.note.is_empty()
+    press_key(mut s, mut w, .Escape, ui.Mods {})
+    assert !s.push_open && s.push_none.is_empty()
+    listed(mut s, [("1", "a"), ("2", "b")])
+    go(mut s, .Push)
+    let k = job(mut s)
+    s.take(Answer { seq: k.seq, got: .Plan { lines: ["Changes to push to origin:", "bookmark: main [move forward]"], why: "", on: "o1" } })
+    listed(mut s, [("1", "a"), ("2", "b")])
+    show(mut w, s)
+    // Keys for the window don't reach past it, and it takes no room at the bottom.
+    press_key(mut s, mut w, .Char { ch: 'n' }, ui.Mods {})
+    assert s.push_open && s.outbox.is_empty() && s.strip_h() == 0.0
+    press_key(mut s, mut w, .Enter, ui.Mods {})
+    let p = job(mut s)
+    assert args_of(p) == "git push" && !s.push_open
+    s.take(Answer { seq: p.seq, got: .Did("") })
+    std.test.assert_eq("note", s.note, "Pushed to origin")
+    // A no while it's looking drops what it finds.
+    listed(mut s, [("1", "a"), ("2", "b")])
+    go(mut s, .Push)
+    let late = job(mut s)
+    go(mut s, .No)
+    s.take(Answer { seq: late.seq, got: .Plan { lines: ["x"], why: "", on: "" } })
+    assert s.asks is .None && !s.push_open
+}
+
+test "chords are written, read and kept apart" {
+    for d in deeds() { for k in d.keys {
+        let c = chord_key(k) ?? { std.test.assert_eq("chord", k, ""); return }
+        std.test.assert_eq("round", chord_of(c.0, c.1), k)
+    } }
+    std.test.assert_eq("said", "${chord_said("shift+cmd+f")} ${chord_said("ctrl+opt+up")} ${chord_said("cmd+plus")} ${chord_said("f5")}", "⇧⌘F ⌃⌥↑ ⌘+ F5")
+    std.test.assert_eq("typed", "${chord_typed("J")} ${chord_typed("j")} ${chord_typed("?")} ${chord_typed("é")}|", "shift+j j ? |")
+    // No two commands share a key where both work, and each has a message.
+    let s = State {}
+    for d in deeds() { for k in d.keys { if s.clash_with(d, k) is .Some(o) { std.test.assert_eq("clash", "${d.id} ${o.id}", "") } }; assert !(s.deed_msg(d.id) is .Tick) }
+    assert chord_key("nope") is .None && chord_key("") is .None
+}
+
+test "a command gets another key in the settings, takes it from another one, and gets its own back" {
+    let s = opened([("1", "a"), ("2", "b")])
+    let w = window(s)
+    press_key(mut s, mut w, .Char { ch: ',' }, ui.Mods { cmd: true })
+    assert s.prefs_open
+    go(mut s, .PrefsKeys(true))
+    show(mut w, s)
+    // Nothing of the repository listens now.
+    press_key(mut s, mut w, .Char { ch: 'n' }, ui.Mods {})
+    assert s.outbox.is_empty()
+    // As its button does.
+    w.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, { mut s, move _m, move cmds => on(mut s, .Rebind { id: "new", more: false }, move cmds) })
+    show(mut w, s)
+    // What's typed as text counts, and so does a key with a modifier.
+    w.input_with(mut s, .Commit { text: "e" }, draw, on)
+    show(mut w, s)
+    assert s.binding is .Some(b) && b.taken && b.got == "e" && b.why.contains("Edit the change")
+    press_key(mut s, mut w, .Char { ch: 'j' }, ui.Mods { cmd: true })
+    assert s.binding is .None && s.save_prefs
+    std.test.assert_eq("new", s.key_said("new"), "⌘J")
+    go(mut s, .Rebind { id: "new", more: true })
+    go(mut s, .Bound("e"))
+    go(mut s, .BindAnyway)
+    assert s.key_said("edit").is_empty() && s.is_rebound("edit")
+    go(mut s, .Rebind { id: "new", more: true })
+    go(mut s, .Bound("cmd+q"))
+    assert s.binding is .Some(b) && !b.taken && !b.why.is_empty()
+    go(mut s, .BindEnd)
+    go(mut s, .Prefs(false))
+    show(mut w, s)
+    press_key(mut s, mut w, .Char { ch: 'n' }, ui.Mods {})
+    assert s.outbox.is_empty()
+    press_key(mut s, mut w, .Char { ch: 'e' }, ui.Mods {})
+    std.test.assert_eq("runs", args_of(job(mut s)), "new exactly(change_id(c1), 1)")
+    // Its own key comes back to the other one, and that's no choice anymore.
+    go(mut s, .ResetKey("edit"))
+    assert s.key_said("edit") == "E" && s.key_said("new") == "⌘J" && !s.is_rebound("edit")
+    go(mut s, .ResetKeys)
+    assert s.key_said("new") == "N" && s.prefs.keys.is_empty()
+}
+
+test "the palette finds what can be done, and does it" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    s.recent = ["/r", "/code/Sealwax"]
+    s.log.marks = [Mark { place: .Here, name: "topic", at: ["c"] }]
+    let w = window(s)
+    press_key(mut s, mut w, .Char { ch: 'k' }, ui.Mods { cmd: true })
+    assert s.pal_open && s.choices().len() > 10
+    // There's nothing to undo here, and no conflict.
+    for c in s.choices() { assert c.name != "Undo" && c.name != "Resolve conflicts" && c.name != "Take the left side" }
+    typed(mut s, mut w, "seal")
+    assert s.choices()[0].name == "Sealwax" && s.choices()[0].kind == "Repository"
+    s.pal_field.set("")
+    show(mut w, s)
+    typed(mut s, mut w, "topic")
+    assert s.pal_field.value == "topic" && s.choices()[0].name == "topic" && s.choices()[0].kind == "Bookmark"
+    press_key(mut s, mut w, .Enter, ui.Mods {})
+    assert !s.pal_open && s.at == 2
+    // The arrows go through it, and a click takes a line.
+    press_key(mut s, mut w, .Char { ch: 'k' }, ui.Mods { cmd: true })
+    for _i in 0..12 { press_key(mut s, mut w, .Down, ui.Mods {}) }
+    assert s.pal_at == 12 && s.pal_top == 3
+    typed(mut s, mut w, "timel")
+    assert s.pal_at == 0
+    click(mut w, mut s, s.w / 2.0, 90.0 + 52.0 + 7.0 + 18.0)
+    assert !s.pal_open && s.shows_times()
+    // Beside it, a click closes it and does nothing else.
+    go(mut s, .Palette(true))
+    show(mut w, s)
+    click(mut w, mut s, 100.0, 300.0)
+    assert !s.pal_open && s.at == 2 && s.shows_times()
+}
+
+test "letters find names by the starts of words first" {
+    assert fits("Side by side, or one column", "sbs") is .Some(_)
+    assert fits("Undo", "xyz") is .None && fits("Settle a divergent change", "ngc") is .None
+    let (a, b) = (fits("Push", "pu") ?? 0, fits("Three panes, or a list", "pan") ?? 0)
+    assert a > b && b > 0 && (fits("Split the change", "change") ?? 0) > (fits("Exchange", "change") ?? 0)
+}
+
+test "settings are kept, and do what they say" {
+    let p = Settings { low: true, text: 14, keys: [Bind { id: "new", keys: ["m"] }] }
+    let back = std.json.decode<Settings>(std.json.encode(p)) ?? Settings {}
+    assert back == p
+    // A file from before there were any of these.
+    assert (std.json.decode<Settings>("{\"colors\":\"dark\"}") ?? Settings {}).lists == "all"
+
+    let s = opened(many(60))
+    let n = s.list.shown().end
+    go(mut s, .Set(Settings { low: true, ..s.prefs.clone() }))
+    assert s.save_prefs && s.list.shown().end > n
+    let w = window(s)
+    click(mut w, mut s, 200.0, TOP_H + FILTER_H + ROW_LOW_H * 4.5)
+    assert s.at == 4
+    s.outbox.clear()
+    s.diffing = ""
+    // Larger code takes more room and fits less on a line.
+    let (h, cols) = (s.line_h(), s.code_cols())
+    go(mut s, .Set(Settings { text: 18, ..s.prefs.clone() }))
+    assert s.line_h() > h && s.code_cols() < cols
+    show(mut w, s)
+    go(mut s, .Set(Settings { around: 10, ..s.prefs.clone() }))
+    assert s.outbox.len() == 1 && s.outbox[0].around == 10 && s.outbox[0].what is .Diff { .. }
+    s.outbox.clear()
+    go(mut s, .Set(Settings { lists: "jj", ..s.prefs.clone() }))
+    assert job(mut s).what is .Log { revset } && revset.is_empty()
+    s.doing = .Nothing
+    go(mut s, .Set(Settings { lists: "own", revset: "mine()", ..s.prefs.clone() }))
+    assert job(mut s).what is .Log { revset } && revset == "mine()"
+    s.doing = .Nothing
+    go(mut s, .Set(Settings { ask_abandon: true, drop: "squash", ..s.prefs.clone() }))
+    go(mut s, .Abandon)
+    assert s.asks is .Some(.Abandon { .. }) && s.outbox.is_empty() && s.strip_h() > 0.0
+    go(mut s, .Yes)
+    assert args_of(job(mut s)).starts_with("abandon")
+    s.doing = .Nothing
+    go(mut s, .Drag { row: 3, x: 10.0, y: 10.0 })
+    go(mut s, .Drag { row: 3, x: 10.0, y: TOP_H + FILTER_H + ROW_LOW_H * 6.5 })
+    go(mut s, .LetGo { row: 3, done: true })
+    assert plan_of(s).how == .Squash && plan_of(s).onto.id == "i6"
+    go(mut s, .No)
+    s.prefs.keys = [Bind { id: "new", keys: ["m"] }]
+    go(mut s, .ResetPrefs)
+    assert s.prefs == Settings { keys: [Bind { id: "new", keys: ["m"] }] }
+}
+
+test "both pages of the settings are drawn, scroll, and close" {
+    let s = opened([("1", "a")])
+    let w = window(s)
+    go(mut s, .Prefs(true))
+    show(mut w, s)
+    // The first setting is the colors: Light is its second button.
+    let before = s.colors
+    for x in 0..40u64 { if s.colors == before { click(mut w, mut s, s.w / 2.0 + 180.0 + x.to_f32() * 5.0, TOP_H + 64.0 + 46.0 + 29.0) } }
+    assert s.colors == .Light
+    go(mut s, .PrefsKeys(true))
+    show(mut w, s)
+    press_key(mut s, mut w, .Escape, ui.Mods {})
+    assert !s.prefs_open
+    go(mut s, .Leave)
+    go(mut s, .Prefs(true))
+    show(mut w, s)
+    assert s.prefs_open && s.root.is_empty()
+}
+
+test "a fetch comes by itself only when it's due and nothing else goes on" {
+    let s = opened([("1", "a")])
+    s.log.remotes = ["origin"]
+    s.now = 1000
+    s.wake()
+    assert s.outbox.is_empty()
+    go(mut s, .Set(Settings { fetch: 5, ..s.prefs.clone() }))
+    s.now = 1200
+    s.wake()
+    assert s.outbox.is_empty()
+    s.now = 1301
+    s.push_open = true
+    s.wake()
+    assert s.outbox.is_empty()
+    s.push_open = false
+    s.note = "hello"
+    s.wake()
+    let j = job(mut s)
+    assert j.what is .FetchQuietly && s.note == "hello"
+    // One that fails doesn't get in your way.
+    s.take(Answer { seq: j.seq, got: .Failed("no network") })
+    assert s.asks is .None && s.note.starts_with("Couldn't fetch")
+}

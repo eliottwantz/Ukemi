@@ -59,7 +59,7 @@ pub fn text_box(s: State, e: Edit, hint: str, lines: u64, first: u64, lang: str,
                     let x1 = if b > a { x0 + width_of(e.text[a..b]).to_f32() * cw } else { x0 + 4.0 }
                     v.row("sel", ui.Box { h: .Fill, pad: ui.Insets { left: x0 } }) { mut v => v.rect("on", ui.Box { w: .Fixed(std.num.max<f32>(x1 - x0, 4.0)), h: .Fill, style: sel }) }
                 }
-                if from < to { if n < inked.len() { v.row("t", ui.Box { h: .Fill }) { mut v => code_text(inked[n], from - start, to - start, cw, SIDE, [], mut v) } } else { v.text_box("t", shown_tabs(e.text[from..to]), .Fill, .Fixed(BOX_LINE), mono) } }
+                if from < to { if n < inked.len() { v.row("t", ui.Box { h: .Fill }) { mut v => code_text(inked[n], from - start, to - start, Grid { w: cw, pt: 12.0, h: 19.0 }, SIDE, [], mut v) } } else { v.text_box("t", shown_tabs(e.text[from..to]), .Fill, .Fixed(BOX_LINE), mono) } }
                 if e.text.is_empty() && e.composing.is_empty() { v.text_box("hint", hint, .Fill, .Fixed(BOX_LINE), faint) }
                 if r == crow && s.typing {
                     v.row("caret", ui.Box { h: .Fill, pad: ui.Insets { left: ccol.to_f32() * cw } }) { mut v =>
