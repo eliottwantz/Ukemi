@@ -7,7 +7,7 @@ priv fn space_row(s: State, i: u64, w: Space, mut v: ui.View<Msg>) {
     let open = w.name == s.space_at
     let mine = w.root == s.root
     let room = s.diff_w()
-    let st = v.style(ui.Style { bg: .Some(rgb(if open { HOVER } else { BG })), hover_bg: if open { .None } else { .Some(rgb(HOVER)) } })
+    let st = v.style(ui.Style { bg: .Some(rgb(v, if open { HOVER } else { BG })), hover_bg: if open { .None } else { .Some(rgb(v, HOVER)) } })
     v.col_ix(i, ui.Box { h: .Fixed(s.space_h(w)), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
         v.on_click(.Space { op: .Pick, name: w.name.clone() })
         v.row("a", ui.Box { h: .Fixed(MARK_H), align: .Center, gap: 8.0 }) { mut v =>
@@ -33,7 +33,7 @@ priv fn space_row(s: State, i: u64, w: Space, mut v: ui.View<Msg>) {
 }
 
 pub fn spaces_side(s: State, mut v: ui.View<Msg>) {
-    v.col("spaces", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+    v.col("spaces", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         let name = s.space_field.value.trim()
         let bad = s.space_trouble(name)
         let naming = !s.space_was.is_empty()
@@ -44,7 +44,7 @@ pub fn spaces_side(s: State, mut v: ui.View<Msg>) {
                 push(mut v, "x", "Close", false, .Spaces(false))
             }
             v.row("f", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
-                let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if s.space_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+                let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.space_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
                 v.text_field("name", if naming { "New name" } else { "Name a new workspace" }, s.space_field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .NameSpace(move c) }
                 v.on_key(.Enter, ui.Mods {}, .SaveSpace)
                 v.on_key(.Escape, ui.Mods {}, .DropSpace)

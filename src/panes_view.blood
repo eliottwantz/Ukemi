@@ -4,7 +4,7 @@ namespace ukemi
 /// What a stretch of lines looks like: its ground, its edge, and the words that changed.
 @derive(Copy, Eq) pub struct Hue { pub ground: u32, pub edge: u32, pub mark: u32 }
 pub const OPEN: Hue = Hue { ground: 0x45252C, edge: 0xD0626D, mark: 0x7E3843 }
-pub const USED: Hue = Hue { ground: 0x1B4032, edge: 0x4CB583, mark: 0x2A7254 }
+pub const USED: Hue = Hue { ground: 0x1B4032, edge: 0x4CB583, mark: 0x225D45 }
 priv const IDLE: Hue = Hue { ground: 0x23282F, edge: 0x48515D, mark: 0x39414C }
 pub const AUTO: Hue = Hue { ground: 0x203552, edge: 0x5C93CE, mark: 0x325480 }
 
@@ -26,9 +26,9 @@ priv fn hue(t: Solve, file: u64, kin: Kin, pane: u64) -> Option<Hue> {
     }
 }
 
-/// Fills what's between two stretches, one on either edge, along curves.
-pub fn ribbon(mut c: ui.canvas.Ctx, w: f32, a: (f32, f32), b: (f32, f32), h: Hue, strong: bool) {
-    let ink = rgb(h.ground)
+/// Fills what's between two stretches, one on either edge, along curves. `inks` are for the ground and the edges.
+pub fn ribbon(mut c: ui.canvas.Ctx, w: f32, a: (f32, f32), b: (f32, f32), inks: (ui.Color, ui.Color), strong: bool) {
+    let ink = inks.0
     if a.0 == b.0 && a.1 == b.1 {
         let y = (a.0 + a.1) / 2.0
         c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), ui.canvas.StrokeStyle { width: a.1 - a.0, ink })
@@ -48,7 +48,7 @@ pub fn ribbon(mut c: ui.canvas.Ctx, w: f32, a: (f32, f32), b: (f32, f32), h: Hue
             if y1 > y0 { c.line(ui.canvas.Pt.new(x, y0), ui.canvas.Pt.new(x, y1), ui.canvas.StrokeStyle { width: 1.6, ink }) }
         }
     }
-    let st = ui.canvas.StrokeStyle { width: if strong { 1.75 } else { 1.0 }, ink: rgb(h.edge) }
+    let st = ui.canvas.StrokeStyle { width: if strong { 1.75 } else { 1.0 }, ink: inks.1 }
     for y in [(a.0, b.0), (a.1, b.1)] { c.cubic_bezier(ui.canvas.Pt.new(0.0, y.0), ui.canvas.Pt.new(w * 0.5, y.0), ui.canvas.Pt.new(w * 0.5, y.1), ui.canvas.Pt.new(w, y.1), st) }
 }
 
@@ -63,7 +63,7 @@ pub fn cell_line(t: Solve, file: u64, c: Cell) -> Option<view Line> {
 }
 
 pub fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
-    let st = ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(7.0, 1.0), radius: 5.0, bg: .Some(rgb(if on { 0x2F7A56 } else { 0x323842 })), hover_bg: .Some(rgb(if on { 0x39916A } else { 0x434B57 })), color: .Some(rgb(TEXT)) }
+    let st = ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(7.0, 1.0), radius: 5.0, bg: .Some(rgb(v, if on { 0x2F7A56 } else { 0x323842 })), hover_bg: .Some(rgb(v, if on { 0x39916A } else { 0x434B57 })), color: .Some(rgb(v, if on { 0xFFFFFF } else { TEXT })) }
     v.button_styled(key, label, v.style(st), move msg)
 }
 
@@ -73,7 +73,7 @@ priv fn number(mut v: ui.View<Msg>, no: u64, strong: bool, kin: Kin, file: u64) 
     number_text(mut v, no, strong)
 }
 priv fn number_text(mut v: ui.View<Msg>, no: u64, strong: bool) {
-    let st = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(if strong { MUTED } else { 0x4C5560 })) })
+    let st = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(v, if strong { MUTED } else { 0x4C5560 })) })
     v.text_box("no", if no > 0 { "$no" } else { "" }, .Fixed(PANE_NUM_W - 10.0), .Fixed(CODE_H), st)
 }
 
@@ -84,7 +84,7 @@ priv fn pane_row(s: State, t: Solve, p: Panes, pane: u64, r: u64, cw: f32, mut v
     let w = s.pane_w()
     if row.cell is .Box { .. } {
         let .Some(o) = s.own else { return }
-        v.col_ix(r, ui.Box { h: .Fixed(p.tops[1][r + 1] - p.tops[1][r]), pad: ui.Insets.xy(PANE_PAD, 0.0), style: v.style(ui.Style { bg: .Some(rgb(USED.ground)) }) }) { mut v =>
+        v.col_ix(r, ui.Box { h: .Fixed(p.tops[1][r + 1] - p.tops[1][r]), pad: ui.Insets.xy(PANE_PAD, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, USED.ground)) }) }) { mut v =>
             v.row("h", ui.Box { h: .Fixed(OWN_ROW_H), align: .Center, gap: 6.0 }) { mut v =>
                 say(mut v, "t", "Your result", 12.0, ui.FACE_SEMIBOLD, TEXT)
                 v.space()
@@ -99,8 +99,8 @@ priv fn pane_row(s: State, t: Solve, p: Panes, pane: u64, r: u64, cw: f32, mut v
     let at = if kin is .Clash(piece) { t.is_at(p.file, piece) } else { false }
     let ground = if look is .Some(h) { h.ground } else { BG }
     let base = if row.cell is .Side { side, .. } { pane == 1 && side == 1 && (if kin is .Clash(piece) { t.is_open(p.file, piece) } else { false }) } else { false }
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(ground)), clip_children: true }) }) { mut v =>
-        if pane > 0 { v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(if at && pane == 1 { ACCENT } else { ground })) }) }); number(mut v, row.no, look is .Some(_), kin, p.file); v.spacer("g", .Fixed(7.0), .Fill) } else { v.spacer("g", .Fixed(PANE_PAD), .Fill) }
+    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, ground)), clip_children: true }) }) { mut v =>
+        if pane > 0 { v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, if at && pane == 1 { ACCENT } else { ground })) }) }); number(mut v, row.no, look is .Some(_), kin, p.file); v.spacer("g", .Fixed(7.0), .Fill) } else { v.spacer("g", .Fixed(PANE_PAD), .Fill) }
         let acts = pane == 1 && row.top && kin is .Clash(_)
         let room = w - PANE_NUM_W - PANE_PAD
         v.row("t", ui.Box { w: .Fixed(room), h: .Fixed(CODE_H), align: .Center, gap: if acts { 5.0 } else { 0.0 }, style: v.style(ui.Style { clip_children: true, opacity: if base && !acts { 0.55 } else { 1.0 } }) }) { mut v =>
@@ -148,7 +148,8 @@ priv fn gutter(s: State, t: Solve, p: Panes, left: bool, mut v: ui.View<Msg>) {
             seen.push(i)
             let .Some(look) = hue(t, p.file, b.kin, side) else { continue }
             let at = if b.kin is .Clash(piece) { t.is_at(p.file, piece) } else { false }
-            v.canvas_static("r$i", ui.Size { w: GUT_W, h }) { mut c => ribbon(mut c, GUT_W, x, y, look, at) }
+            let inks = (rgb(v, look.ground), rgb(v, look.edge))
+            v.canvas_static("r$i", ui.Size { w: GUT_W, h }) { mut c => ribbon(mut c, GUT_W, x, y, inks, at) }
         }
         v.col("acts", ui.Box { h: .Fixed(h) }) { mut v =>
             let used: f32 = 0.0
@@ -166,7 +167,7 @@ priv fn gutter(s: State, t: Solve, p: Panes, left: bool, mut v: ui.View<Msg>) {
                     if s.own is .Some(_) { return }
                     let n = t.place_of(p.file, piece, side)
                     let many = if t.choices[p.file][piece] is .Sides(w) { w.len() > 1 } else { false }
-                    let st = ui.Style { font: ui.Font.sized(if n > 0 { 11.0 } else { 14.0 }, ui.FACE_SEMIBOLD), pad: ui.Insets.xy(6.0, if n > 0 { 1.5 } else { -0.5 }), radius: 5.0, bg: .Some(rgb(if n > 0 { 0x2F7A56 } else { 0x2C3A4E })), hover_bg: .Some(rgb(if n > 0 { 0x39916A } else { 0x3F5676 })), color: .Some(rgb(if n > 0 { 0xFFFFFF } else { 0x9CC4F0 })) }
+                    let st = ui.Style { font: ui.Font.sized(if n > 0 { 11.0 } else { 14.0 }, ui.FACE_SEMIBOLD), pad: ui.Insets.xy(6.0, if n > 0 { 1.5 } else { -0.5 }), radius: 5.0, bg: .Some(rgb(v, if n > 0 { 0x2F7A56 } else { 0x2C3A4E })), hover_bg: .Some(rgb(v, if n > 0 { 0x39916A } else { 0x3F5676 })), color: .Some(rgb(v, if n > 0 { 0xFFFFFF } else { 0x9CC4F0 })) }
                     v.button_styled("take", if n > 0 { if many { "$n" } else { "✓" } } else if left { "»" } else { "«" }, v.style(st), .TakeIn { file: p.file, piece, side })
                 }
             }
@@ -179,11 +180,11 @@ priv fn clash_inks(t: Solve, p: Panes) -> Vec<Option<u32>> { [match b.kin { .Aut
 
 /// The whole file in a narrow strip: where something is, by the color of each block, and which part is shown.
 pub fn chart(p: Panes, h: f32, inks: Vec<Option<u32>>, mut v: ui.View<Msg>) {
-    v.stack("map", ui.Box { w: .Fixed(MAP_W), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(rgb(SIDE)), clip_children: true }) }) { mut v =>
+    v.stack("map", ui.Box { w: .Fixed(MAP_W), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)), clip_children: true }) }) { mut v =>
         let all = std.num.max<f32>(p.total, h)
         v.col("seen", ui.Box { h: .Fixed(h) }) { mut v =>
             v.spacer("s", .Fill, .Fixed(p.at / all * h))
-            if p.total > h { v.rect("r", ui.Box { h: .Fixed(std.num.max<f32>(h * h / all, 24.0)), style: v.style(ui.Style { bg: .Some(rgb(0xFFFFFF).with_alpha(0.10)) }) }) }
+            if p.total > h { v.rect("r", ui.Box { h: .Fixed(std.num.max<f32>(h * h / all, 24.0)), style: v.style(ui.Style { bg: .Some(rgb(v, SHINE).with_alpha(0.10)) }) }) }
         }
         v.col("marks", ui.Box { h: .Fixed(h) }) { mut v =>
             let (top, used, drawn): (f32, f32, f32) = (0.0, 0.0, 0.0)
@@ -198,7 +199,7 @@ pub fn chart(p: Panes, h: f32, inks: Vec<Option<u32>>, mut v: ui.View<Msg>) {
                 if at > h - 3.0 { break }
                 v.spacer("s$i", .Fill, .Fixed(at - drawn))
                 let size = std.f32.ceil(std.num.max<f32>(tall / all * h, 3.0))
-                v.row("m$i", ui.Box { h: .Fixed(size), pad: ui.Insets.xy(4.0, 0.0) }) { mut v => v.rect("r", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(ink)), radius: 1.5 }) }) }
+                v.row("m$i", ui.Box { h: .Fixed(size), pad: ui.Insets.xy(4.0, 0.0) }) { mut v => v.rect("r", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, ink)), radius: 1.5 }) }) }
                 drawn = at + size
                 used = drawn + 1.0
             }
@@ -221,7 +222,7 @@ priv fn files_row(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
             let w = v.measure_text(label, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 20.0
             if room < w + 60.0 && !on { say(mut v, "more", "+${t.files.len() - i} more", 11.5, ui.FACE_REGULAR, FAINT); break }
             room -= w + 6.0
-            let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: .Some(rgb(if on { PICKED } else { HOVER })), color: .Some(rgb(if n == of { GREEN } else if on { TEXT } else { MUTED })) }
+            let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { HOVER })), color: .Some(rgb(v, if n == of { GREEN } else if on { TEXT } else { MUTED })) }
             v.button_styled("f$i", label, v.style(st), .SolveFile(i))
         }
         v.space()
@@ -237,7 +238,7 @@ priv fn pane_heads(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
     // With little room only the names stay, and the bar at the bottom has the count in full.
     let small = w < 330.0
     let name_w = if small { w - 110.0 } else { w * 0.38 }
-    v.row("heads", ui.Box { h: .Fixed(32.0), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
+    v.row("heads", ui.Box { h: .Fixed(32.0), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
         v.row("a", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(PANE_PAD, 0.0) }) { mut v =>
             clipped(mut v, "n", names[0].0, name_w, 12.5, ui.FACE_SEMIBOLD, TEXT)
             if !small { clipped(mut v, "r", names[0].1, w * 0.36, 11.5, ui.FACE_REGULAR, FAINT) }
@@ -268,7 +269,7 @@ priv fn pane_heads(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
 }
 
 pub fn merge_side(s: State, p: Panes, mut v: ui.View<Msg>) {
-    v.col("merge", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+    v.col("merge", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         let .Some(t) = s.solve else { return }
         v.row("top", ui.Box { h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             let name: str = if s.picked() is .Some(c) { named(c) } else { "" }

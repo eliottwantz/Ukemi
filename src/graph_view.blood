@@ -4,18 +4,18 @@ namespace ukemi
 /// The middle of a lane.
 priv fn lane_x(k: u64) -> f32 { 14.0 + std.num.min(k, LANES).to_f32() * LANE_W }
 
-priv fn edge_stroke(e: Edge) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: 1.75, ink: rgb(lane_ink(e.color)), dash_period: if e.dashed { 6.0 } else { 0.0 }, dash_duty: if e.dashed { 0.5 } else { 1.0 }, caps: if e.dashed { ui.CAP_DASH } else { 0 } } }
+priv fn edge_stroke(e: Edge, light: bool) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: 1.75, ink: tone(light, lane_ink(e.color)), dash_period: if e.dashed { 6.0 } else { 0.0 }, dash_duty: if e.dashed { 0.5 } else { 1.0 }, caps: if e.dashed { ui.CAP_DASH } else { 0 } } }
 
 /// Draws one row's part of the graph. Lines of neighboring rows meet at the rows' edges.
-priv fn paint_knot(mut c: ui.canvas.Ctx, k: Knot, ch: Change, back: ui.Color) {
+priv fn paint_knot(mut c: ui.canvas.Ctx, k: Knot, ch: Change, back: ui.Color, light: bool) {
     let mid = ROW_H / 2.0
-    for e in k.tops { if e.from < LANES || e.to < LANES { curve(mut c, lane_x(e.from), 0.0, lane_x(e.to), mid, edge_stroke(e)) } }
-    for e in k.bottoms { if e.from < LANES || e.to < LANES { curve(mut c, lane_x(e.from), mid, lane_x(e.to), ROW_H, edge_stroke(e)) } }
+    for e in k.tops { if e.from < LANES || e.to < LANES { curve(mut c, lane_x(e.from), 0.0, lane_x(e.to), mid, edge_stroke(e, light)) } }
+    for e in k.bottoms { if e.from < LANES || e.to < LANES { curve(mut c, lane_x(e.from), mid, lane_x(e.to), ROW_H, edge_stroke(e, light)) } }
     let x = lane_x(k.lane)
-    let color = rgb(lane_ink(k.color))
-    if k.cut { c.line(ui.canvas.Pt.new(x, mid), ui.canvas.Pt.new(x, ROW_H - 4.0), ui.canvas.StrokeStyle { width: 1.75, ink: rgb(FAINT), dash_period: 4.0, dash_duty: 0.5, caps: ui.CAP_DASH }) }
+    let color = tone(light, lane_ink(k.color))
+    if k.cut { c.line(ui.canvas.Pt.new(x, mid), ui.canvas.Pt.new(x, ROW_H - 4.0), ui.canvas.StrokeStyle { width: 1.75, ink: tone(light, FAINT), dash_period: 4.0, dash_duty: 0.5, caps: ui.CAP_DASH }) }
     let at = ui.canvas.Pt.new(x, mid)
-    if ch.torn { disc(mut c, at, 6.5, rgb(RED)); disc(mut c, at, 2.5, back) } else if ch.here { disc(mut c, at, 8.0, color); disc(mut c, at, 5.5, back); disc(mut c, at, 3.5, color) } else if ch.fixed { diamond(mut c, at, 6.0, color) } else {
+    if ch.torn { disc(mut c, at, 6.5, tone(light, RED)); disc(mut c, at, 2.5, back) } else if ch.here { disc(mut c, at, 8.0, color); disc(mut c, at, 5.5, back); disc(mut c, at, 3.5, color) } else if ch.fixed { diamond(mut c, at, 6.0, color) } else {
         disc(mut c, at, 5.5, color)
         disc(mut c, at, 3.5, back)
     }
@@ -54,12 +54,13 @@ priv fn change_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let over = s.over() == .Some(i)
     let pulled = if s.pull is .Some(p) { p.far && p.row == i } else { false }
     let back: u32 = if over { 0x2B4A6B } else if pulled { RAISED } else if on { PICKED } else { BG }
-    let st = v.style(ui.Style { bg: .Some(rgb(back)), hover_bg: if on || over || pulled { .None } else { .Some(rgb(HOVER)) }, clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if on || over || pulled { .None } else { .Some(rgb(v, HOVER)) }, clip_children: true })
     v.row_ix(i, ui.Box { h: .Fixed(ROW_H), style: st }) { mut v =>
         v.on_click(.Pick(i))
         v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .Drag { row: i, x: ev.x, y: ev.y }, .End => .LetGo { row: i, done: true }, .Cancel => .LetGo { row: i, done: false } }) }
         let wide = lane_x(std.num.min(k.width, LANES + 1) - 1) + 14.0
-        v.canvas_static("g", ui.Size { w: wide, h: ROW_H }) { mut x => paint_knot(mut x, k, c, rgb(back)) }
+        let light = in_light(v)
+        v.canvas_static("g", ui.Size { w: wide, h: ROW_H }) { mut x => paint_knot(mut x, k, c, tone(light, back), light) }
         let room = s.split - wide - 24.0
         v.col("t", ui.Box { h: .Fixed(ROW_H), justify: .Center, gap: 3.0 }) { mut v =>
             v.row("a", ui.Box { h: .Fixed(18.0), gap: 6.0, align: .Center }) { mut v =>
@@ -101,7 +102,7 @@ priv fn change_row(s: State, i: u64, mut v: ui.View<Msg>) {
 
 priv fn filter_bar(s: State, mut v: ui.View<Msg>) {
     v.row("filter", ui.Box { h: .Fixed(FILTER_H), align: .Center, pad: ui.Insets { left: 12.0, right: 12.0 } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if s.field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.0, ui.FACE_MONO), pad: ui.Insets.xy(10.0, 0.0) })
+        let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.0, ui.FACE_MONO), pad: ui.Insets.xy(10.0, 0.0) })
         // The label stands in the empty field, so it says what's listed without one.
         let hint = if s.asked.is_empty() && !s.log.revset.is_empty() { s.log.revset.clone() } else { "Revset" }
         v.text_field("revset", hint, s.field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .Type(move c) }

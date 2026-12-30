@@ -6,6 +6,10 @@ pub enum Msg {
     /// Answers may be in, and the clock moved on.
     Tick
     Window(ui.WindowInfo)
+    /// Which colors the window has.
+    Paint(Colors)
+    /// The Mac may have turned light or dark.
+    MacLook
     /// Shows the open panel. `main.blood` answers with `Open`.
     Choose
     Open(str)
@@ -278,6 +282,10 @@ pub struct State {
     pub now: i64 = 0
     pub recent: Vec<str> = []
     pub save_recent: bool = false
+    /// The colors you chose, whether the Mac is light, and whether your choice is to be saved.
+    pub colors: Colors = Colors.System
+    pub mac_light: bool = false
+    pub save_colors: bool = false
     pub outbox: Vec<Job> = []
     /// The repository you're in, or empty on the first page.
     pub root: str = ""
@@ -1083,7 +1091,8 @@ pub fn State.take(mut s: State, move a: Answer) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Tick | .Choose => {}
+        .Tick | .Choose | .MacLook => {}
+        .Paint(c) => { s.colors = c; s.save_colors = true }
         .Window(i) => {
             let back = i.focused && !s.focused
             let sized = i.w != s.w || i.h != s.h

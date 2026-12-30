@@ -3,10 +3,10 @@ namespace ukemi
 
 priv fn rift_row(s: State, r: Rift, i: u64, mut v: ui.View<Msg>) {
     let on = i == s.rift_at
-    let st = v.style(ui.Style { bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(HOVER)) } })
+    let st = v.style(ui.Style { bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(v, HOVER)) } })
     v.row_ix(i, ui.Box { h: .Fixed(RIFT_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
         v.on_click(.RiftAt(i))
-        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(rgb(if on { ACCENT } else if i == s.rift_to { AMBER } else { FAINT })), corners: .Capsule }) })
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(rgb(v, if on { ACCENT } else if i == s.rift_to { AMBER } else { FAINT })), corners: .Capsule }) })
         v.col("t", ui.Box { w: .Hug, justify: .Center, gap: 2.0 }) { mut v =>
             let room = std.num.max<f32>(s.diff_w() - 330.0, 90.0)
             v.row("a", ui.Box { w: .Hug, h: .Fixed(17.0), align: .Center, gap: 6.0 }) { mut v =>
@@ -35,7 +35,7 @@ priv fn rift_row(s: State, r: Rift, i: u64, mut v: ui.View<Msg>) {
 }
 
 priv fn look_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, whole: bool) {
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: .Some(rgb(if on { PICKED } else { RAISED })), color: .Some(rgb(if on { TEXT } else { MUTED })) }
+    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
     v.button_styled(key, label, v.style(st), .RiftWhole(whole))
     if on { v.describe(ui.SELECTED, "") }
 }

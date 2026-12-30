@@ -9,6 +9,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] Triple clicks on text
 - [ ] The list of files going away side by side, in a window under 1100 points
 - [ ] Absorbing from a merge, and restoring a moment from before joined operations
+- [ ] The window following the Mac when it turns light or dark while Ukemi is open
+- [ ] ⇧⌘L going back from light to dark, and the buttons for the colors on the first page
 
 ## Never tried
 
@@ -47,4 +49,3 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - Dragging over lines to split them doesn't scroll the diff.
 - A change in conflict, or with a diff too large to show whole, can't be split.
 - A bookmark can't be dragged in the graph.
-- There's no light theme.

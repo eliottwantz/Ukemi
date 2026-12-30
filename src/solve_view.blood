@@ -7,17 +7,17 @@ priv const SIDE_HEAD: u32 = 0x1C2027
 priv const AT: u32 = 0x1B2532
 
 pub fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
-    let st = ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(rgb(if on { 0x2A6B4C } else { 0x2B3038 })), hover_bg: .Some(rgb(if on { 0x327D59 } else { 0x343A44 })), color: .Some(rgb(TEXT)) }
+    let st = ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(rgb(v, if on { 0x2A6B4C } else { 0x2B3038 })), hover_bg: .Some(rgb(v, if on { 0x327D59 } else { 0x343A44 })), color: .Some(rgb(v, if on { 0xFFFFFF } else { TEXT })) }
     v.button_styled(key, label, v.style(st), move msg)
 }
 
 priv fn text_row(r: u64, l: Line, from: u64, to: u64, cw: f32, bg: u32, mark: u32, edge: Option<u32>, mut v: ui.View<Msg>) {
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(bg)), clip_children: true }) }) { mut v => stripe(mut v, edge); code_text(l, from, to, cw, mark, [], mut v) }
+    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, bg)), clip_children: true }) }) { mut v => stripe(mut v, edge); code_text(l, from, to, cw, mark, [], mut v) }
 }
 
 /// The line along everything that's part of a conflict. Lines that all sides share have none.
 priv fn stripe(mut v: ui.View<Msg>, edge: Option<u32>) {
-    v.row("edge", ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v => if edge is .Some(c) { v.rect("e", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(c)) }) }) } }
+    v.row("edge", ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v => if edge is .Some(c) { v.rect("e", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, c)) }) }) } }
 }
 priv fn edge_of(t: Solve, file: u64, piece: u64) -> Option<u32> { .Some(if t.is_open(file, piece) { RED } else { GREEN }) }
 
@@ -27,7 +27,7 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
     let w = s.diff_w()
     match s.solve_rows[r] {
         .Gap => v.row_ix(r, ui.Box { h: .Fixed(GAP_H) }) { _v => }
-        .Head(i) => v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
+        .Head(i) => v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
             let (n, of) = t.file_count(i)
             say(mut v, "m", if n == of { "●" } else if n > 0 { "◐" } else { "○" }, 13.0, ui.FACE_REGULAR, if n == of { GREEN } else if n > 0 { ACCENT } else { RED })
             clipped(mut v, "p", t.files[i].path, w - 200.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
@@ -55,9 +55,9 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
         .Fold(n) => v.row_ix(r, ui.Box { h: .Fixed(22.0), align: .Center, pad: ui.Insets { left: 30.0 } }) { mut v => say(mut v, "t", "⋯ ${plural(n, "line")}", 11.0, ui.FACE_MONO, FAINT) }
         .Clash { file, piece, n } => {
             let at = t.is_at(file, piece)
-            v.row_ix(r, ui.Box { h: .Fixed(38.0), gap: 8.0, align: .Center, pad: ui.Insets { right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(if at { AT } else { BG })) }) }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(38.0), gap: 8.0, align: .Center, pad: ui.Insets { right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, if at { AT } else { BG })) }) }) { mut v =>
                 // Where the keys go.
-                v.rect("at", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(if at { ACCENT } else { BG })) }) })
+                v.rect("at", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, if at { ACCENT } else { BG })) }) })
                 let of = t.files[file].clashes()
                 let open = t.is_open(file, piece)
                 v.row("t", ui.Box { w: .Hug, pad: ui.Insets { left: 7.0 } }) { mut v => say(mut v, "t", "${if open { "" } else { "✓ " }}${if of == 1 { "Conflict" } else { "Conflict $n of $of" }}", 12.5, ui.FACE_SEMIBOLD, if open { RED } else { GREEN }) }
@@ -74,7 +74,7 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
             let d = sides[side]
             let at = t.place_of(file, piece, side)
             let many = if t.choices[file][piece] is .Sides(which) { which.len() } else { 0 }
-            v.row_ix(r, ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 18.0, right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(if at > 0 { TAKEN_HEAD } else if d.base { BG } else { SIDE_HEAD })) }) }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 18.0, right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, if at > 0 { TAKEN_HEAD } else if d.base { BG } else { SIDE_HEAD })) }) }) { mut v =>
                 if at > 0 { say(mut v, "at", if many > 1 { "✓ ${place_word(at)}" } else { "✓" }, 12.0, ui.FACE_SEMIBOLD, GREEN) }
                 if d.base { say(mut v, "b", "Before:", 12.0, ui.FACE_REGULAR, FAINT) } else {
                     let of = sides_of(t.files[file].pieces[piece])
@@ -94,7 +94,7 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
             let .Clash { sides, .. } = t.files[file].pieces[piece] else { return }
             let d = sides[side]
             let text = if d.gone { "Deletes the file" } else if d.bytes.is_empty() { "Nothing here" } else if t.files[file].plain { "The same as before" } else { "Not text, ${size_of(d.bytes.len())}" }
-            v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(if t.place_of(file, piece, side) > 0 { TAKEN } else { BG })) }) }) { mut v => stripe(mut v, edge_of(t, file, piece)); say(mut v, "t", text, 11.5, ui.FACE_REGULAR, FAINT) }
+            v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, if t.place_of(file, piece, side) > 0 { TAKEN } else { BG })) }) }) { mut v => stripe(mut v, edge_of(t, file, piece)); say(mut v, "t", text, 11.5, ui.FACE_REGULAR, FAINT) }
         }
         .Text { file, piece, side, line, from, to } => {
             let .Clash { sides, .. } = t.files[file].pieces[piece] else { return }
@@ -103,7 +103,7 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
             let (bg, mark): (u32, u32) = match l.kind { .Add => (ADDED, 0x1F5C40), .Delete => (GONE, 0x6B2A33), _ => (BG, BG) }
             text_row(r, l, from, to, cw, bg, mark, edge_of(t, file, piece), mut v)
         }
-        .Result { file, piece } => v.row_ix(r, ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(TAKEN_HEAD)) }) }) { mut v =>
+        .Result { file, piece } => v.row_ix(r, ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, TAKEN_HEAD)) }) }) { mut v =>
             let .Clash { sides, .. } = t.files[file].pieces[piece] else { return }
             let (said, none): (str, bool) = match t.choices[file][piece] {
                 .Own { lines, .. } => ("What you wrote", lines.is_empty())
@@ -132,7 +132,7 @@ pub fn role_said(role: str) -> str { match role { "rebase destination" => "what 
 pub fn short(name: str) -> str { if name.len() <= 28 { name.clone() } else { "${name[0..name.floor_char_boundary(26)].trim()}…" } }
 
 pub fn solve_side(s: State, mut v: ui.View<Msg>) {
-    v.col("solve", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+    v.col("solve", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         let .Some(t) = s.solve else { return }
         let w = s.diff_w() - 36.0
         v.col("top", ui.Box { h: .Fixed(SOLVE_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
@@ -191,7 +191,7 @@ priv fn which_of(t: Solve, o: Own) -> str {
 pub fn solving(s: State, mut v: ui.View<Msg>) {
     let .Some(t) = s.solve else { return }
     let (n, of) = t.count()
-    v.row("solving", ui.Box { h: .Fixed(s.strip_h()), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
+    v.row("solving", ui.Box { h: .Fixed(s.strip_h()), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
         chip(mut v, "p", "Resolve", ACCENT)
         say(mut v, "n", "$n of $of resolved", 12.5, ui.FACE_SEMIBOLD, TEXT)
         if n > 0 && n < of { say(mut v, "y", "The rest stays in conflict", 12.0, ui.FACE_REGULAR, MUTED) }

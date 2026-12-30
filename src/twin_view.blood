@@ -20,10 +20,10 @@ priv fn twin_row(s: State, t: Twin, side: u64, r: u64, cw: f32, mut v: ui.View<M
     // Only what's in the diff that's picked from can be.
     let pick: Option<(u64, bool)> = if s.cuts() && t.id == s.drawn && t.path == s.twin_path { if t.spots[i] is .Some(x) { if file < s.picks.len() { .Some((x, s.picks[file][x])) } else { .None } } else { .None } } else { .None }
     let mine = if pick is .Some(p) { p.1 } else { false }
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(ground)), hover_bg: if pick is .Some(_) { .Some(rgb(PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
+    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, ground)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
         if pick is .Some(p) { v.on_click(.CutLine { file, line: p.0 }) }
-        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(if mine { ACCENT } else if look is .Some(_) { MUTED } else { 0x4C5560 })) })
-        let dot = v.style(ui.Style { font: ui.Font.aligned(9.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(if mine { ACCENT } else { FAINT })) })
+        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(v, if mine { ACCENT } else if look is .Some(_) { MUTED } else { 0x4C5560 })) })
+        let dot = v.style(ui.Style { font: ui.Font.aligned(9.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(v, if mine { ACCENT } else { FAINT })) })
         let mark: str = if pick is .Some(p) { if row.from > 0 { "" } else if p.1 { "●" } else { "○" } } else { "" }
         let no: str = if row.no > 0 { "${row.no}" } else { "" }
         if side == 1 {
@@ -69,7 +69,8 @@ priv fn twin_gutter(s: State, t: Twin, mut v: ui.View<Msg>) {
             let k = seen.len()
             if k > 0 && seen[k - 1].0 == n { seen[k - 1] = (n, seen[k - 1].1, end) } else { seen.push((n, top, end)) }
             let strong = n == t.at
-            v.canvas_static("r$i", ui.Size { w: GUT_W, h }) { mut c => ribbon(mut c, GUT_W, x, y, look, strong) }
+            let inks = (rgb(v, look.ground), rgb(v, look.edge))
+            v.canvas_static("r$i", ui.Size { w: GUT_W, h }) { mut c => ribbon(mut c, GUT_W, x, y, inks, strong) }
         }
         if !s.cuts() || t.id != s.drawn || t.path != s.twin_path { return }
         v.col("picks", ui.Box { h: .Fixed(h) }) { mut v =>
@@ -83,7 +84,7 @@ priv fn twin_gutter(s: State, t: Twin, mut v: ui.View<Msg>) {
                 v.row("b${x.0}", ui.Box { h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v =>
                     let m = s.edit_much(t, x.0)
                     let on = m != Much.None
-                    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), pad: ui.Insets.xy(6.0, 1.0), radius: 5.0, bg: .Some(rgb(if on { 0x2F7DBD } else { 0x2C3A4E })), hover_bg: .Some(rgb(if on { 0x3A8DD0 } else { 0x3F5676 })), color: .Some(rgb(if on { 0xFFFFFF } else { 0x9CC4F0 })) }
+                    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), pad: ui.Insets.xy(6.0, 1.0), radius: 5.0, bg: .Some(rgb(v, if on { 0x2F7DBD } else { 0x2C3A4E })), hover_bg: .Some(rgb(v, if on { 0x3A8DD0 } else { 0x3F5676 })), color: .Some(rgb(v, if on { 0xFFFFFF } else { 0x9CC4F0 })) }
                     v.button_styled("pick", match m { .None => "+", .Some => "–", .All => "✓" }, v.style(st), .CutEdit(x.0))
                 }
             }
@@ -93,14 +94,14 @@ priv fn twin_gutter(s: State, t: Twin, mut v: ui.View<Msg>) {
 
 /// The files of the change, when there's room for them.
 priv fn twin_files(s: State, d: Diff, mut v: ui.View<Msg>) {
-    v.col("files", ui.Box { w: .Fixed(s.twin_side()), h: .Fixed(s.twin_h() + TWIN_HEAD_H), style: v.style(ui.Style { bg: .Some(rgb(SIDE)), clip_children: true }) }) { mut v =>
+    v.col("files", ui.Box { w: .Fixed(s.twin_side()), h: .Fixed(s.twin_h() + TWIN_HEAD_H), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)), clip_children: true }) }) { mut v =>
         v.row("n", ui.Box { h: .Fixed(TWIN_HEAD_H), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => say(mut v, "t", plural(d.files.len(), "file"), 12.0, ui.FACE_MEDIUM, MUTED) }
         let at = s.twin_list.shown()
         let here = s.twin_file()
         v.list("list", ui.Box { h: .Fixed(s.twin_h()) }, at) { mut v =>
             for i in at.first..std.num.min(at.end, d.files.len()) {
                 let f = d.files[i]
-                let st = v.style(ui.Style { bg: .Some(rgb(if i == here { PICKED } else { SIDE })), hover_bg: .Some(rgb(if i == here { PICKED } else { HOVER })) })
+                let st = v.style(ui.Style { bg: .Some(rgb(v, if i == here { PICKED } else { SIDE })), hover_bg: .Some(rgb(v, if i == here { PICKED } else { HOVER })) })
                 v.row_ix(i, ui.Box { h: .Fixed(TWIN_ROW_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: st }) { mut v =>
                     v.on_click(.TwinFile(i))
                     let (mark, color) = fate_mark(f.fate)
@@ -123,7 +124,7 @@ priv fn twin_files(s: State, d: Diff, mut v: ui.View<Msg>) {
 
 priv fn twin_heads(s: State, f: File, mut v: ui.View<Msg>) {
     let w = s.twin_w()
-    v.row("heads", ui.Box { h: .Fixed(TWIN_HEAD_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
+    v.row("heads", ui.Box { h: .Fixed(TWIN_HEAD_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
         v.row("a", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(PANE_PAD, 0.0) }) { mut v =>
             if s.cuts() { v.on_click(.CutFile(s.twin_file())); pick_mark(mut v, s.file_much(s.twin_file())) }
             say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "Other version" } else if s.shows_ages() { "Older" } else { "Before" }, 11.5, ui.FACE_REGULAR, FAINT)
@@ -143,7 +144,7 @@ priv fn twin_heads(s: State, f: File, mut v: ui.View<Msg>) {
 priv fn twin_note(text: str, mut v: ui.View<Msg>) { v.col("note", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", text, 13.0, ui.FACE_REGULAR, FAINT) } }
 
 pub fn twin_side(s: State, mut v: ui.View<Msg>) {
-    v.col("twin", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+    v.col("twin", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         let .Some(c) = s.picked() else { return }
         v.row("top", ui.Box { h: .Fixed(TWIN_TOP_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             clipped(mut v, "t", named(c), s.w * 0.4, 16.0, ui.FACE_SEMIBOLD, TEXT)

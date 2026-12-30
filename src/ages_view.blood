@@ -2,7 +2,7 @@
 namespace ukemi
 
 priv fn base_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move b: Base) {
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: .Some(rgb(if on { PICKED } else { RAISED })), color: .Some(rgb(if on { TEXT } else { MUTED })) }
+    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
     v.button_styled(key, label, v.style(st), .AgeBase(move b))
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -11,13 +11,13 @@ priv fn version_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let a = s.ages[i]
     let on = i == s.age_at
     let pinned = s.age_base == Base.Pinned(a.id.clone())
-    let st = v.style(ui.Style { bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(HOVER)) } })
+    let st = v.style(ui.Style { bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(v, HOVER)) } })
     v.row_ix(i, ui.Box { h: .Fixed(AGE_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
         v.on_click(.AgeAt(i))
         // Versions of a change that was squashed into this one stand to the right.
         let other = a.change != s.age_change
         if other { v.spacer("in", .Fixed(14.0), .Fill) }
-        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(rgb(if on { ACCENT } else if pinned { AMBER } else { FAINT })), corners: .Capsule }) })
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(rgb(v, if on { ACCENT } else if pinned { AMBER } else { FAINT })), corners: .Capsule }) })
         clipped(mut v, "t", age_said(s.ages, i), std.num.max<f32>(s.diff_w() - 400.0, 90.0), 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if other { MUTED } else { TEXT })
         if i == 0 { chip(mut v, "now", "Now", GREEN) }
         if other { chip(mut v, "of", a.change[0..std.num.min(a.change.len(), 8)].clone(), VIOLET) }

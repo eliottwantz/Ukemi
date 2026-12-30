@@ -69,7 +69,6 @@ pub const GONE: u32 = 0x34181D
 priv const LANE_INKS: [u32; 7] = [0x5AA9E6, 0xE2A93B, 0x4CC38A, 0xB08CFA, 0xEE7FA8, 0x45C4C0, 0xE58A5B]
 
 pub fn lane_ink(n: u64) -> u32 { LANE_INKS[n % 7] }
-pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
 pub fn State.split_fit(s: State, x: f32) -> f32 { std.num.clamp<f32>(x, 340.0, std.num.max<f32>(s.w - 500.0, 340.0)) }
 /// The revset's error takes room from the graph.
@@ -188,7 +187,7 @@ pub fn shown_path(p: str) -> str { if p == "JJ-COMMIT-DESCRIPTION" { "Descriptio
 
 /// Text that hugs its content.
 pub fn say(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {
-    v.text(key, text, v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) }))
+    v.text(key, text, v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(v, color)) }))
 }
 
 /// Text cut with an ellipsis to fit `width` points, for one-line rows.
@@ -209,13 +208,13 @@ pub fn clipped(mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, 
 }
 
 pub fn chip(mut v: ui.View<Msg>, key: str, text: str, color: u32) {
-    let st = v.style(ui.Style { bg: .Some(rgb(color).with_alpha(0.16)), pad: ui.Insets.xy(6.0, 1.0), radius: 5.0 })
+    let st = v.style(ui.Style { bg: .Some(rgb(v, color).with_alpha(0.16)), pad: ui.Insets.xy(6.0, 1.0), radius: 5.0 })
     v.row(key, ui.Box { w: .Hug, style: st }) { mut v => say(mut v, "t", text, 11.0, ui.FACE_MEDIUM, color) }
 }
 
 pub fn push(mut v: ui.View<Msg>, key: str, label: str, strong: bool, move msg: Msg) {
     let base = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(12.0, 6.0), radius: 7.0 }
-    let st = if strong { ui.Style { bg: .Some(rgb(0x2F7DBD)), hover_bg: .Some(rgb(0x3A8DD0)), pressed_bg: .Some(rgb(0x276A9F)), color: .Some(rgb(0xFFFFFF)), ..base } } else { ui.Style { bg: .Some(rgb(RAISED)), hover_bg: .Some(rgb(0x2B3038)), pressed_bg: .Some(rgb(0x343A44)), color: .Some(rgb(TEXT)), ..base } }
+    let st = if strong { ui.Style { bg: .Some(rgb(v, 0x2F7DBD)), hover_bg: .Some(rgb(v, 0x3A8DD0)), pressed_bg: .Some(rgb(v, 0x276A9F)), color: .Some(rgb(v, 0xFFFFFF)), ..base } } else { ui.Style { bg: .Some(rgb(v, RAISED)), hover_bg: .Some(rgb(v, 0x2B3038)), pressed_bg: .Some(rgb(v, 0x343A44)), color: .Some(rgb(v, TEXT)), ..base } }
     v.button_styled(key, label, v.style(st), move msg)
 }
 
@@ -226,7 +225,7 @@ pub fn thumb(mut v: ui.View<Msg>, l: ui.VList, total: f32, h: f32) {
     let tall = std.num.max<f32>(h * h / std.num.max<f32>(total, 1.0), 28.0)
     let top = if total <= h { 0.0 } else { ui.engine.points(l.offset()) / (total - h) * (h - tall) }
     v.row("thumb", ui.Box { w: .Fixed(THUMB_W), h: .Fill, pad: ui.Insets { top, left: 2.0 } }) { mut v =>
-        if total > h { v.rect("t", ui.Box { w: .Fixed(5.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(rgb(0xFFFFFF).with_alpha(0.16)), corners: .Capsule }) }) }
+        if total > h { v.rect("t", ui.Box { w: .Fixed(5.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(rgb(v, SHINE).with_alpha(0.16)), corners: .Capsule }) }) }
     }
 }
 

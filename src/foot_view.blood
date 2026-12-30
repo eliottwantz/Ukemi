@@ -4,7 +4,7 @@ namespace ukemi
 
 priv fn mode(s: State, m: Move, key: str, label: str, how: How, mut v: ui.View<Msg>) {
     let on = m.how == how
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(rgb(if on { PICKED } else { SIDE })), hover_bg: .Some(rgb(if on { PICKED } else { RAISED })), color: .Some(rgb(if on { TEXT } else { MUTED })) }
+    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { SIDE })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
     v.button_styled(key, label, v.style(st), .How(how))
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -52,7 +52,7 @@ pub fn Move.sum(m: Move) -> (str, u32) {
 
 /// The repository as it was, and the way back to it.
 priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
-    v.col("past", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
+    v.col("past", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Earlier", ACCENT)
             say(mut v, "b", if o.root { "As it was at" } else { "As it was after" }, 12.5, ui.FACE_REGULAR, MUTED)
@@ -77,7 +77,7 @@ priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
 
 priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
     if m.past is .Some(o) { earlier(s, m, o, mut v); return }
-    v.col("move", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
+    v.col("move", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Preview", ACCENT)
             let room = std.num.max<f32>((s.w - 700.0) / 2.0, 60.0)
@@ -121,14 +121,14 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
 priv fn cutting(s: State, mut v: ui.View<Msg>) {
     let (n, of) = s.cut_count()
     let why = s.cut_trouble()
-    v.col("cut", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
+    v.col("cut", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
             chip(mut v, "p", "Split", ACCENT)
             say(mut v, "n", "$n of $of picked for a new change", 12.5, ui.FACE_SEMIBOLD, TEXT)
             say(mut v, "y", if why.is_empty() { if s.shows_twin() { "Click lines, or + for all that belongs together" } else { "Drag over lines to pick several" } } else { why }, 12.0, ui.FACE_REGULAR, MUTED)
         }
         v.row("b", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
-            let st = v.style(ui.Style { bg: .Some(rgb(BG)), radius: 7.0, color: .Some(rgb(if s.cut_say.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+            let st = v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 7.0, color: .Some(rgb(v, if s.cut_say.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
             v.text_field("say", "Description of the new change", s.cut_say, ui.FieldSpec { h: .Fixed(28.0), style: st }) { move c => .CutSay(move c) }
             v.on_key(.Enter, ui.Mods {}, .CutTry)
             v.on_key(.Escape, ui.Mods {}, .CutDrop)
@@ -142,7 +142,7 @@ pub fn named(c: Change) -> str { let t = c.title(); if t.is_empty() { "${c.head}
 
 priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
     let bad = a is .Trouble(_)
-    v.row("ask", ui.Box { h: .Fixed(s.strip_h()), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(if bad { GONE } else { 0x1B2738 })) }) }) { mut v =>
+    v.row("ask", ui.Box { h: .Fixed(s.strip_h()), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, if bad { GONE } else { 0x1B2738 })) }) }) { mut v =>
         let ls = s.strip_lines()
         v.col("ls", ui.Box { w: .Hug }) { mut v =>
             for i in 0..std.num.min(ls.len(), 8) { v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center }) { mut v => clipped(mut v, "t", ls[i], s.w - 280.0, 12.5, ui.FACE_REGULAR, TEXT) } }
@@ -156,7 +156,7 @@ priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
 pub fn foot(s: State, mut v: ui.View<Msg>) {
     v.col("foot", ui.Box { h: .Fixed(s.foot_h()) }) { mut v =>
         if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) }
-        v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(SIDE)) }) }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)) }) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
             let still = s.dropped is .None
             if still && next_undo(ops) is .Some(_) { push(mut v, "undo", "Undo", false, .Undo) }

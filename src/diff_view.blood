@@ -46,16 +46,16 @@ pub fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, over: Vec<(u64
         let (i, cols): (u64, u64) = (at, 0)
         while i < end { let d = std.text.decode_char(l.text, i); cols += char_cols(d.c); i += d.len }
         // Colored words can't be read on the bright ground of the hit you're at.
-        if back is .Some(FOUND_AT) { color = 0x14161A } else if back is .Some(_) && color == tone_ink(.Comment) { color = 0xB4BCC8 }
-        let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(color)), skip_text_measure: true, text_trim: .Cap })
+        if back is .Some(FOUND_AT) { color = ON_FOUND } else if back is .Some(_) && color == tone_ink(.Comment) { color = 0xB4BCC8 }
+        let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(v, color)), skip_text_measure: true, text_trim: .Cap })
         let w = cols.to_f32() * cw
         // Text draws no background of its own.
-        if back is .Some(ink) { v.row("s$ix", ui.Box { w: .Fixed(w), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(ink)) }) }) { mut v => v.text_box("t", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) } } else { v.text_box("s$ix", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) }
+        if back is .Some(ink) { v.row("s$ix", ui.Box { w: .Fixed(w), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(v, ink)) }) }) { mut v => v.text_box("t", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) } } else { v.text_box("s$ix", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) }
         ix += 1
         at = end
     }
     // An empty line in a selection shows that it's in it.
-    if from == to { for o in over { if o.2 == SELECTED { v.rect("none", ui.Box { w: .Fixed(cw * 0.6), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(SELECTED)) }) }) } } }
+    if from == to { for o in over { if o.2 == SELECTED { v.rect("none", ui.Box { w: .Fixed(cw * 0.6), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(v, SELECTED)) }) }) } } }
 }
 
 /// The place that code moved to, or came from.
@@ -75,7 +75,7 @@ pub fn starts_move(d: Diff, file: u64, line: u64) -> bool {
     ls[line - 1].kind != ls[line].kind || p.0 != t.0 || p.1 + 1 != t.1
 }
 pub fn moved_button(mut v: ui.View<Msg>, to: (u64, u64, str)) {
-    let st = ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(7.0, 1.0), radius: 5.0, bg: .Some(rgb(0x43366B)), hover_bg: .Some(rgb(0x574789)), color: .Some(rgb(0xE0D6FF)) }
+    let st = ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(7.0, 1.0), radius: 5.0, bg: .Some(rgb(v, 0x43366B)), hover_bg: .Some(rgb(v, 0x574789)), color: .Some(rgb(v, 0xE0D6FF)) }
     v.button_styled("moved", "Moved ${to.2}", v.style(st), .GoLine { file: to.0, line: to.1 })
 }
 
@@ -118,7 +118,7 @@ priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, 
         .Hunk => (0x181C22, BG, "", FAINT)
         _ => (BG, BG, "", FAINT)
     }
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(bg)), hover_bg: if pick is .Some(_) { .Some(rgb(PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
+    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(v, bg)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
         let pm: str = if pick is .Some(p) { if first { much_mark(p.2).0 } else { "" } } else { "" }
         if pick is .Some(p) {
             let (file, line, _) = p
@@ -128,10 +128,10 @@ priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, 
             }
         } else if l.kind is .Hunk && !s.previews() { v.on_click(.TwinAt { file: at.0, line: at.1 }) }
         let mine = if pick is .Some(p) { p.2 != Much.None } else { false }
-        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(if mine { ACCENT } else { 0x59626E })) })
+        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(v, if mine { ACCENT } else { 0x59626E })) })
         v.text_box("o", if first && l.old > 0 { "${l.old}" } else if !(l.kind is .Delete) { pm.clone() } else { "" }, .Fixed(NUM_W - 6.0), .Fixed(CODE_H), num)
         v.text_box("n", if first && l.new > 0 { "${l.new}" } else if l.kind is .Delete { pm.clone() } else { "" }, .Fixed(NUM_W), .Fixed(CODE_H), num)
-        let sg = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Center), color: .Some(rgb(ink)) })
+        let sg = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Center), color: .Some(rgb(v, ink)) })
         v.text_box("g", if first { sign } else { "" }, .Fixed(SIGN_W), .Fixed(CODE_H), sg)
         if l.kind is .Hunk { say(mut v, "m", hunk_said(d.files[at.0], at.1), 11.0, ui.FACE_MONO, FAINT) } else if l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, from, to, cw, mark, s.overs(.Flat, 0, r), mut v) }
         if first && l.twin is .Some(_) && starts_move(d, at.0, at.1) { if moved_said(d, at.0, l) is .Some(m) { v.spacer("mg", .Fixed(10.0), .Fill); moved_button(mut v, m) } }
@@ -158,7 +158,7 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
             let f = d.files[i]
             let cuts = s.cuts()
             let (mark, color) = fate_mark(f.fate)
-            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets { left: if cuts { 0.0 } else { 18.0 }, right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(BG)), hover_bg: .Some(rgb(HOVER)) }) }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets { left: if cuts { 0.0 } else { 18.0 }, right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), hover_bg: .Some(rgb(v, HOVER)) }) }) { mut v =>
                 v.on_click(.Jump(i))
                 // The circle picks the file, and the rest of the row goes to it.
                 if cuts { v.row("cut", ui.Box { w: .Fixed(30.0), h: .Fill, align: .Center, pad: ui.Insets { left: 18.0 } }) { mut v => v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) } }
@@ -171,7 +171,7 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
         .Head(i) => {
             let f = d.files[i]
             let (mark, color) = fate_mark(f.fate)
-            v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
                 if s.cuts() { v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) }
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
                 clipped(mut v, "p", file_name(f), w - 400.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
@@ -242,7 +242,7 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
 }
 
 pub fn change_side(s: State, mut v: ui.View<Msg>) {
-    v.col("change", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+    v.col("change", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         let .Some(c) = s.picked() else { return }
         if s.shows_rifts() { rifts_top(s, c, mut v) } else if s.shows_ages() { ages_top(s, c, mut v) } else { about(s, c, mut v) }
         let .Some(d) = s.diff() else {

@@ -40,11 +40,11 @@ pub fn text_box(s: State, e: Edit, hint: str, lines: u64, first: u64, lang: str,
     let n: u64 = 0
     let start: u64 = 0
     let (lo, hi) = e.range()
-    let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(TEXT)), skip_text_measure: true })
-    let faint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(FAINT)) })
-    let caret = v.style(ui.Style { bg: .Some(rgb(ACCENT)) })
-    let sel = v.style(ui.Style { bg: .Some(rgb(ACCENT).with_alpha(0.35)) })
-    let frame = v.style(ui.Style { bg: .Some(rgb(SIDE)), border_w: 1.0, border: .Some(rgb(if s.typing { ACCENT } else { LINE })), radius: 7.0, pad: ui.Insets.all(BOX_PAD), clip_children: true })
+    let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(v, TEXT)), skip_text_measure: true })
+    let faint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(v, FAINT)) })
+    let caret = v.style(ui.Style { bg: .Some(rgb(v, ACCENT)) })
+    let sel = v.style(ui.Style { bg: .Some(rgb(v, ACCENT).with_alpha(0.35)) })
+    let frame = v.style(ui.Style { bg: .Some(rgb(v, SIDE)), border_w: 1.0, border: .Some(rgb(v, if s.typing { ACCENT } else { LINE })), radius: 7.0, pad: ui.Insets.all(BOX_PAD), clip_children: true })
     v.col("box", ui.Box { h: .Fixed(lines.to_f32() * BOX_LINE + BOX_PAD * 2.0), style: frame }) { mut v =>
         for r in 0..std.num.min(rows.len(), first + lines) {
             let (from, to) = rows[r]

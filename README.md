@@ -74,6 +74,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | Key | Does |
 |---|---|
 | `⌘O` | Open a repository |
+| `⇧⌘L` | Light or dark. The window follows the Mac until you choose, and the first page can put that back. |
 | `⌘R` | Refresh. Coming back to the window does too. |
 | `↓` / `↑`, `J` / `K` | Next or previous change |
 | `@` | Go to the working copy |
@@ -152,7 +153,9 @@ asks your login shell. `UKEMI_JJ` overrides that.
 ## Work on it
 
 `mise run verify` checks, tests and lints. The tests in `src/jj_tests.blood` run the real `jj` in temporary
-repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `build/shots`.
+repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `build/shots`, and
+`mise run shots:light` does it in light colors. Colors are written as they are in a dark window; `src/theme.blood` has the
+light one for each.
 
 The icon is `assets/AppIcon.icon`, which Icon Composer opens. Packaging builds it with Xcode's `actool`, so that takes
 Xcode 26 or later.

@@ -12,7 +12,7 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
     let spot: str = if s.picked() is .Some(c) { c.id.clone() } else { "" }
     let on = m.at.contains(spot)
     let back: u32 = if open { HOVER } else { BG }
-    let st = v.style(ui.Style { bg: .Some(rgb(back)), hover_bg: if open { .None } else { .Some(rgb(HOVER)) } })
+    let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if open { .None } else { .Some(rgb(v, HOVER)) } })
     v.col_ix(r, ui.Box { h: .Fixed(if open { MARK_H + MARK_ACTS_H } else { MARK_H }), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
         v.on_click(.Mark { op: .Pick, name: m.name.clone(), remote: m.remote.clone() })
         v.row("a", ui.Box { h: .Fixed(MARK_H), align: .Center, gap: 8.0 }) { mut v =>
@@ -47,7 +47,7 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
 }
 
 pub fn marks_side(s: State, mut v: ui.View<Msg>) {
-    v.col("marks", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+    v.col("marks", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         let w = s.diff_w() - 36.0
         let name = s.mark_field.value.trim()
         let bad = name_trouble(name)
@@ -59,7 +59,7 @@ pub fn marks_side(s: State, mut v: ui.View<Msg>) {
                 push(mut v, "x", "Close", false, .Marks(false))
             }
             v.row("f", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
-                let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if s.mark_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+                let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.mark_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
                 v.text_field("name", if s.renaming.is_empty() { "Find a bookmark, or name a new one" } else { "New name" }, s.mark_field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .NameMark(move c) }
                 v.on_key(.Enter, ui.Mods {}, .SaveMark)
                 v.on_key(.Escape, ui.Mods {}, .DropMark)

@@ -1,0 +1,62 @@
+/// Light and dark windows, and whether what's written in them can be read.
+namespace ukemi
+
+/// How bright a color is, as WCAG measures it.
+priv fn bright(c: u32) -> f32 {
+    let sum: f32 = 0.0
+    for x in [(16u32, 0.2126f32), (8, 0.7152), (0, 0.0722)] {
+        let part = ((c >> x.0) & 0xFF).to_f32() / 255.0
+        sum += x.1 * (if part <= 0.04045 { part / 12.92 } else { std.f32.pow((part + 0.055) / 1.055, 2.4) })
+    }
+    sum
+}
+priv fn contrast(a: u32, b: u32) -> f32 {
+    let (x, y) = (bright(a), bright(b))
+    (std.num.max<f32>(x, y) + 0.05) / (std.num.min<f32>(x, y) + 0.05)
+}
+priv fn hex6(c: u32) -> str { let out: str = ""; for k in 0u32..6 { let d = ((c >> (20 - k * 4)) & 15).to_u64(); out.push("0123456789ABCDEF"[d..d + 1]) }; out }
+/// The pairs with too little contrast, as `ink on ground`.
+priv fn dim(light: bool, inks: Vec<u32>, grounds: Vec<u32>, least: f32) -> str {
+    let out: str = ""
+    for g in grounds { for i in inks {
+        let (a, b) = if light { (light_of(i), light_of(g)) } else { (i, g) }
+        let c = contrast(a, b)
+        if c < least { out.push("${hex6(i)} on ${hex6(g)}: $c  ") }
+    } }
+    out
+}
+
+test "text can be read on everything it's on, in light and in dark" {
+    let code: Vec<u32> = [TEXT, 0xE98AB0, 0x9FCF8C, 0xE0B070, 0x7FC4EE, 0xBBA4FA, 0xCBD6E6]
+    let edits: Vec<u32> = [BG, ADDED, GONE, 0x45252C, 0x1B4032, 0x203552, 0x2A2346, 0x23282F]
+    let words: Vec<u32> = [0x1F5C40, 0x742A38, 0x7E3843, 0x225D45, 0x325480, 0x4A3D7A]
+    for light in [true, false] {
+        std.test.assert_eq("text", dim(light, [TEXT, MUTED], [BG, SIDE, RAISED, HOVER, PICKED, 0x1B2738, GONE], 4.5), "")
+        std.test.assert_eq("signals", dim(light, [ACCENT, GREEN, RED, AMBER, VIOLET], [BG, SIDE, PICKED, 0x1B2738], 4.4), "")
+        std.test.assert_eq("faint", dim(light, [FAINT, 0x7B8592], [BG, SIDE], 3.7), "")
+        std.test.assert_eq("code", dim(light, code, edits, 4.5), "")
+        std.test.assert_eq("words", dim(light, code, words, 3.0), "")
+        std.test.assert_eq("found", dim(light, [ON_FOUND], [FOUND_AT], 4.5), "")
+        std.test.assert_eq("selected", dim(light, [TEXT], [SELECTED, FOUND, 0x2B4A6B, 0x323842, 0x343A44], 4.5), "")
+        std.test.assert_eq("lines", dim(light, [lane_ink(0), lane_ink(1), lane_ink(2), lane_ink(3), lane_ink(4), lane_ink(5), lane_ink(6)], [BG, PICKED], 3.0), "")
+        std.test.assert_eq("buttons", dim(light, [0xFFFFFF], [0x2F7DBD, 0x2F7A56, 0x2A6B4C], 4.0), "")
+    }
+}
+
+test "the window is as light as the Mac, until you choose" {
+    let s = State {}
+    let c = ui.Cmds.new<Msg>()
+    assert !s.is_light()
+    s.mac_light = true
+    assert s.is_light() && s.flipped() == .Dark
+    let other = s.flipped()
+    update(mut s, .Paint(other), mut c)
+    assert !s.is_light() && s.save_colors && s.flipped() == .System
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(8192, 1320.0, 840.0)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, mut v); assert !in_light(v) && rgb(v, BG) == ui.Color.from_rgb(BG, 1.0) })
+    update(mut s, .Paint(.System), mut c)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, mut v); assert in_light(v) && rgb(v, BG) == ui.Color.from_rgb(0xFFFFFF, 1.0) })
+    for l in [Colors.System, Colors.Light, Colors.Dark] { assert Colors.of(l.id()) == l }
+}

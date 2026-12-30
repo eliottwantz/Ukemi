@@ -33,7 +33,7 @@ priv fn seek_bar(s: State, mut v: ui.View<Msg>) {
             say(mut v, "n", if n == 0 { "Not found" } else { "${s.seek.at + 1} of $n${if n >= HITS_MAX { "+" } else { "" }}" }, 11.5, ui.FACE_REGULAR, if n == 0 { RED } else { MUTED })
             if n > 1 { tiny(mut v, "up", "↑", false, .StepHit { down: false }); tiny(mut v, "down", "↓", false, .StepHit { down: true }) }
         }
-        let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if some { TEXT } else { FAINT })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+        let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if some { TEXT } else { FAINT })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
         v.text_field("text", "Find in this ${if s.shows_twin() { "file" } else { "diff" }}  ⌘F", s.seek_field, ui.FieldSpec { w: .Fixed(190.0), h: .Fixed(27.0), style: st }) { move c => .SeekFor(move c) }
         v.on_key(.Enter, ui.Mods {}, .StepHit { down: true })
         v.on_key(.Enter, ui.Mods { shift: true }, .StepHit { down: false })
@@ -50,29 +50,42 @@ priv fn first_page(s: State, mut v: ui.View<Msg>) {
                 let ls = s.trouble.lines()
                 v.col("bad", ui.Box { gap: 2.0 }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box {}) { mut v => clipped(mut v, "l", ls[i], 520.0, 12.5, ui.FACE_REGULAR, RED) } } }
             }
-            if s.recent.is_empty() { return }
-            v.col("recent", ui.Box { gap: 2.0 }) { mut v =>
+            if s.recent.len() > 0 { v.col("recent", ui.Box { gap: 2.0 }) { mut v =>
                 say(mut v, "h", "Recent", 12.0, ui.FACE_MEDIUM, FAINT)
                 for i in 0..s.recent.len() {
                     let r = s.recent[i]
-                    v.row_ix(i, ui.Box { h: .Fixed(36.0), gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(rgb(BG)), hover_bg: .Some(rgb(RAISED)), radius: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+                    v.row_ix(i, ui.Box { h: .Fixed(36.0), gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), hover_bg: .Some(rgb(v, RAISED)), radius: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
                         v.on_click(.Open(r.clone()))
                         say(mut v, "n", base_name(r), 13.0, ui.FACE_MEDIUM, TEXT)
                         clipped(mut v, "p", r, 300.0, 11.5, ui.FACE_REGULAR, FAINT)
                         v.space()
-                        v.button_styled("x", "Remove", v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(rgb(FAINT)), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x343A44)), pad: ui.Insets.xy(8.0, 4.0), radius: 6.0 }), .Forget(r.clone()))
+                        v.button_styled("x", "Remove", v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(rgb(v, FAINT)), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(v, 0x343A44)), pad: ui.Insets.xy(8.0, 4.0), radius: 6.0 }), .Forget(r.clone()))
                     }
                 }
+            } }
+            v.row("colors", ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
+                say(mut v, "h", "Colors", 12.0, ui.FACE_MEDIUM, FAINT)
+                v.spacer("s", .Fixed(6.0), .Fill)
+                paint_button(s, mut v, "mac", "Like the Mac", .System)
+                paint_button(s, mut v, "light", "Light", .Light)
+                paint_button(s, mut v, "dark", "Dark", .Dark)
             }
         }
     }
+}
+
+priv fn paint_button(s: State, mut v: ui.View<Msg>, key: str, label: str, c: Colors) {
+    let on = s.colors == c
+    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
+    v.button_styled(key, label, v.style(st), .Paint(c))
+    if on { v.describe(ui.SELECTED, "") }
 }
 
 /// The line between the two sides. Its strip is wider than what's drawn, so that it's easy to grab. It has a
 /// column of its own: with an overlay above both sides, clicks sent through accessibility missed what was below.
 priv fn edge(s: State, mut v: ui.View<Msg>) {
     v.row("edge", ui.Box { w: .Fixed(EDGE_W), h: .Fill, justify: .Center }) { mut v =>
-        v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(if s.grabbed { ACCENT } else { LINE })) }) })
+        v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, if s.grabbed { ACCENT } else { LINE })) }) })
         v.on_input { move ev =>
             match ev.kind {
                 .Down { button: .Left, .. } => .Send(.Grab)
@@ -85,9 +98,11 @@ priv fn edge(s: State, mut v: ui.View<Msg>) {
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
+    mark_light(mut v, s.is_light())
     let cmd = ui.Mods { cmd: true }
-    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)), color: .Some(rgb(TEXT)) }) }) { mut v =>
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), color: .Some(rgb(v, TEXT)) }) }) { mut v =>
         v.key(.Char { ch: 'o' }, cmd, .Choose)
+        v.key(.Char { ch: 'l' }, ui.Mods { cmd: true, shift: true }, .Paint(s.flipped()))
         v.col("page", ui.Box { h: .Fill }) { mut v =>
             top_bar(s, mut v)
             if s.root.is_empty() { first_page(s, mut v); return }

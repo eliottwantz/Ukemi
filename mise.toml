@@ -31,6 +31,11 @@ description = "Draw a repository's screens to build/shots: mise run shots ~/code
 depends = ["build"]
 run = "build/ukemi --shots build/shots"
 
+[tasks."shots:light"]
+description = "The same in light colors, to build/shots-light"
+depends = ["build"]
+run = "build/ukemi --shots-light build/shots-light"
+
 [tasks.package]
 description = "Build build/Ukemi.app, for this Mac only"
 run = "scripts/package.sh"

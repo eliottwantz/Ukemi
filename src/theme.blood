@@ -1,0 +1,130 @@
+/// Light and dark windows. Every color is written as it is in a dark one, and `rgb` turns it into the light one's
+/// while the window is light.
+namespace ukemi
+
+/// The parts of macOS the app calls by itself, in `mac/ukemi_mac.m`.
+pub extern service Mac {
+    /// Something to read there means that the Mac turned light or dark.
+    fn look_start() -> i32 = "uk_look_start"
+    fn look_drain() = "uk_look_drain"
+    fn look_light() -> u32 = "uk_look_light"
+}
+
+/// What the window follows: the Mac's own setting, or yours.
+@derive(Copy, Eq, Show) pub enum Colors { System, Light, Dark }
+pub fn Colors.id(l: Colors) -> str { match l { .System => "", .Light => "light", .Dark => "dark" } }
+pub fn Colors.of(id: str) -> Colors { match id { "light" => .Light, "dark" => .Dark, _ => .System } }
+
+/// What's kept between two times you open the app, besides the list of repositories.
+@derive(std.Json) pub struct Settings { pub colors: str = "" }
+
+pub fn State.is_light(s: State) -> bool { match s.colors { .System => s.mac_light, .Light => true, .Dark => false } }
+
+/// The other colors. When that's what the Mac has, the window follows the Mac again.
+pub fn State.flipped(s: State) -> Colors {
+    let light = !s.is_light()
+    if light == s.mac_light { .System } else if light { .Light } else { .Dark }
+}
+
+/// No style is turned like this, so a view whose first style is draws for a light window. A view carries nothing
+/// else of ours, and most of what draws doesn't get the state.
+const LIGHT_MARK: f32 = 359.0
+
+/// Says which window this view is for, before anything draws in it.
+pub fn mark_light(mut v: ui.View<Msg>, light: bool) { if light { let _ = v.style(ui.Style { rotation: LIGHT_MARK }) } }
+pub fn in_light(v: ui.View<Msg>) -> bool { v.decl.styles.len() > 1 && v.decl.styles[1].rotation == LIGHT_MARK }
+
+/// The color `c` in a light window, or in a dark one.
+pub fn tone(light: bool, c: u32) -> ui.Color { ui.Color.from_rgb(if light { light_of(c) } else { c }, 1.0) }
+pub fn rgb(v: ui.View<Msg>, c: u32) -> ui.Color { tone(in_light(v), c) }
+
+/// Over something else, such as a list you scroll: a touch of white, or of black in a light window.
+pub const SHINE: u32 = 0xFFFFFE
+/// Text on what's found, which is bright in both.
+pub const ON_FOUND: u32 = 0x14161B
+
+/// A dark window's color in a light one. Blue and green buttons with white text are the same in both.
+pub fn light_of(c: u32) -> u32 {
+    match c {
+        BG => 0xFFFFFF
+        SIDE => 0xF5F6F8
+        RAISED => 0xE4E8ED
+        HOVER => 0xF3F5F8
+        PICKED => 0xD6E6F8
+        LINE => 0xDDE1E7
+        TEXT => 0x1B2027
+        MUTED => 0x505A66
+        FAINT => 0x667080
+        ACCENT => 0x1C69A8
+        GREEN => 0x14744A
+        RED => 0xBC2C3B
+        AMBER => 0x855900
+        VIOLET => 0x6A45CC
+        ADDED => 0xE1F5E9
+        GONE => 0xFCE6E8
+        SHINE => 0x000000
+        SELECTED => 0xB5D3FB
+        FOUND => 0xFBE8AB
+        FOUND_AT => 0xF5C03A
+        // The other lines of the graph.
+        0xEE7FA8 => 0xC43D74
+        0x45C4C0 => 0x0F8583
+        0xE58A5B => 0xB9541C
+        // Buttons under the pointer and pressed, and small ones.
+        0x2B3038 => 0xD9DEE5
+        0x343A44 => 0xCCD3DC
+        0x323842 => 0xD5DBE3
+        0x434B57 => 0xC5CDD7
+        0x2C3A4E => 0xD3E4F7
+        0x3F5676 => 0xBCD6F2
+        0x9CC4F0 => 0x1C5F9C
+        // The strip above the bottom bar, and a change you'd drop another one on.
+        0x1B2738 => 0xE4EEF9
+        0x2B4A6B => 0xB4D3F3
+        // Code.
+        0xE98AB0 => 0xB01F5C
+        0x9FCF8C => 0x38721A
+        0x7B8592 => 0x667080
+        0xE0B070 => 0x8C5300
+        0x7FC4EE => 0x14669A
+        0xBBA4FA => 0x6A3DC2
+        0xCBD6E6 => 0x3A4656
+        0xB4BCC8 => 0x4A5462
+        0xC3CAD4 => 0x363E49
+        0x59626E => 0x808A96
+        0x4C5560 => 0x8E97A3
+        // Diffs: words that changed, edits that hardly are any, what's left out, and lines that moved.
+        0x1F5C40 => 0xA9E3C0
+        0x742A38 | 0x6B2A33 => 0xF7B7C0
+        0x151E1C => 0xF3FAF6
+        0x4B7A66 => 0x4A7561
+        0x1F181B => 0xFDF5F6
+        0x8A555C => 0x8E5C65
+        0x181C22 => 0xF4F6F9
+        0x43366B => 0xE4DCFB
+        0x574789 => 0xD5C9F8
+        0xE0D6FF => 0x4C2FA6
+        // Conflicts and both sides of a diff: grounds, edges and words.
+        0x1A3D2D => 0xCDECD9
+        0x1C2027 => 0xEFF2F5
+        0x1B2532 => 0xEAF2FB
+        0x45252C => 0xFBE1E4
+        0xD0626D => 0xCF5460
+        0x7E3843 => 0xF3B5BC
+        0x1B4032 => 0xD8F1E3
+        0x4CB583 => 0x2F9A68
+        0x225D45 => 0xA5DEBF
+        0x23282F => 0xEDF0F3
+        0x48515D => 0xAAB3BE
+        0x39414C => 0xD5DAE1
+        0x203552 => 0xDCEBFB
+        0x5C93CE => 0x4A86C6
+        0x325480 => 0xADD0F3
+        0x2A2346 => 0xEBE5FB
+        0x8F78D6 => 0x7A5FCB
+        0x4A3D7A => 0xCFC1F5
+        0x1C2128 => 0xF3F5F8
+        0x3A4450 => 0xC3CAD3
+        _ => c
+    }
+}
