@@ -1,0 +1,30 @@
+# To test
+
+Paths that work as far as the tests go, or were never tried. Take one off once it's been seen working in the app.
+
+## Only covered by automated tests, not seen in the real window
+
+- [ ] Undo when it would take back edits to files: the question, and both answers
+- [ ] The Redo button
+- [ ] The Edit button
+- [ ] Refresh when you come back to the window
+- [ ] A bookmark in conflict, and settling it by moving it
+- [ ] "Something else happened first", for an apply, an undo and a push
+- [ ] The shortened error when a remote can't be reached
+
+## Never tried
+
+- [ ] VoiceOver. Only the accessibility tree and clicks sent through it were checked.
+- [ ] Choosing a valid repository in the Open panel. The panel opened, and a folder without one gave its error.
+- [ ] A stale working copy
+- [ ] Previews of a drag in a very large repository
+- [ ] A graph of thousands of changes
+- [ ] A remote that wants a password, or an SSH host that isn't known yet: there's no terminal to answer in
+- [ ] More than three remotes that lack a bookmark, in a narrow window
+
+## Known limits
+
+- A drag doesn't scroll the graph, so both changes must be in sight.
+- A bookmark can't be dragged in the graph.
+- Text in a diff can't be selected.
+- There's no light theme and no app icon.
