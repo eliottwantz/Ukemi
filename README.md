@@ -7,6 +7,9 @@ Open a repository, see its graph and read the diff of a change. Describe changes
 fetch and push. Drag a change onto another one to rebase or squash it: Ukemi shows what the repository would
 look like, conflicts included, and nothing happens until you apply it. Everything but a push can be undone.
 
+The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
+the graph beside it.
+
 It runs the `jj` you installed (0.48 or newer), so your config, aliases and signing apply. Listing the
 graph records what changed in your files first, as any `jj` command in a terminal does.
 
@@ -34,6 +37,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `D` | Describe the change. `⌘Return` saves, `Esc` drops what you wrote. |
 | `N` | New change on top |
 | `E` | Edit the change: it becomes the working copy |
+| `B` | Bookmarks. Type a name and `Return` puts it on the change; `Esc` closes the list. |
 | `⌘⌫` | Abandon the change |
 | `⌘Z` / `⇧⌘Z` | Undo or redo the last operation |
 | `⇧⌘F` / `⇧⌘P` | Fetch, or see what a push would send |
@@ -49,6 +53,9 @@ asks your login shell. `UKEMI_JJ` overrides that.
   Applying it runs the command again. `jj op integrate` would add operations of its own, so that one undo isn't
   enough, and can leave divergent changes when something else ran in between.
 - Applying, undoing and pushing first check that the last operation is still the one you were shown.
+- Pushing one bookmark names it exactly, and tracks it if it's new. A bookmark that was renamed or deleted stays on the
+  remote until you push its deletion, so the list keeps it until then.
+- A bookmark that moves backwards or sideways moves, and the bottom bar says so. `jj` 0.48 only warns too.
 - Undo is `jj undo`. When it would take back edits to your files, Ukemi asks first. It doesn't undo a push.
 
 ## Work on it
@@ -62,6 +69,7 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/graph.blood` | Which lane each line of the graph runs in |
 | `src/patch.blood` | Reading a diff |
 | `src/edit.blood`, `src/box_view.blood` | The text box for descriptions |
+| `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
 | `src/state.blood` | The state, and what each message does to it |
 | `src/*_view.blood`, `src/view.blood`, `src/look.blood` | Drawing |
 | `src/main.blood` | The window, the workers and the disk |

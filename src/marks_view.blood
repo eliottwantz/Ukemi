@@ -1,0 +1,92 @@
+/// The list of bookmarks, in the place of the diff. The graph beside it picks where they go.
+namespace ukemi
+
+priv fn title_of(p: Place) -> str { match p { .Here => "Here", .Gone => "Deleted here, not yet on the remote", .Far => "Only on remotes" } }
+
+priv fn small(mut v: ui.View<Msg>, key: str, label: str, m: Mark, op: MarkOp) { push(mut v, key, label, false, .Mark { op, name: m.name.clone(), remote: m.remote.clone() }) }
+
+priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
+    let m = s.log.marks[i]
+    let open = m.key() == s.mark_at
+    let w = s.diff_w()
+    let spot: str = if s.picked() is .Some(c) { c.id.clone() } else { "" }
+    let on = m.at.contains(spot)
+    let back: u32 = if open { HOVER } else { BG }
+    let st = v.style(ui.Style { bg: .Some(rgb(back)), hover_bg: if open { .None } else { .Some(rgb(HOVER)) } })
+    v.col_ix(r, ui.Box { h: .Fixed(if open { MARK_H + MARK_ACTS_H } else { MARK_H }), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+        v.on_click(.Mark { op: .Pick, name: m.name.clone(), remote: m.remote.clone() })
+        v.row("a", ui.Box { h: .Fixed(MARK_H), align: .Center, gap: 8.0 }) { mut v =>
+            v.col("t", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                v.row("n", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    clipped(mut v, "n", if m.place is .Here { m.name } else { m.key() }, w - 280.0, 13.0, ui.FACE_MEDIUM, if m.place is .Here { TEXT } else { MUTED })
+                    if on { chip(mut v, "on", "On this change", GREEN) }
+                }
+                clipped(mut v, "s", m.stands(), w - 170.0, 11.5, ui.FACE_REGULAR, if m.torn { RED } else if m.place is .Here && m.unsent() { AMBER } else { FAINT })
+            }
+            v.space()
+            match m.place {
+                .Here => if s.can_mark() && (!on || m.torn) { small(mut v, "move", "Move here", m, .Move) }
+                .Gone => small(mut v, "push", "Push deletion…", m, .Push)
+                .Far => small(mut v, "track", "Track", m, .Track)
+            }
+        }
+        if !open { return }
+        v.row("b", ui.Box { h: .Fixed(MARK_ACTS_H - 8.0), align: .Center, gap: 6.0 }) { mut v =>
+            small(mut v, "show", "Show", m, .Show)
+            if m.place is .Here {
+                if m.unsent() { small(mut v, "push", "Push…", m, .Push) }
+                small(mut v, "name", "Rename", m, .Rename)
+            }
+            if m.far.len() > 0 { small(mut v, "un", "Untrack", m, .Untrack) }
+            if m.place is .Here { small(mut v, "del", "Delete", m, .Delete) }
+        }
+    }
+}
+
+pub fn marks_side(s: State, mut v: ui.View<Msg>) {
+    v.col("marks", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+        let w = s.diff_w() - 36.0
+        let name = s.mark_field.value.trim()
+        let bad = name_trouble(name)
+        let has = s.has_mark(name)
+        v.col("top", ui.Box { h: .Fixed(MARKS_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
+                say(mut v, "t", "Bookmarks", 16.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                push(mut v, "x", "Close", false, .Marks(false))
+            }
+            v.row("f", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
+                let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if s.mark_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+                v.text_field("name", if s.renaming.is_empty() { "Find a bookmark, or name a new one" } else { "New name" }, s.mark_field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .NameMark(move c) }
+                v.on_key(.Enter, ui.Mods {}, .SaveMark)
+                v.on_key(.Escape, ui.Mods {}, .DropMark)
+                if !s.renaming.is_empty() { push(mut v, "keep", "Cancel", false, .DropMark) }
+                if s.can_mark() && !name.is_empty() && bad.is_empty() && name != s.renaming && (s.renaming.is_empty() || !has) { push(mut v, "save", if !s.renaming.is_empty() { "Rename" } else if has { "Move here" } else { "Create" }, true, .SaveMark) }
+            }
+            v.row("to", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+                let on: str = if s.picked() is .Some(c) { let t = c.title(); if t.is_empty() { "${c.head}${c.rest}" } else { t } } else { "" }
+                let text = if !bad.is_empty() { bad.clone() } else if !s.renaming.is_empty() { if has && name != s.renaming { "There's already a bookmark of that name" } else { "Renaming ${s.renaming}" } } else { "New and moved bookmarks go on: $on" }
+                clipped(mut v, "t", text, w, 12.0, ui.FACE_REGULAR, if bad.is_empty() { MUTED } else { RED })
+            }
+        }
+        if s.mark_rows.is_empty() {
+            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", if s.log.marks.is_empty() { "No bookmarks yet" } else { "No bookmark matches" }, 13.0, ui.FACE_REGULAR, FAINT) }
+            return
+        }
+        v.row("rows", ui.Box { h: .Fixed(s.marks_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let at = s.mark_list.shown()
+            v.list("list", ui.Box { h: .Fill }, at) { mut v =>
+                for r in at.first..std.num.min(at.end, s.mark_rows.len()) {
+                    match s.mark_rows[r] {
+                        .Title(p) => v.row_ix(r, ui.Box { h: .Fixed(MARK_TITLE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", title_of(p), 11.5, ui.FACE_MEDIUM, FAINT) }
+                        .Item(i) => mark_row(s, r, i, mut v)
+                    }
+                }
+            }
+            let total: f32 = 0.0
+            for r in s.mark_rows { total += match r { .Title(_) => MARK_TITLE_H, .Item(i) => if s.log.marks[i].key() == s.mark_at { MARK_H + MARK_ACTS_H } else { MARK_H } } }
+            thumb(mut v, s.mark_list, total, s.marks_h())
+        }
+        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelMarks(dy)) } else { .Pass } }
+    }
+}

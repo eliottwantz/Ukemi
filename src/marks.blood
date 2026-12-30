@@ -1,0 +1,208 @@
+/// Bookmarks: reading them, and what you can do with one.
+namespace ukemi
+
+/// One line of `jj bookmark list`: a bookmark here, or what's known of it on a remote.
+@derive(std.Json) pub struct Ref {
+    pub name: str
+    /// Empty for the one here.
+    pub remote: str = ""
+    /// In conflict it's in several places at once, and has no `target`.
+    pub torn: bool = false
+    pub target: str = ""
+    pub adds: Vec<str> = []
+    pub tracked: bool = false
+    pub synced: bool = false
+    /// Changes that only the one here has, and that only the remote's has.
+    pub ours: str = "0"
+    pub theirs: str = "0"
+}
+
+@derive(Copy, Eq, Show) pub enum Place {
+    Here
+    /// Deleted or renamed here, and still on the remote until that's pushed.
+    Gone
+    /// On a remote, and not tracked.
+    Far
+}
+
+/// A row of the list of bookmarks.
+pub struct Mark {
+    pub place: Place
+    pub name: str
+    /// Empty for one that's here.
+    pub remote: str = ""
+    pub torn: bool = false
+    /// The commits it's at: one, unless it's in conflict.
+    pub at: Vec<str> = []
+    /// The remotes' bookmarks that this one tracks.
+    pub far: Vec<Ref> = []
+}
+
+pub fn Mark.key(m: Mark) -> str { "${m.name}@${m.remote}" }
+
+/// Whether a push of it could send something.
+pub fn Mark.unsent(m: Mark) -> bool {
+    if m.place is .Far || m.torn { return false }
+    if m.place is .Gone || m.far.is_empty() { return true }
+    for r in m.far { if !r.synced { return true } }
+    false
+}
+
+/// How it stands with its remotes, in words.
+pub fn Mark.stands(m: Mark) -> str {
+    if m.place is .Gone { return "deleted here, still on ${m.remote}" }
+    if m.place is .Far { return "not tracked" }
+    if m.torn { return "in conflict: move it to where it should be" }
+    if m.far.is_empty() { return "only here" }
+    let out: Vec<str> = []
+    for r in m.far {
+        let bits: Vec<str> = []
+        if r.ours != "0" { bits.push("${r.ours} to push") }
+        if r.theirs != "0" { bits.push("${r.theirs} only there") }
+        out.push(if r.synced { "same on ${r.remote}" } else if bits.is_empty() { "differs from ${r.remote}" } else { "${r.remote}: ${std.text.join(bits, ", ")}" })
+    }
+    std.text.join(out, "  ·  ")
+}
+
+/// What narrows a push to this bookmark. Without a remote that it's behind on, `jj` picks the remote.
+pub fn Mark.push_args(m: Mark) -> Vec<str> {
+    let out: Vec<str> = ["--bookmark=${exact(m.name)}"]
+    for r in m.far { if !r.synced { out.push("--remote=${exact(r.remote)}") } }
+    out
+}
+
+/// The pattern that only this name matches.
+pub fn exact(name: str) -> str { "exact:${quoted(name)}" }
+
+/// Why Git wouldn't take a branch of this name, or nothing. `jj` would make the bookmark, and pushing it would fail.
+pub fn name_trouble(name: str) -> str {
+    if name.is_empty() { return "" }
+    for i in 0..name.len() { if name.byte(i) <= ' ' || name.byte(i) == 127 { return "A name can't have spaces" } }
+    for p in ["~", "^", ":", "?", "*", "[", "\\", "..", "@{", "//", "/."] { if name.contains(p) { return "Git doesn't allow “$p” in a name" } }
+    for p in ["/", ".", "-"] { if name.starts_with(p) { return "A name can't start with “$p”" } }
+    for p in ["/", ".", ".lock"] { if name.ends_with(p) { return "A name can't end with “$p”" } }
+    if name.contains(".lock/") { return "Git doesn't allow “.lock/” in a name" }
+    if name == "@" || name == "HEAD" { return "Git keeps that name for itself" }
+    ""
+}
+
+const REFS: str = "json({\"name\" => name, \"remote\" => if(remote, remote, \"\"), \"torn\" => conflict, \"target\" => if(normal_target, normal_target.commit_id(), \"\"), \"adds\" => added_targets.map(|c| c.commit_id()), \"tracked\" => tracked, \"synced\" => synced, \"ours\" => if(tracked && !synced, stringify(tracking_behind_count.lower()), \"0\"), \"theirs\" => if(tracked && !synced, stringify(tracking_ahead_count.lower()), \"0\")}) ++ \"\\n\""
+
+/// Every bookmark. None of them if they can't be read: the graph still shows.
+pub fn run_marks(jj: Jj, at: str) -> Vec<Mark> needs { std.sys.Process } {
+    let .Ok(o) = run_jj(jj, at, ["bookmark", "list", "--all-remotes", "--template=$REFS", "--ignore-working-copy"]) else { return [] }
+    let refs: Vec<Ref> = []
+    // A line that isn't one stands for a remote where the bookmark doesn't exist.
+    for l in o.out.lines() { if l.starts_with("{") { refs.push(try { std.json.decode<Ref>(l.clone())? } catch { std.json.Bad { .. } => continue }) } }
+    group_marks(refs)
+}
+
+/// The bookmarks here, then those deleted here, then what's only on remotes.
+pub fn group_marks(refs: Vec<Ref>) -> Vec<Mark> {
+    let here: Map<str, u64> = Map.new()
+    let out: Vec<Mark> = []
+    for r in refs {
+        if !r.remote.is_empty() { continue }
+        here.insert(r.name.clone(), out.len())
+        out.push(Mark { place: .Here, name: r.name.clone(), torn: r.torn, at: places(r) })
+    }
+    let far: Vec<Mark> = []
+    for r in refs {
+        // What `jj` calls "git" is this repository's own Git branches.
+        if r.remote.is_empty() || r.remote == "git" { continue }
+        if r.tracked { if here.get_cloned(r.name) is .Some(i) { out[i].far.push(r.clone()); continue } }
+        let m = Mark { place: if r.tracked { .Gone } else { .Far }, name: r.name.clone(), remote: r.remote.clone(), torn: r.torn, at: places(r) }
+        if r.tracked { m.far.push(r.clone()); out.push(move m) } else { far.push(move m) }
+    }
+    for m in move far { out.push(move m) }
+    out
+}
+priv fn places(r: Ref) -> Vec<str> { if r.target.is_empty() { r.adds.clone() } else { [r.target.clone()] } }
+
+/// What to know about something that worked.
+pub fn note_of(said: str) -> str {
+    if said.contains("backwards or sideways") { return "The bookmark moved backwards or sideways. Undo puts it back." }
+    if said.contains("were not renamed") { return "The remote still has the old name, until you push its deletion." }
+    if said.contains("Nothing changed") || said.contains("No bookmarks to ") { return "Nothing changed" }
+    ""
+}
+
+pub fn State.has_mark(s: State, name: str) -> bool { for m in s.log.marks { if m.place is .Here && m.name == name { return true } }; false }
+
+/// Whether a bookmark can go on what's picked.
+pub fn State.can_mark(s: State) -> bool { if s.picked() is .Some(c) { !c.root && s.idle() && s.dropped is .None } else { false } }
+
+/// The list is shown. A preview takes its place, since that's of the diff.
+pub fn State.shows_marks(s: State) -> bool { s.marking && s.dropped is .None }
+
+/// Lays the list of bookmarks out again, for what's in the field.
+pub fn State.remark(mut s: State) {
+    let keep = s.mark_list.offset()
+    let part = if s.renaming.is_empty() { s.mark_field.value.trim().lower() } else { "" }
+    let rows: Vec<MarkRow> = []
+    let heights: Vec<i64> = []
+    let group: Option<Place> = .None
+    for i in 0..s.log.marks.len() {
+        let m = s.log.marks[i]
+        if !part.is_empty() && !m.name.lower().contains(part) { continue }
+        if group != .Some(m.place) { group = .Some(m.place); rows.push(.Title(m.place)); heights.push(ui.engine.units(MARK_TITLE_H)) }
+        rows.push(.Item(i))
+        heights.push(ui.engine.units(if m.key() == s.mark_at { MARK_H + MARK_ACTS_H } else { MARK_H }))
+    }
+    let n = rows.len()
+    s.mark_rows = move rows
+    s.mark_list = ui.VList.from(n, 0, heights, Vec.filled(n, false), s.marks_h(), MARK_H * 6.0)
+    let _ = s.mark_list.scroll_to(keep)
+}
+
+/// Works out a push of only this, or of what `jj` pushes by itself.
+pub fn State.plan_push(mut s: State, move args: Vec<str>) {
+    s.pushing = args.clone()
+    s.run(.Plan { args: move args }, .Planning, "Looking at what a push would send…")
+}
+
+pub fn State.on_mark(mut s: State, op: MarkOp, name: str, remote: str, mut cmds: ui.Cmds<Msg>) {
+    let key = "$name@$remote"
+    if op == MarkOp.Pick { s.mark_at = if s.mark_at == key { "" } else { move key }; s.remark(); return }
+    let found: Option<Mark> = .None
+    for m in s.log.marks { if m.key() == key { found = .Some(m.clone()) } }
+    let .Some(m) = found else { return }
+    if op == MarkOp.Show {
+        if m.at.is_empty() || s.dropped is .Some(_) { return }
+        for a in m.at { for i in 0..s.log.changes.len() { if s.log.changes[i].id == a { s.pick(i); return } } }
+        // It isn't listed, so it joins what is. The field says so, and emptying that goes back.
+        s.goal = m.at[0].clone()
+        s.asked = "(${s.log.revset}) | commit_id(${m.at[0]})"
+        let revset = s.asked.clone()
+        s.field.set(revset)
+        let root = s.root.clone()
+        s.ask(root)
+        return
+    }
+    if !s.idle() || s.dropped is .Some(_) { return }
+    let to = exact(name)
+    let there = "--remote=${exact(remote)}"
+    match op {
+        .Move => {
+            if !s.can_mark() { return }
+            let rev: str = if s.picked() is .Some(c) { c.rev() } else { return }
+            s.act(["bookmark", "move", to, "--to=$rev"], "", "Moving the bookmark…")
+        }
+        .Push => s.plan_push(m.push_args())
+        .Rename => {
+            s.renaming = name.clone()
+            s.mark_field.set(name)
+            s.mark_field.select_all()
+            s.remark()
+            cmds.focus(mark_field_id())
+        }
+        .Track => s.act(["bookmark", "track", to, there], "", "Tracking…")
+        .Untrack => {
+            let args: Vec<str> = ["bookmark", "untrack", to]
+            for r in m.far { args.push("--remote=${exact(r.remote)}") }
+            s.act(move args, "", "Untracking…")
+        }
+        .Delete => s.act(["bookmark", "delete", to], "", "Deleting the bookmark…")
+        .Pick | .Show => {}
+    }
+}

@@ -390,3 +390,104 @@ test "undo in the revset field is not the repository's" {
     w.input_with(mut s, .Key { key: .Backspace, mods: ui.Mods { cmd: true } }, draw, on)
     assert s.outbox.is_empty() && s.doing == Doing.Nothing
 }
+
+priv fn marked(ids: Vec<(str, str)>) -> State needs { std.test.Asserts } {
+    let s = opened(ids)
+    s.log.marks = group_marks([
+        Ref { name: "main", target: "b" }, Ref { name: "main", remote: "git", target: "b", tracked: true, synced: true }
+        Ref { name: "main", remote: "origin", target: "c", tracked: true, ours: "2", theirs: "1" }
+        Ref { name: "Topic", target: "a" }, Ref { name: "old", remote: "origin", target: "z", tracked: true }
+        Ref { name: "topic-2", remote: "origin", target: "z" }
+    ])
+    s
+}
+priv fn typed(mut s: State, mut w: ui.Scene<Msg>, text: str) { w.input_with(mut s, .Commit { text: text.clone() }, draw, on); show(mut w, s) }
+
+test "bookmarks say how they stand, and names that Git refuses are caught" {
+    let s = marked([("1", "a"), ("2", "b")])
+    assert s.log.marks.len() == 4 && s.log.marks[0].stands() == "origin: 2 to push, 1 only there" && s.log.marks[1].stands() == "only here"
+    assert s.log.marks[2].place == Place.Gone && s.log.marks[3].place == Place.Far
+    assert s.log.marks[0].push_args() == ["--bookmark=exact:\"main\"", "--remote=exact:\"origin\""] && s.log.marks[1].push_args().len() == 1
+    assert mine_first(["a@origin", "b*", "c"]) == ["b*", "c", "a@origin"]
+    for n in ["a b", "a..b", "-a", "a/", "a.lock", "@", "a:b", "a//b", ".a"] { assert !name_trouble(n).is_empty() }
+    for n in ["", "main", "feat/x-1", "é", "a.b", "v1@x"] { assert name_trouble(n).is_empty() }
+}
+
+test "a name typed in the list of bookmarks makes, moves or renames one" {
+    let s = marked([("1", "a"), ("2", "b")])
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'b' } }, draw, on)
+    show(mut w, s)
+    assert s.shows_marks() && s.mark_rows.len() == 7
+    // Letters go into the field, and narrow the list.
+    typed(mut s, mut w, "top")
+    assert s.mark_field.value == "top" && s.mark_rows == [MarkRow.Title(.Here), MarkRow.Item(1), MarkRow.Title(.Far), MarkRow.Item(3)]
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let j = job(mut s)
+    std.test.assert_eq("create", args_of(j), "bookmark create \"top\" --revision=exactly(change_id(c1), 1)")
+    // It fails: the name is still there to correct.
+    s.take(Answer { seq: j.seq, got: .Failed("No") })
+    assert s.mark_field.value == "top"
+    s.outbox.clear()
+    s.doing = .Nothing
+    s.mark_field.set("main")
+    go(mut s, .SaveMark)
+    let j2 = job(mut s)
+    std.test.assert_eq("move", args_of(j2), "bookmark move exact:\"main\" --to=exactly(change_id(c1), 1)")
+    s.take(Answer { seq: j2.seq, got: .Did("Warning: Moving bookmarks backwards or sideways: main") })
+    assert s.mark_field.value.is_empty() && s.note.contains("Undo") && s.shows_marks()
+    s.outbox.clear()
+    s.doing = .Nothing
+    go(mut s, .Mark { op: .Rename, name: "Topic", remote: "" })
+    assert s.mark_field.value == "Topic" && s.mark_rows.len() == 7
+    s.mark_field.set("bad name")
+    go(mut s, .SaveMark)
+    assert s.outbox.is_empty()
+    s.mark_field.set("new")
+    go(mut s, .SaveMark)
+    std.test.assert_eq("rename", args_of(job(mut s)), "bookmark rename \"Topic\" \"new\"")
+}
+
+test "the buttons of a bookmark reach it, and Escape closes the list last" {
+    let s = marked([("1", "a"), ("2", "b")])
+    go(mut s, .Marks(true))
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    let y = TOP_H + MARKS_TOP_H + MARK_TITLE_H
+    // "Move here", on main.
+    click(mut w, mut s, s.w - 18.0 - THUMB_W - 40.0, y + MARK_H / 2.0)
+    std.test.assert_eq("move", args_of(job(mut s)), "bookmark move exact:\"main\" --to=exactly(change_id(c1), 1)")
+    s.doing = .Nothing
+    click(mut w, mut s, s.split + 60.0, y + MARK_H / 2.0)
+    assert s.mark_at == "main@" && s.outbox.is_empty()
+    // "Show" goes to its change.
+    click(mut w, mut s, s.split + EDGE_W + 40.0, y + MARK_H + MARK_ACTS_H / 2.0 - 4.0)
+    assert s.at == 1
+    s.outbox.clear()
+    s.diffing = ""
+    // One that isn't listed joins the graph, which then goes to it.
+    go(mut s, .Mark { op: .Show, name: "topic-2", remote: "origin" })
+    assert s.asked == "(all()) | commit_id(z)" && s.field.value == s.asked
+    listed(mut s, [("1", "a"), ("2", "b"), ("9", "z")])
+    assert s.at == 2 && s.log.changes[s.at].id == "z" && s.goal.is_empty()
+    // The push that's asked about is the one that's done.
+    s.log.marks = marked([("1", "a")]).log.marks.clone()
+    go(mut s, .Mark { op: .Push, name: "old", remote: "origin" })
+    let p = job(mut s)
+    s.take(Answer { seq: p.seq, got: .Plan { lines: ["bookmark: old [delete from z]"], why: "", on: "op7" } })
+    listed(mut s, [("1", "a"), ("2", "b"), ("9", "z")])
+    go(mut s, .Yes)
+    let sent = job(mut s)
+    std.test.assert_eq("push", args_of(sent), "git push --bookmark=exact:\"old\" --remote=exact:\"origin\"")
+    assert sent.what is .Act { on: o, .. } && o == "op7"
+    s.doing = .Nothing
+    // Nothing can be pushed from the root.
+    s.log.changes[s.at].root = true
+    go(mut s, .Mark { op: .Move, name: "main", remote: "" })
+    assert s.outbox.is_empty() && !s.can_mark()
+    go(mut s, .No)
+    assert !s.marking
+}

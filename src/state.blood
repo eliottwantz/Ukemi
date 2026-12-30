@@ -49,6 +49,17 @@ pub enum Msg {
     Redo
     Fetch
     Push
+    /// Opens or closes the list of bookmarks.
+    Marks(bool)
+    WheelMarks(f32)
+    /// The name in the field, which also narrows the list.
+    NameMark(ui.FieldChange)
+    /// Puts the bookmark of that name on what's picked, or gives it that name.
+    SaveMark
+    /// Stops renaming, empties the field, or closes the list: whichever comes first.
+    DropMark
+    /// Something about a bookmark, by name: the list may be another one by the time you click.
+    Mark { op: MarkOp, name: str, remote: str }
     /// A change is dragged from its row: it's at this place in the window.
     Drag { row: u64, x: f32, y: f32 }
     /// It's let go, or the drag was broken off.
@@ -67,6 +78,11 @@ pub enum Msg {
     Alone
     Squash
 }
+
+@derive(Copy, Eq, Show) pub enum MarkOp { Pick, Show, Move, Push, Rename, Track, Untrack, Delete }
+
+/// A row of the list of bookmarks: the title of a group, or one of `Log.marks`.
+@derive(Copy, Eq, Show) pub enum MarkRow { Title(Place), Item(u64) }
 
 /// A change dropped on another one, and what comes of it. The graph shows that until you say yes or no.
 pub struct Move {
@@ -87,7 +103,7 @@ pub struct Move {
 }
 
 /// What the strip above the bottom bar says or asks, when there's no preview.
-pub enum Ask { Trouble(str), UndoEdits(str), Push { lines: Vec<str>, on: str } }
+pub enum Ask { Trouble(str), UndoEdits(str), Push { lines: Vec<str>, on: str, args: Vec<str> } }
 
 /// A description you're writing. It stays with its change while you look at others.
 pub struct Draft { pub change: str, pub text: Edit }
@@ -170,6 +186,21 @@ pub struct State {
     pub rows: Vec<Row> = []
     pub heights: Vec<f32> = []
     pub diff_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
+    /// The list of bookmarks is open, where the diff is otherwise.
+    pub marking: bool = false
+    pub mark_field: ui.TextField = ui.TextField {}
+    pub mark_rows: Vec<MarkRow> = []
+    pub mark_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
+    /// The bookmark whose buttons show, as `Mark.key` has it.
+    pub mark_at: str = ""
+    /// The bookmark that gets another name.
+    pub renaming: str = ""
+    /// What's in the field is being saved.
+    pub naming: bool = false
+    /// The commit that the next graph picks.
+    pub goal: str = ""
+    /// What the push that's being worked out is of.
+    pub pushing: Vec<str> = []
     pub split: f32 = 540.0
     pub grabbed: bool = false
 }
@@ -213,6 +244,7 @@ pub fn State.relist(mut s: State) {
     let n = s.log.changes.len()
     s.list = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(ROW_H)), Vec.filled(n, false), s.list_h(), ROW_H * 6.0)
     let _ = s.list.scroll_to(keep)
+    s.remark()
 }
 
 /// Lays the diff out again, for its width and what's picked.
@@ -278,7 +310,7 @@ priv fn State.start(mut s: State, at: str, move what: What, doing: Doing, label:
 }
 
 /// Asks for the graph again. What comes in between makes one more. A preview isn't replaced under your eyes.
-priv fn State.ask(mut s: State, at: str) {
+pub fn State.ask(mut s: State, at: str) {
     if s.doing != Doing.Nothing || s.dropped is .Some(_) { s.again = true; return }
     s.again = false
     let revset = s.asked.clone()
@@ -286,7 +318,7 @@ priv fn State.ask(mut s: State, at: str) {
 }
 
 /// Runs something that needs the repository to itself, now or right after what's running.
-priv fn State.run(mut s: State, move what: What, doing: Doing, label: str) {
+pub fn State.run(mut s: State, move what: What, doing: Doing, label: str) {
     s.asks = .None
     s.note = ""
     s.refit()
@@ -297,7 +329,7 @@ priv fn State.run(mut s: State, move what: What, doing: Doing, label: str) {
 /// Whether nothing that changes the repository is running or about to. A second press does nothing.
 pub fn State.idle(s: State) -> bool { !s.root.is_empty() && s.held is .None && (s.doing == Doing.Nothing || s.doing == Doing.Listing) }
 
-priv fn State.act(mut s: State, move args: Vec<str>, on: str, label: str) { s.run(.Act { args: move args, on: on.clone() }, .Acting, label) }
+pub fn State.act(mut s: State, move args: Vec<str>, on: str, label: str) { s.run(.Act { args: move args, on: on.clone() }, .Acting, label) }
 
 /// Something ended: what waited for it is next.
 priv fn State.next(mut s: State) {
@@ -312,7 +344,7 @@ priv fn State.refit(mut s: State) { s.relist(); s.reflow(false) }
 
 priv fn State.last_op(s: State) -> str { if s.log.ops.len() > 0 { s.log.ops[0].id.clone() } else { "" } }
 
-priv fn State.pick(mut s: State, i: u64) {
+pub fn State.pick(mut s: State, i: u64) {
     if i >= s.log.changes.len() { return }
     s.at = i
     s.reveal()
@@ -330,6 +362,13 @@ priv fn State.close(mut s: State) {
     s.note = ""
     s.drafts.clear()
     s.saving = ""
+    s.marking = false
+    s.mark_field.set("")
+    s.mark_at = ""
+    s.renaming = ""
+    s.naming = false
+    s.goal = ""
+    s.pushing.clear()
     s.typing = false
     s.pull = .None
     s.dropped = .None
@@ -378,6 +417,8 @@ priv fn State.take_log(mut s: State, move l: Log) {
     for i in 0..s.log.changes.len() { if s.log.changes[i].here { here = i } }
     let kept = here
     if !s.to_here { for o in old { if s.find(o) is .Some(i) { kept = i; break } } }
+    let goal = std.mem.take(mut s.goal)
+    if !goal.is_empty() { for i in 0..s.log.changes.len() { if s.log.changes[i].id == goal { kept = i; break } } }
     let moved = kept != s.at || s.to_here
     s.to_here = false
     s.at = kept
@@ -492,6 +533,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             if s.root.is_empty() { s.trouble = move why; s.opening = ""; return }
             s.log_error = move why
             s.to_here = false
+            s.goal = ""
             s.relist()
             s.next()
         }
@@ -499,7 +541,8 @@ pub fn State.take(mut s: State, move a: Answer) {
             if seq != s.seq { return }
             s.doing = .Nothing
             if !s.saving.is_empty() { let done = std.mem.take(mut s.saving); s.drafts.retain { d => d.change != done }; s.typing = false }
-            if said.contains("Nothing changed") { s.note = "Nothing changed" }
+            if s.naming { s.naming = false; s.renaming = ""; s.mark_field.set("") }
+            s.note = note_of(said)
             // The preview stays up until the graph it became is here.
             s.dropped = .None
             s.fresh = Set.new()
@@ -511,6 +554,7 @@ pub fn State.take(mut s: State, move a: Answer) {
         .Moved => {
             if seq != s.seq { return }
             s.doing = .Nothing
+            s.naming = false
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
@@ -528,6 +572,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             if seq != s.seq { return }
             s.doing = .Nothing
             s.saving = ""
+            s.naming = false
             s.to_here = false
             if s.dropped is .Some(m) {
                 let next = m.clone()
@@ -550,7 +595,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.doing = .Nothing
             // The dry run recorded your edits first.
             s.again = true
-            if lines.is_empty() { if why == "Nothing to push" { s.note = move why } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on }) }
+            if lines.is_empty() { if why == "Nothing to push" { s.note = move why } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone() }) }
             s.refit()
             s.next()
         }
@@ -621,6 +666,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Drop => s.grabbed = false
         .Describe => {
             if !s.can_write() { return }
+            s.marking = false
             if s.draft() is .None { if s.picked() is .Some(c) { s.drafts.push(Draft { change: c.change.clone(), text: Edit.of(c.text.trim()) }) } }
             s.refit()
             // The box's own word on that only comes with the next input.
@@ -680,7 +726,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.act(["redo"], on, "Redoing…")
         }
         .Fetch => if s.idle() && s.dropped is .None { s.act(["git", "fetch"], "", "Fetching…") }
-        .Push => if s.idle() && s.dropped is .None { s.run(.Plan, .Planning, "Looking at what a push would send…") }
+        .Push => if s.idle() && s.dropped is .None { s.plan_push([]) }
         .Drag { row, x, y } => {
             if s.dropped is .Some(_) || row >= s.log.changes.len() || s.log.changes[row].fixed { return }
             match s.pull {
@@ -717,16 +763,50 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !s.idle() { return }
             match std.mem.take(mut s.asks) {
                 .Some(.UndoEdits(on)) => s.act(["undo"], on, "Undoing…")
-                .Some(.Push { on, .. }) => s.act(["git", "push"], on, "Pushing…")
+                .Some(.Push { on, args, .. }) => {
+                    let all: Vec<str> = ["git", "push"]
+                    for a in args { all.push(a.clone()) }
+                    s.act(move all, on, "Pushing…")
+                }
                 _ => s.refit()
             }
         }
         .No => {
             if s.pull is .Some(_) { s.pull = .None; return }
             if s.dropped is .Some(_) { if s.doing != Doing.Acting { s.end_move() }; return }
+            // One thing at a time: what's asked comes before the list behind it.
+            if s.asks is .None { s.marking = false }
             s.asks = .None
             s.note = ""
             s.refit()
         }
+        .Marks(on) => {
+            if s.root.is_empty() || s.dropped is .Some(_) { return }
+            s.marking = on
+            s.renaming = ""
+            s.mark_field.set("")
+            s.remark()
+            cmds.focus(if on { mark_field_id() } else { ui.Id.none() })
+        }
+        .WheelMarks(dy) => { let _ = s.mark_list.scroll_by(dy) }
+        .NameMark(c) => { let _ = s.mark_field.apply_change(c); s.remark() }
+        .DropMark => {
+            if s.renaming.is_empty() && s.mark_field.value.is_empty() { s.marking = false; cmds.focus(ui.Id.none()) }
+            s.renaming = ""
+            s.mark_field.set("")
+            s.remark()
+        }
+        .SaveMark => {
+            let name = s.mark_field.value.trim()
+            if !s.can_mark() || name.is_empty() || !name_trouble(name).is_empty() { return }
+            let rev: str = if s.picked() is .Some(c) { c.rev() } else { return }
+            let was = s.renaming.clone()
+            if was == name { return }
+            if !was.is_empty() { s.act(["bookmark", "rename", quoted(was), quoted(name)], "", "Renaming…") } else if s.has_mark(name) { s.act(["bookmark", "move", exact(name), "--to=$rev"], "", "Moving the bookmark…") } else { s.act(["bookmark", "create", quoted(name), "--revision=$rev"], "", "Making a bookmark…") }
+            s.naming = true
+            s.mark_at = "$name@"
+            cmds.focus(ui.Id.none())
+        }
+        .Mark { op, name, remote } => s.on_mark(op, name, remote, mut cmds)
     }
 }

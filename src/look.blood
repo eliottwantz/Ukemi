@@ -15,6 +15,11 @@ pub const ACTS_H: f32 = 36.0
 pub const BOX_LINES: u64 = 9
 pub const BOX_LINE: f32 = 18.0
 pub const BOX_PAD: f32 = 10.0
+/// The list of bookmarks: what's above it, its titles, its rows, and the buttons of the one you clicked.
+pub const MARKS_TOP_H: f32 = 108.0
+pub const MARK_TITLE_H: f32 = 30.0
+pub const MARK_H: f32 = 48.0
+pub const MARK_ACTS_H: f32 = 40.0
 pub const LANE_W: f32 = 16.0
 /// Lanes past this one aren't drawn, so that the text keeps its room.
 pub const LANES: u64 = 14
@@ -93,6 +98,7 @@ pub fn State.about_h(s: State) -> f32 {
     64.0 + s.body_h() + acts
 }
 pub fn State.diff_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - s.about_h() - s.foot_h(), 40.0) }
+pub fn State.marks_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - MARKS_TOP_H - s.foot_h(), 40.0) }
 
 /// What the strip above the bottom bar says.
 pub fn State.strip_lines(s: State) -> Vec<str> {
@@ -114,6 +120,7 @@ pub fn State.foot_h(s: State) -> f32 { BAR_H + s.strip_h() }
 pub fn State.box_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - 36.0 - BOX_PAD * 2.0 - 4.0) / MONO_W).to_u64(), 20) }
 pub fn box_id() -> ui.Id { ui.key("root").child("page").child("sides").child("change").child("about").child("box") }
 
+pub fn mark_field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("marks").child("top").child("f").child("name") }
 pub fn field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("log").child("filter").child("revset") }
 
 /// Text that hugs its content.

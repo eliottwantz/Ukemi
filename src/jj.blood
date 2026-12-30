@@ -70,6 +70,8 @@ pub struct Log {
     pub stale: bool = false
     /// The last operations, newest first. Empty for a preview.
     pub ops: Vec<Op> = []
+    /// Every bookmark. Empty for a preview.
+    pub marks: Vec<Mark> = []
 }
 
 /// One entry of `jj op log`.
@@ -133,8 +135,8 @@ pub enum What {
     Act { args: Vec<str>, on: str }
     /// What the repository would look like after that. Nothing in it changes.
     Try { args: Vec<str>, revset: str }
-    /// What a push would send.
-    Plan
+    /// What a push with these arguments would send.
+    Plan { args: Vec<str> }
 }
 
 pub enum Found {
@@ -219,10 +221,10 @@ pub fn Jj.at(path: str) -> Jj needs { std.sys.Env } {
     Jj { path: path.clone(), env: move out }
 }
 
-struct Said { out: str, err: str, cut: bool }
+pub struct Said { out: str, err: str, cut: bool }
 
 /// `jj` with these arguments, in the folder `at`: what it wrote, or why it failed.
-priv fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } {
+pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } {
     let cmd = std.sys.command(jj.path)
     // An editor would never close.
     for a in ["--no-pager", "--color=never", "--config=ui.editor=\"false\""] { std.sys.arg(mut cmd, a) }
@@ -267,7 +269,8 @@ priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs 
             let changes = try { read_log(o.out)? } catch { std.json.Bad { .. } => return .Err("Couldn't read what jj wrote. Ukemi needs jj 0.48 or newer.") }
             let links: Vec<Links> = [c.links() for c in changes]
             let ops = if op.is_empty() { run_ops(jj, root, OPS) } else { [] }
-            .Ok(Log { root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
+            let marks: Vec<Mark> = if op.is_empty() { run_marks(jj, root) } else { [] }
+            .Ok(Log { marks: move marks, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
         }
     }
 }
@@ -312,8 +315,10 @@ priv fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { s
 
 priv fn plainer(e: str) -> str { if e.contains("expected 1 revisions (got 0)") { "That change isn't in the repository anymore" } else { e.clone() } }
 
-priv fn plan(jj: Jj, at: str) -> Found needs { std.sys.Process } {
-    let said = match run_jj(jj, at, ["git", "push", "--dry-run"]) { .Ok(o) => o.err.clone(), .Err(e) => return .Failed(e.clone()) }
+priv fn plan(jj: Jj, at: str, args: Vec<str>) -> Found needs { std.sys.Process } {
+    let all: Vec<str> = ["git", "push", "--dry-run"]
+    for a in args { all.push(a.clone()) }
+    let said = match run_jj(jj, at, all) { .Ok(o) => o.err.clone(), .Err(e) => return .Failed(e.clone()) }
     let (lines, why) = read_plan(said)
     let ops = run_ops(jj, at, 1)
     .Plan { lines: move lines, why: move why, on: if ops.is_empty() { "" } else { ops[0].id.clone() } }
@@ -327,7 +332,7 @@ pub fn read_plan(said: str) -> (Vec<str>, str) {
     for l in said.lines() {
         if l.starts_with("Changes to push to ") { on = true; lines.push(l.trim()) } else if on && l.starts_with("  ") { lines.push(l.trim()) } else {
             on = false
-            if l.starts_with("Warning: ") && !l.contains("No bookmarks/tags found") && !l.starts_with("Warning: Deprecated ") { why.push(l[9..].clone()) }
+            if l.starts_with("Warning: ") && !l.contains("No bookmarks/tags found") && !l.starts_with("Warning: Deprecated ") && !l.starts_with("Warning: Failed to export ") { why.push(l[9..].clone()) }
             // It says how to push a new bookmark for the first time.
             if l.starts_with("Hint: ") && why.len() > 0 { why.push(l[6..].clone()) }
         }
@@ -349,7 +354,7 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process } {
         }
         .Act { args, on } => act(jj, job.at, args, on)
         .Try { args, revset } => attempt(jj, job.at, args, revset)
-        .Plan => plan(jj, job.at)
+        .Plan { args } => plan(jj, job.at, args)
     }
     Answer { seq: job.seq, got: move got }
 }

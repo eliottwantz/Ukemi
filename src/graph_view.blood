@@ -40,6 +40,13 @@ priv fn diamond(mut c: ui.canvas.Ctx, at: ui.canvas.Pt, r: f32, ink: ui.Color) {
 /// A bookmark whose name ends in `*` has moved since the last push, and one in `??` has two places at once.
 priv fn mark_color(m: str) -> u32 { if m.ends_with("??") { RED } else if m.contains("@") { FAINT } else { VIOLET } }
 
+/// Bookmarks here before those on remotes, since there may only be room for some.
+pub fn mine_first(marks: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = [m.clone() for m in marks if !m.contains("@")]
+    for m in marks { if m.contains("@") { out.push(m.clone()) } }
+    out
+}
+
 priv fn change_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let c = s.log.changes[i]
     let k = s.log.knots[i]
@@ -61,7 +68,7 @@ priv fn change_row(s: State, i: u64, mut v: ui.View<Msg>) {
                 if over { names.push(("Drop here", ACCENT)) }
                 if s.is_new(c.id) { names.push(("rewritten", ACCENT)) }
                 for n in c.spaces { if c.spaces.len() > 1 || !c.here { names.push(("$n@", GREEN)) } }
-                for m in c.marks { names.push((m.clone(), mark_color(m))) }
+                for m in mine_first(c.marks) { names.push((m.clone(), mark_color(m))) }
                 for t in c.tags { names.push((t.clone(), AMBER)) }
                 for n in 0..names.len() {
                     // Names leave at least half of the row to the description.

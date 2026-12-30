@@ -77,7 +77,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(.Char { ch: 'f' }, up, .Fetch)
             v.key(.Char { ch: 'p' }, up, .Push)
             if !s.typing { letters(s, mut v) }
-            v.row("sides", ui.Box { h: .Fill }) { mut v => log_side(s, mut v); edge(s, mut v); change_side(s, mut v) }
+            v.row("sides", ui.Box { h: .Fill }) { mut v => log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else { change_side(s, mut v) } }
             foot(s, mut v)
         }
     }
@@ -93,6 +93,7 @@ priv fn letters(s: State, mut v: ui.View<Msg>) {
     if s.dropped is .Some(_) || s.asks is .Some(_) { v.key(.Enter, none, .Yes) }
     v.key(.Char { ch: 'd' }, none, .Describe)
     v.key(.Char { ch: 'n' }, none, .New)
+    v.key(.Char { ch: 'b' }, none, .Marks(true))
     v.key(.Char { ch: 'e' }, none, .EditHere)
     v.key(.Backspace, ui.Mods { cmd: true }, .Abandon)
     v.key(.Char { ch: '/' }, none, .FocusFilter)
