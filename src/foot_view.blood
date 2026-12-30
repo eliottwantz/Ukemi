@@ -13,7 +13,9 @@ priv fn mode(s: State, m: Move, key: str, label: str, how: How, mut v: ui.View<M
 pub fn Move.sum(m: Move) -> (str, u32) {
     if !m.why.is_empty() { return (m.why.replace("\n", " "), RED) }
     if m.op.is_empty() { return ("Working out a preview…", MUTED) }
-    let bits: Vec<str> = ["${plural(m.changed, "change")} rewritten"]
+    let bits: Vec<str> = []
+    if m.made > 0 { bits.push("${plural(m.made, "new change")}") }
+    bits.push("${plural(m.changed, "change")} rewritten")
     if m.gone > 0 { bits.push("${plural(m.gone, "change")} gone") }
     if m.mended > 0 { bits.push("${plural(m.mended, "conflict")} solved") }
     if m.torn > 0 { bits.push("${plural(m.torn, "new conflict")}") } else { bits.push("no new conflicts") }
@@ -26,6 +28,15 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
             chip(mut v, "p", "Preview", ACCENT)
             let room = std.num.max<f32>((s.w - 700.0) / 2.0, 60.0)
             clipped(mut v, "f", named(m.from), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
+            if m.cut is .Some(_) {
+                say(mut v, "to", "split in two", 12.5, ui.FACE_REGULAR, MUTED)
+                v.space()
+                say(mut v, "w", "New change goes", 12.0, ui.FACE_REGULAR, MUTED)
+                mode(s, m, "below", "Below", .Below, mut v)
+                mode(s, m, "above", "Above", .Above, mut v)
+                mode(s, m, "beside", "Beside", .Beside, mut v)
+                return
+            }
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
             v.space()
@@ -34,11 +45,33 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
             mode(s, m, "squash", "Squash", .Squash, mut v)
         }
         v.row("b", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
-            let (sum, color) = m.sum()
+            // The last preview stays in sight while another is worked out, but its numbers aren't the new one's.
+            let (sum, color) = if s.doing == Doing.Trying { ("Working out a preview…", MUTED) } else { m.sum() }
             clipped(mut v, "s", if m.note.is_empty() { sum } else { "${m.note}  $sum" }, s.w - 260.0, 12.5, ui.FACE_MEDIUM, color)
             v.space()
             push(mut v, "no", "Cancel", false, .No)
             if !m.op.is_empty() && m.why.is_empty() && s.doing == Doing.Nothing { push(mut v, "yes", "Apply", true, .Yes) }
+        }
+    }
+}
+
+/// What's picked to split off, and what to call it.
+priv fn cutting(s: State, mut v: ui.View<Msg>) {
+    let (n, of) = s.cut_count()
+    let why = s.cut_trouble()
+    v.col("cut", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
+        v.row("a", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
+            chip(mut v, "p", "Split", ACCENT)
+            say(mut v, "n", "$n of $of picked for a new change", 12.5, ui.FACE_SEMIBOLD, TEXT)
+            say(mut v, "y", if why.is_empty() { "Drag over lines to pick several" } else { why }, 12.0, ui.FACE_REGULAR, MUTED)
+        }
+        v.row("b", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(rgb(BG)), radius: 7.0, color: .Some(rgb(if s.cut_say.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+            v.text_field("say", "Description of the new change", s.cut_say, ui.FieldSpec { h: .Fixed(28.0), style: st }) { move c => .CutSay(move c) }
+            v.on_key(.Enter, ui.Mods {}, .CutTry)
+            v.on_key(.Escape, ui.Mods {}, .CutDrop)
+            push(mut v, "no", "Cancel", false, .CutDrop)
+            if why.is_empty() { push(mut v, "try", "Preview", true, .CutTry) }
         }
     }
 }
@@ -60,7 +93,7 @@ priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
 
 pub fn foot(s: State, mut v: ui.View<Msg>) {
     v.col("foot", ui.Box { h: .Fixed(s.foot_h()) }) { mut v =>
-        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) { question(s, a, mut v) }
+        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) }
         v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(SIDE)) }) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
             let still = s.dropped is .None

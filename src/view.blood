@@ -92,6 +92,7 @@ priv fn letters(s: State, mut v: ui.View<Msg>) {
     // Return answers a question only when there's one, so it can still press what has the keyboard.
     if s.dropped is .Some(_) || s.asks is .Some(_) { v.key(.Enter, none, .Yes) }
     v.key(.Char { ch: 'd' }, none, .Describe)
+    v.key(.Char { ch: 's' }, none, .Cut)
     v.key(.Char { ch: 'n' }, none, .New)
     v.key(.Char { ch: 'b' }, none, .Marks(true))
     v.key(.Char { ch: 'e' }, none, .EditHere)

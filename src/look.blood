@@ -110,7 +110,7 @@ pub fn State.strip_lines(s: State) -> Vec<str> {
     }
 }
 pub fn State.strip_h(s: State) -> f32 {
-    if s.dropped is .Some(_) { return 76.0 }
+    if s.dropped is .Some(_) || (s.cuts() && s.asks is .None) { return 76.0 }
     if s.asks is .None { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0, 48.0) }
 }
 /// Everything below the two sides.

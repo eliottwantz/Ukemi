@@ -60,6 +60,18 @@ pub enum Msg {
     DropMark
     /// Something about a bookmark, by name: the list may be another one by the time you click.
     Mark { op: MarkOp, name: str, remote: str }
+    /// Starts picking lines of the change, to split them off.
+    Cut
+    CutLine { file: u64, line: u64 }
+    /// The pointer goes over lines from the row it went down on: it's at this height in the window.
+    CutDrag { row: u64, y: f32 }
+    CutLet { row: u64, done: bool }
+    CutHunk { file: u64, line: u64 }
+    CutFile(u64)
+    /// The description of what's picked.
+    CutSay(ui.FieldChange)
+    CutTry
+    CutDrop
     /// A change is dragged from its row: it's at this place in the window.
     Drag { row: u64, x: f32, y: f32 }
     /// It's let go, or the drag was broken off.
@@ -77,6 +89,10 @@ pub enum Msg {
     /// Moves only this one. What was on top of it goes onto its parents.
     Alone
     Squash
+    /// Where the lines that are split off go: under the change, on top of it, or next to it.
+    Below
+    Above
+    Beside
 }
 
 @derive(Copy, Eq, Show) pub enum MarkOp { Pick, Show, Move, Push, PushTo, Rename, Track, Untrack, Delete }
@@ -89,6 +105,8 @@ pub struct Move {
     pub from: Change
     pub onto: Change
     pub how: How = .Branch
+    /// What's split off, when it's that: then both changes are the one that's split.
+    pub cut: Option<Cut> = .None
     /// The preview's operation, and the one it was tried on. Empty until it's here.
     pub op: str = ""
     pub on: str = ""
@@ -100,6 +118,7 @@ pub struct Move {
     pub torn: u64 = 0
     pub mended: u64 = 0
     pub gone: u64 = 0
+    pub made: u64 = 0
 }
 
 /// What the strip above the bottom bar says or asks, when there's no preview.
@@ -202,6 +221,16 @@ pub struct State {
     /// What the push that's being worked out is of.
     pub pushing: Vec<str> = []
     pub push_first: Vec<str> = []
+    /// You're picking lines of the commit `cut_of`, to split them off. For each line of each file, whether it is.
+    pub cutting: bool = false
+    pub cut_of: str = ""
+    pub picks: Vec<Vec<bool>> = []
+    /// The row that a drag over lines started on, once it reached another one, and the picks from before.
+    pub cut_from: Option<u64> = .None
+    pub cut_was: Vec<Vec<bool>> = []
+    pub cut_say: ui.TextField = ui.TextField {}
+    /// The changes there were before something made a new one. The next graph picks that.
+    pub known: Set<str> = Set.new()
     pub split: f32 = 540.0
     pub grabbed: bool = false
 }
@@ -370,6 +399,8 @@ priv fn State.close(mut s: State) {
     s.naming = false
     s.goal = ""
     s.pushing.clear()
+    s.end_cut()
+    s.known = Set.new()
     s.push_first.clear()
     s.typing = false
     s.pull = .None
@@ -421,6 +452,13 @@ priv fn State.take_log(mut s: State, move l: Log) {
     if !s.to_here { for o in old { if s.find(o) is .Some(i) { kept = i; break } } }
     let goal = std.mem.take(mut s.goal)
     if !goal.is_empty() { for i in 0..s.log.changes.len() { if s.log.changes[i].id == goal { kept = i; break } } }
+    if !s.known.is_empty() { for i in 0..s.log.changes.len() { if !s.known.contains(s.log.changes[i].change) { kept = i; break } } }
+    s.known = Set.new()
+    if s.cutting && s.dropped is .None {
+        let still = false
+        for c in s.log.changes { if c.id == s.cut_of { still = true } }
+        if !still { s.end_cut(); s.note = "That change isn't what it was, so what you picked is gone" }
+    }
     let moved = kept != s.at || s.to_here
     s.to_here = false
     s.at = kept
@@ -442,21 +480,29 @@ priv fn State.find(s: State, c: Change) -> Option<u64> {
 /// Whether a row of a preview isn't in the graph as it is.
 pub fn State.is_new(s: State, id: str) -> bool { s.previews() && s.fresh.contains(id) }
 
+/// Whether a change is only there in the preview.
+pub fn State.is_made(s: State, change: str) -> bool {
+    if !s.previews() { return false }
+    for c in s.real.changes { if c.change == change { return false } }
+    true
+}
+
 /// Shows what the dropped change would do.
 priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     let .Some(m) = s.dropped else { return }
     let was: Map<str, bool> = Map.new()
     let ids: Set<str> = Set.new()
+    let first: str = ""
     let before = if s.previews() { s.real.clone() } else { s.log.clone() }
     for c in before.changes { was.insert(c.change.clone(), c.torn); ids.insert(c.id.clone()) }
     let now: Set<str> = Set.new()
     let fresh: Set<str> = Set.new()
-    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, op: op.clone(), on: on.clone(), note: m.note.clone() }
+    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
     for c in l.changes {
         now.insert(c.change.clone())
         if ids.contains(c.id) { continue }
         fresh.insert(c.id.clone())
-        next.changed += 1
+        if was.get_cloned(c.change) is .None { next.made += 1; first = c.change.clone() } else { next.changed += 1 }
         let t = was.get(c.change) ?? false
         if c.torn && !t { next.torn += 1 }
         if !c.torn && t { next.mended += 1 }
@@ -468,6 +514,8 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     s.real = move before
     s.dropped = .Some(move next)
     s.take_log(move l)
+    // The part that was split off is what you want to see.
+    if s.dropped is .Some(d) { if d.cut is .Some(_) { for i in 0..s.log.changes.len() { if s.log.changes[i].change == first { s.pick(i); return } } } }
     let to = if s.find(from) is .Some(i) { i } else { s.find(onto) ?? s.at }
     s.pick(to)
 }
@@ -475,8 +523,9 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
 /// Works out the dropped change again, for how it's to be done.
 priv fn State.try_move(mut s: State) {
     let .Some(m) = s.dropped else { return }
-    let args = move_args(m)
     let revset = s.asked.clone()
+    if m.cut is .Some(c) { s.run(.Cut { cut: c.clone(), how: m.how, revset: move revset, on: "" }, .Trying, "Working out a preview…"); return }
+    let args = move_args(m)
     s.run(.Try { args: move args, revset: move revset }, .Trying, "Working out a preview…")
 }
 
@@ -485,10 +534,22 @@ pub fn move_args(m: Move) -> Vec<str> {
         .Branch => ["rebase", "--source=${m.from.rev()}", "--onto=${m.onto.rev()}"]
         .Alone => ["rebase", "--revisions=${m.from.rev()}", "--onto=${m.onto.rev()}"]
         // Both descriptions stay, as in the text that `jj squash` would open an editor with.
+        // Those are a `Cut`.
+        .Below | .Above | .Beside => []
         .Squash => ["squash", "--from=${m.from.rev()}", "--into=${m.onto.rev()}", "--message=${both(m.onto.text.trim(), m.from.text.trim())}"]
     }
 }
 priv fn both(a: str, b: str) -> str { if a.is_empty() || a == b { b.clone() } else if b.is_empty() { a.clone() } else { "$a\n\n$b" } }
+
+/// Forgets what was picked to split off.
+priv fn State.end_cut(mut s: State) {
+    s.cutting = false
+    s.cut_of = ""
+    s.picks.clear()
+    s.cut_from = .None
+    s.cut_was.clear()
+    s.cut_say.set("")
+}
 
 /// Back to the graph as it is.
 priv fn State.end_move(mut s: State) {
@@ -545,6 +606,12 @@ pub fn State.take(mut s: State, move a: Answer) {
             if !s.saving.is_empty() { let done = std.mem.take(mut s.saving); s.drafts.retain { d => d.change != done }; s.typing = false }
             if s.naming { s.naming = false; s.renaming = ""; s.mark_field.set("") }
             s.note = note_of(said)
+            if s.dropped is .Some(m) { if m.cut is .Some(_) {
+                let was: Set<str> = Set.new()
+                for c in s.real.changes { was.insert(c.change.clone()) }
+                s.known = move was
+                s.end_cut()
+            } }
             // The preview stays up until the graph it became is here.
             s.dropped = .None
             s.fresh = Set.new()
@@ -560,7 +627,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
-                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
+                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
                 s.dropped = .Some(move next)
                 s.try_move()
                 return
@@ -752,12 +819,17 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let .Some(m) = s.dropped else { return }
             if s.doing == Doing.Acting || m.how == how { return }
             // What's shown stays until the next preview is here.
-            s.dropped = .Some(Move { from: m.from.clone(), onto: m.onto.clone(), how, op: m.op.clone(), on: m.on.clone() })
+            s.dropped = .Some(Move { from: m.from.clone(), onto: m.onto.clone(), how, cut: m.cut.clone(), op: m.op.clone(), on: m.on.clone() })
             s.try_move()
         }
         .Yes => {
             if s.dropped is .Some(m) {
                 if m.op.is_empty() || !m.why.is_empty() || s.doing != Doing.Nothing { return }
+                if m.cut is .Some(c) {
+                    let cut = c.clone()
+                    s.run(.Cut { cut: move cut, how: m.how, revset: "", on: m.on.clone() }, .Acting, "Splitting…")
+                    return
+                }
                 let (args, on) = (move_args(m), m.on.clone())
                 s.act(move args, on, "Applying…")
                 return
@@ -776,6 +848,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .No => {
             if s.pull is .Some(_) { s.pull = .None; return }
             if s.dropped is .Some(_) { if s.doing != Doing.Acting { s.end_move() }; return }
+            if s.asks is .None && s.cuts() { s.end_cut(); s.refit(); return }
             // One thing at a time: what's asked comes before the list behind it.
             if s.asks is .None { s.marking = false }
             s.asks = .None
@@ -790,6 +863,39 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.remark()
             cmds.focus(if on { mark_field_id() } else { ui.Id.none() })
         }
+        .Cut => {
+            if s.cuts() || !s.can_cut() { return }
+            s.marking = false
+            if s.cut_of != s.drawn {
+                s.picks = if s.diff() is .Some(d) { no_picks(d.files) } else { return }
+                s.cut_of = s.drawn.clone()
+                s.cut_say.set("")
+            }
+            s.cutting = true
+            s.refit()
+        }
+        .CutLine { file, line } => s.take_lines(file, line, line + 1)
+        .CutDrag { row, y } => s.take_over(row, y)
+        .CutLet { row, done } => {
+            if s.cut_from is .Some(_) { if !done { s.picks = s.cut_was.clone() } } else if done && row < s.rows.len() {
+                // It went nowhere, so it was a click.
+                if s.rows[row] is .Code { file, line, .. } { s.take_lines(file, line, line + 1) }
+            }
+            s.cut_from = .None
+            s.cut_was.clear()
+        }
+        .CutHunk { file, line } => s.take_hunk(file, line)
+        .CutFile(file) => s.take_lines(file, 0, 1_000_000_000)
+        .CutSay(c) => { let _ = s.cut_say.apply_change(c) }
+        .CutTry => {
+            if !s.cuts() || !s.idle() || !s.cut_trouble().is_empty() { return }
+            let c: Change = if s.picked() is .Some(c) { c.to_owned() } else { return }
+            let cut = s.cut()
+            s.dropped = .Some(Move { from: c.clone(), onto: move c, how: .Below, cut: .Some(move cut) })
+            cmds.focus(ui.Id.none())
+            s.try_move()
+        }
+        .CutDrop => { s.end_cut(); s.refit(); cmds.focus(ui.Id.none()) }
         .WheelMarks(dy) => { let _ = s.mark_list.scroll_by(dy) }
         .NameMark(c) => {
             let was = s.mark_field.value.clone()

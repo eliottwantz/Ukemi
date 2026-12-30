@@ -1,0 +1,295 @@
+/// Splitting a change: which lines of its diff are picked, and running `jj split` with them. `jj` hands a
+/// diff editor two folders, how the files were and how they are, and takes whatever the second one ends up as.
+/// Here that editor is a script written for the occasion.
+namespace ukemi
+
+/// What's picked of one file.
+@derive(Eq, Show) pub struct Taken {
+    pub path: str
+    /// Where it was before, if it was renamed.
+    pub was: str = ""
+    pub part: Part = .None
+}
+@derive(Eq, Show) pub enum Part {
+    None
+    All
+    /// These lines, by their numbers in the old and in the new file.
+    Some { gone: Vec<u64>, come: Vec<u64> }
+}
+
+/// Everything that's needed to split a change.
+pub struct Cut {
+    /// The commit whose diff the picks are of. If it's another one by now, the numbers would be wrong.
+    pub id: str
+    pub files: Vec<Taken>
+    /// The description of the part that's picked.
+    pub say: str = ""
+}
+
+pub fn Line.counts(l: Line) -> bool { l.kind is .Add || l.kind is .Delete }
+
+/// How many things in a file can be picked. One without lines, such as an image, is picked as a whole.
+pub fn File.parts(f: File) -> u64 { if f.solid || f.adds + f.dels == 0 { 1 } else { f.adds + f.dels } }
+
+/// Nothing picked yet, for each line of each file.
+pub fn no_picks(files: Vec<File>) -> Vec<Vec<bool>> { [Vec.filled(if f.solid || f.lines.is_empty() { 1 } else { f.lines.len() }, false) for f in files] }
+
+priv fn count(on: Vec<bool>) -> u64 { let n: u64 = 0; for b in on { if b { n += 1 } }; n }
+
+/// How much is picked: nothing, some, or all of it.
+@derive(Copy, Eq, Show) pub enum Much { None, Some, All }
+priv fn much(n: u64, of: u64) -> Much { if n == 0 { .None } else if n >= of { .All } else { .Some } }
+
+pub fn State.file_much(s: State, file: u64) -> Much {
+    let .Some(d) = s.diff() else { return .None }
+    if file >= s.picks.len() || file >= d.files.len() { return .None }
+    much(count(s.picks[file]), d.files[file].parts())
+}
+
+/// The lines of the hunk that starts at `head`, as a range.
+priv fn hunk_of(f: File, head: u64) -> (u64, u64) {
+    let end = head + 1
+    while end < f.lines.len() && !(f.lines[end].kind is .Hunk) { end += 1 }
+    (head + 1, end)
+}
+pub fn State.hunk_much(s: State, file: u64, head: u64) -> Much {
+    let .Some(d) = s.diff() else { return .None }
+    if file >= s.picks.len() || d.files[file].solid { return s.file_much(file) }
+    let (from, to) = hunk_of(d.files[file], head)
+    let (n, of): (u64, u64) = (0, 0)
+    for i in from..to { if d.files[file].lines[i].counts() { of += 1; if s.picks[file][i] { n += 1 } } }
+    much(n, of)
+}
+
+/// What's picked is of the change that's shown.
+pub fn State.cuts(s: State) -> bool { s.cutting && s.cut_of == s.drawn && s.dropped is .None && !s.shows_marks() }
+
+/// Picked, and everything there is to pick.
+pub fn State.cut_count(s: State) -> (u64, u64) {
+    let .Some(d) = s.diff() else { return (0, 0) }
+    let (n, of): (u64, u64) = (0, 0)
+    for i in 0..d.files.len() { of += d.files[i].parts(); if i < s.picks.len() { n += count(s.picks[i]) } }
+    (n, of)
+}
+
+/// Why what's picked can't be split off, or nothing.
+pub fn State.cut_trouble(s: State) -> str {
+    let (n, of) = s.cut_count()
+    if n == 0 { return "Click lines, hunks or files to pick them" }
+    if n == of { return "Leave something for the change itself" }
+    ""
+}
+
+/// Whether what's picked in the graph can be split.
+pub fn State.can_cut(s: State) -> bool {
+    if !s.can_write() { return false }
+    // The markers of a conflict aren't lines of the file.
+    let ok = if s.picked() is .Some(c) { !c.torn && !c.empty } else { false }
+    if s.diff() is .Some(d) { ok && !d.cut && s.draft() is .None } else { false }
+}
+
+/// Picks or drops lines: all of them, unless they all were picked.
+pub fn State.take_lines(mut s: State, file: u64, from: u64, to: u64) {
+    if !s.cuts() || file >= s.picks.len() { return }
+    let on: Vec<u64> = []
+    if s.diff() is .Some(d) {
+        let f = d.files[file]
+        if f.solid || f.lines.is_empty() { on.push(0) } else { for i in from..std.num.min(to, f.lines.len()) { if f.lines[i].counts() { on.push(i) } } }
+    }
+    let all = true
+    for i in on { if !s.picks[file][i] { all = false } }
+    for i in on { s.picks[file][i] = !all }
+}
+
+/// The row of the diff at this height in the window.
+priv fn State.row_at(s: State, y: f32) -> Option<u64> {
+    let at = y - TOP_H - s.about_h() + ui.engine.points(s.diff_list.offset())
+    if at < 0.0 { return .None }
+    let top: f32 = 0.0
+    for i in 0..s.heights.len() { top += s.heights[i]; if at < top { return .Some(i) } }
+    .None
+}
+
+/// Where a row's pick is, if it's a line that has one.
+priv fn State.spot(s: State, row: u64) -> Option<(u64, u64)> {
+    if row >= s.rows.len() { return .None }
+    let .Code { file, line, .. } = s.rows[row] else { return .None }
+    let .Some(d) = s.diff() else { return .None }
+    if file >= s.picks.len() || !d.files[file].lines[line].counts() { return .None }
+    .Some((file, if d.files[file].solid { 0 } else { line }))
+}
+
+/// Gives every line between two rows what a click would give the first one.
+pub fn State.take_over(mut s: State, row: u64, y: f32) {
+    if !s.cuts() { return }
+    let to = s.row_at(y) ?? return
+    if s.cut_from is .None {
+        // Within one row it's a click.
+        if to == row || s.spot(row) is .None { return }
+        s.cut_from = .Some(row)
+        s.cut_was = s.picks.clone()
+    }
+    s.picks = s.cut_was.clone()
+    let first = s.spot(row) ?? return
+    let want = !s.picks[first.0][first.1]
+    for r in std.num.min(row, to)..std.num.max(row, to) + 1 { if s.spot(r) is .Some(p) { s.picks[p.0][p.1] = want } }
+}
+
+pub fn State.take_hunk(mut s: State, file: u64, head: u64) {
+    let range: (u64, u64) = if s.diff() is .Some(d) { if file >= d.files.len() { return }; hunk_of(d.files[file], head) } else { return }
+    s.take_lines(file, range.0, range.1)
+}
+
+/// What's picked, by path and line number.
+pub fn State.cut(s: State) -> Cut {
+    let files: Vec<Taken> = []
+    if s.diff() is .Some(d) {
+        for i in 0..d.files.len() {
+            let f = d.files[i]
+            let part: Part = match s.file_much(i) {
+                .None => .None
+                .All => .All
+                .Some => {
+                    let (gone, come): (Vec<u64>, Vec<u64>) = ([], [])
+                    for k in 0..f.lines.len() { if s.picks[i][k] { if f.lines[k].kind is .Delete { gone.push(f.lines[k].old) } else { come.push(f.lines[k].new) } } }
+                    .Some { gone: move gone, come: move come }
+                }
+            }
+            files.push(Taken { path: f.path.clone(), was: if f.fate is .Renamed { f.was.clone() } else { "" }, part: move part })
+        }
+    }
+    Cut { id: s.drawn.clone(), files: move files, say: s.cut_say.value.trim() }
+}
+
+/// A file with only the picked lines of its diff applied. `diff` has the whole file as context, so all of it
+/// is there, byte by byte, whatever encoding it's in.
+pub fn part_of(diff: Vec<u8>, gone: Vec<u64>, come: Vec<u64>) -> Option<Vec<u8>> {
+    let (g, c): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
+    for n in gone { g.insert(n) }
+    for n in come { c.insert(n) }
+    let out: Vec<u8> = []
+    let (at, old, new): (u64, u64, u64) = (0, 1, 1)
+    let (inside, kept): (bool, bool) = (false, false)
+    let (used_g, used_c): (u64, u64) = (0, 0)
+    while at < diff.len() {
+        let end = at
+        while end < diff.len() && diff[end] != '\n' { end += 1 }
+        let sign = if end > at { diff[at] } else { ' ' }
+        if !inside {
+            if sign == '@' { inside = true }
+            at = end + 1
+            continue
+        }
+        // With all of the context there's one hunk per file, and one file.
+        if sign == '@' || sign == 'd' { return .None }
+        if sign == '\\' {
+            // The line before it has no end.
+            if kept { let _ = out.pop() ?? 0 }
+            at = end + 1
+            continue
+        }
+        kept = match sign {
+            '-' => { let p = g.contains(old); old += 1; if p { used_g += 1 }; !p }
+            '+' => { let p = c.contains(new); new += 1; if p { used_c += 1 }; p }
+            _ => { old += 1; new += 1; true }
+        }
+        if kept {
+            // One without an end was last, and isn't anymore.
+            if out.len() > 0 && out[out.len() - 1] != '\n' { out.push('\n') }
+            for i in at + 1..end { out.push(diff[i]) }
+            out.push('\n')
+        }
+        at = end + 1
+    }
+    // Every line that was picked must have been there.
+    if inside && used_g == g.len() && used_c == c.len() { .Some(move out) } else { .None }
+}
+
+/// Text as one word for the shell.
+priv fn word(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+const SCRIPT: str = "set -eu
+L=$$1
+R=$$2
+there() { [ -e \"$$1\" ] || [ -L \"$$1\" ]; }
+back() {
+  if there \"$$L/$$1\"; then
+    rm -f \"$$R/$$1\"
+    mkdir -p \"$$(dirname \"$$R/$$1\")\"
+    cp -pP \"$$L/$$1\" \"$$R/$$1\"
+  elif there \"$$R/$$1\"; then
+    rm -f \"$$R/$$1\"
+  else
+    echo \"Couldn't find $$1\" >&2
+    exit 3
+  fi
+}
+part() {
+  if [ -L \"$$R/$$1\" ] || [ -L \"$$L/$$1\" ]; then
+    echo \"$$1 is a link\" >&2
+    exit 3
+  fi
+  if ! there \"$$R/$$1\"; then
+    mkdir -p \"$$(dirname \"$$R/$$1\")\"
+    cp -p \"$$L/$$1\" \"$$R/$$1\"
+  fi
+  chmod u+w \"$$R/$$1\"
+  cat \"$$2\" > \"$$R/$$1\"
+}
+"
+
+/// Where the part goes. The change itself keeps its id, its description and its bookmarks.
+priv fn place(how: How, rev: str) -> str { match how { .Above => "--insert-after=$rev", .Beside => "--onto=parents($rev)", _ => "--insert-before=$rev" } }
+
+/// Splits a change, or works out what that comes to if `on` is empty.
+pub fn run_cut(jj: Jj, at: str, cut: Cut, how: How, revset: str, on: str) -> Found needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let dir = "${jj.tmp}/ukemi-${std.time.wall_ns()}"
+    let got: Found = match move ready(jj, at, cut, dir) {
+        .Err(e) => .Failed(move e)
+        .Ok(_) => {
+            let rev = "exactly(commit_id(${cut.id}) & ::visible_heads(), 1)"
+            let args: Vec<str> = [
+                "split", "--revision=$rev", place(how, rev), "--message=${cut.say}", "--tool=ukemi-split"
+                "--config=merge-tools.ukemi-split.program=\"/bin/sh\""
+                "--config=merge-tools.ukemi-split.edit-args=[${quoted("$dir/split.sh")}, \"$$left\", \"$$right\"]"
+                "--config=ui.diff-instructions=false"
+            ]
+            let r = if on.is_empty() { attempt(jj, at, args, revset) } else { act(jj, at, args, on) }
+            if r is .Failed(e) { if e.contains("fewer than the expected 1") || e.contains("(got 0)") || e.contains("isn't in the repository") { r = .Failed("The change isn't what it was when you picked these lines") } }
+            move r
+        }
+    }
+    // What stays behind is in the folder that macOS cleans up.
+    std.sys.Fs.remove_tree(dir) ?? ()
+    move got
+}
+
+/// Writes the script, and the files that are picked in part.
+priv fn ready(jj: Jj, at: str, cut: Cut, dir: str) -> Result<bool, str> needs { std.sys.Process, std.sys.Fs } {
+    let steps: Vec<str> = []
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => return .Err("Couldn't make a temporary folder") }
+    for i in 0..cut.files.len() {
+        let f = cut.files[i]
+        match f.part {
+            .All => {}
+            .None => {
+                steps.push("back ${word(f.path)}")
+                // Its old place may have gone to another file.
+                let taken = false
+                for o in cut.files { if o.path == f.was { taken = true } }
+                if !f.was.is_empty() && !taken { steps.push("back ${word(f.was)}") }
+            }
+            .Some { gone, come } => {
+                let args: Vec<str> = ["diff", "--git", "--context=100000000", "--revision=${cut.id}", "--ignore-working-copy", "root-file:${quoted(f.path)}"]
+                if !f.was.is_empty() { args.push("root-file:${quoted(f.was)}") }
+                let raw = match move run_raw(jj, at, args) { .Ok(b) => move b, .Err(e) => return .Err(move e) }
+                let .Some(bytes) = part_of(raw, gone, come) else { return .Err("Couldn't take only some lines of ${f.path}. Pick all of it or none.") }
+                let file = "$dir/$i"
+                try { std.sys.Fs.write(file, bytes)? } catch { std.sys.IoError { .. } => return .Err("Couldn't write to a temporary folder") }
+                steps.push("part ${word(f.path)} ${word(file)}")
+            }
+        }
+    }
+    try { std.sys.write_text("$dir/split.sh", "$SCRIPT${std.text.join(steps, "\n")}\n")? } catch { std.sys.IoError { .. } => return .Err("Couldn't write to a temporary folder") }
+    .Ok(true)
+}

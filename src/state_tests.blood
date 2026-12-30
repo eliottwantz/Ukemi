@@ -521,3 +521,73 @@ test "finding among many bookmarks starts at the top, and only a new name is jud
     s.remark()
     assert s.name_note().0.starts_with("origin has") && !s.name_note().1
 }
+
+test "lines, hunks and files are picked by clicking them, and Escape forgets them last" {
+    let s = opened([("1", "a"), ("2", "b")])
+    s.log.ops = [Op { id: "op1", text: "x" }]
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 's' } }, draw, on)
+    show(mut w, s)
+    assert s.cuts() && s.cut_count() == (0, 5)
+    // one.txt: a hunk with one line gone and two that came.
+    let code = TOP_H + s.about_h() + SUM_H + FILE_H * 2.0 + GAP_H + HEAD_H
+    let x = s.split + EDGE_W + 200.0
+    click(mut w, mut s, x, code + CODE_H * 2.5)
+    assert s.cut_count() == (1, 5) && s.picks[0][2] && s.hunk_much(0, 0) == Much.Some
+    click(mut w, mut s, x, code + CODE_H * 2.5)
+    assert s.cut_count().0 == 0
+    click(mut w, mut s, x, code + CODE_H * 0.5)
+    assert s.cut_count().0 == 3 && s.file_much(0) == Much.All
+    // The file's title drops all of it.
+    click(mut w, mut s, x, code - HEAD_H / 2.0)
+    assert s.cut_count().0 == 0
+    // A drag over the lines picks all of them, and less of them when it goes back.
+    w.input_with(mut s, .Move { x, y: code + CODE_H * 1.5 }, draw, on)
+    w.input_with(mut s, .Down { x, y: code + CODE_H * 1.5 }, draw, on)
+    show(mut w, s)
+    w.input_with(mut s, .Move { x, y: code + CODE_H * 3.5 }, draw, on)
+    std.test.assert_eq("over", "${s.cut_count().0}", "3")
+    show(mut w, s)
+    w.input_with(mut s, .Move { x, y: code + CODE_H * 2.5 }, draw, on)
+    std.test.assert_eq("back", "${s.cut_count().0}", "2")
+    show(mut w, s)
+    w.input_with(mut s, .Up { x, y: code + CODE_H * 2.5 }, draw, on)
+    show(mut w, s)
+    std.test.assert_eq("let go", "${s.cut_count().0}", "2")
+    assert s.cut_from is .None
+    let cut = s.cut()
+    assert cut.id == "a" && cut.files[1].part == Part.None && cut.files[0].part == (Part.Some { gone: [1], come: [1] })
+    // The picks wait while you look at a preview, and after a no.
+    go(mut s, .CutTry)
+    let j = job(mut s)
+    assert j.what is .Cut { how, on: o, .. } && how == How.Below && o.is_empty() && !s.cuts()
+    s.take(Answer { seq: j.seq, got: .Tried { log: log([("1", "a9"), ("7", "n"), ("2", "b")]), op: "t", on: "op1" } })
+    assert s.previews() && s.log.changes[s.at].id == "n" && plan_of(s).made == 1 && plan_of(s).changed == 1
+    assert s.is_made(s.log.changes[s.at].change) && !s.is_made(s.log.changes[0].change)
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .How(.Above))
+    let j2 = job(mut s)
+    assert j2.what is .Cut { how, .. } && how == How.Above
+    s.take(Answer { seq: j2.seq, got: .Failed("No") })
+    go(mut s, .No)
+    s.outbox.clear()
+    s.diffing = ""
+    assert s.cuts() && s.cut_count().0 == 2 && s.log.changes[s.at].id == "a"
+    // Another change is shown as usual, and they're there when you come back.
+    go(mut s, .Pick(1))
+    assert !s.cuts()
+    go(mut s, .Pick(0))
+    assert s.cuts() && s.cut_count().0 == 2
+    go(mut s, .No)
+    assert !s.cutting && s.picks.is_empty()
+    // A change that was rewritten doesn't keep them.
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .Cut)
+    go(mut s, .Refresh)
+    listed(mut s, [("1", "a2"), ("2", "b")])
+    assert !s.cutting && !s.note.is_empty()
+}

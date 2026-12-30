@@ -24,6 +24,8 @@ pub struct File {
     pub fate: Fate = .Modified
     /// Why there are no lines, or something about them.
     pub note: str = ""
+    /// A link or a submodule: it has a line, but that isn't text to take a part of.
+    pub solid: bool = false
     pub adds: u64 = 0
     pub dels: u64 = 0
     pub lines: Vec<Line> = []
@@ -298,6 +300,8 @@ pub fn read_diff(diff: str) -> Vec<File> {
             if l.starts_with("diff --git ") { f.path = header_path(l) }
             if l.starts_with("new file mode") { f.fate = .Added; f.note = "Empty file" }
             if l.starts_with("deleted file mode") { f.fate = .Deleted; f.note = "Empty file" }
+            for m in [" mode 120000", " mode 160000"] { if l.ends_with(m) { f.solid = true } }
+            if l.starts_with("index ") && (l.ends_with(" 120000") || l.ends_with(" 160000")) { f.solid = true }
             if l.starts_with("old mode") { f.note = "Only the file's mode changed" }
             if l.starts_with("rename from ") { f.fate = .Renamed; f.note = "Renamed without changes"; f.was = diff_name(l[12..].clone()) }
             if l.starts_with("copy from ") { f.fate = .Copied; f.note = "Copied without changes"; f.was = diff_name(l[10..].clone()) }

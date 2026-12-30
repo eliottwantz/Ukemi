@@ -138,6 +138,8 @@ pub enum What {
     Fetch
     /// What the repository would look like after that. Nothing in it changes.
     Try { args: Vec<str>, revset: str }
+    /// The same for splitting a change, or doing it if `on` isn't empty.
+    Cut { cut: Cut, how: How, revset: str, on: str }
     /// What a push with these arguments would send, if `first` had run. Without that it's empty.
     Plan { args: Vec<str>, first: Vec<str> }
     /// Runs `first` and then `args`, if `on` is still the last operation.
@@ -215,7 +217,7 @@ pub fn reason(err: str) -> str {
 }
 
 /// The `jj` to run, and the environment it gets.
-pub struct Jj { pub path: str, pub env: Vec<str> }
+pub struct Jj { pub path: str, pub env: Vec<str>, pub tmp: str }
 
 /// Programs that `jj` starts, such as `git` and its helpers, are looked for on `PATH`, and an app opened from
 /// Finder gets a bare one. Nothing may wait for an answer in a terminal: there is none.
@@ -225,13 +227,14 @@ pub fn Jj.at(path: str) -> Jj needs { std.sys.Env } {
     for (k, v) in std.sys.Env.vars() { if k == "PATH" { places = v.clone() } else if k != "GIT_TERMINAL_PROMPT" { out.push("$k=$v") } }
     out.push("PATH=$places:/opt/homebrew/bin:/usr/local/bin")
     out.push("GIT_TERMINAL_PROMPT=0")
-    Jj { path: path.clone(), env: move out }
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    if tmp.ends_with("/") { tmp = tmp[0..tmp.len() - 1].clone() }
+    Jj { path: path.clone(), env: move out, tmp: move tmp }
 }
 
 pub struct Said { out: str, err: str, cut: bool }
 
-/// `jj` with these arguments, in the folder `at`: what it wrote, or why it failed.
-pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } {
+priv fn jj_command(jj: Jj, at: str, args: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command(jj.path)
     // An editor would never close.
     for a in ["--no-pager", "--color=never", "--config=ui.editor=\"false\""] { std.sys.arg(mut cmd, a) }
@@ -239,6 +242,12 @@ pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.
     cmd.cwd = at.clone()
     cmd.env = .Some(jj.env.clone())
     cmd.timeout_ns = 600_000_000_000
+    cmd
+}
+
+/// `jj` with these arguments, in the folder `at`: what it wrote, or why it failed.
+pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } {
+    let cmd = jj_command(jj, at, args)
     try {
         let o = std.sys.run_bytes(cmd, DIFF_BYTES)?
         if o.timed_out { return .Err("jj took too long to answer") }
@@ -246,6 +255,17 @@ pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.
         if o.truncated || o.status is .Code(0) { return .Ok(Said { out: std.text.from_utf8_lossy(o.stdout.view_of()), err: move err, cut: o.truncated }) }
         .Err(reason(err))
     } catch { std.sys.IoError { kind, .. } => .Err(if kind is .NotFound { NO_JJ.clone() } else if kind is .TimedOut { "jj took too long to answer" } else { "Couldn't run jj: ${kind.message()}" }) }
+}
+
+/// What `jj` wrote, as it wrote it.
+pub fn run_raw(jj: Jj, at: str, args: Vec<str>) -> Result<Vec<u8>, str> needs { std.sys.Process } {
+    let cmd = jj_command(jj, at, args)
+    try {
+        let o = std.sys.run_bytes(cmd, DIFF_BYTES)?
+        if o.truncated { return .Err("The file is too large for that") }
+        if o.status is .Code(0) { return .Ok(o.stdout.clone()) }
+        .Err(reason(std.text.from_utf8_lossy(o.stderr.view_of())))
+    } catch { std.sys.IoError { kind, .. } => .Err("Couldn't run jj: ${kind.message()}") }
 }
 
 /// Lists the repository, or what it is after the operation `op`.
@@ -299,7 +319,7 @@ priv fn settle(jj: Jj, at: str) -> Result<str, str> needs { std.sys.Process } {
     if ops.is_empty() { .Err("Couldn't read jj's operation log") } else { .Ok(ops[0].id.clone()) }
 }
 
-priv fn act(jj: Jj, at: str, args: Vec<str>, on: str) -> Found needs { std.sys.Process } {
+pub fn act(jj: Jj, at: str, args: Vec<str>, on: str) -> Found needs { std.sys.Process } {
     if !on.is_empty() { match settle(jj, at) { .Ok(now) => if now != on { return .Moved }, .Err(e) => return .Failed(e.clone()) } }
     match run_jj(jj, at, args) { .Ok(o) => .Did(o.err.trim()), .Err(e) => .Failed(plainer(e)) }
 }
@@ -328,7 +348,7 @@ priv fn fetch(jj: Jj, at: str) -> Found needs { std.sys.Process } {
 /// The same command, on an operation that never joins the repository's history. Its files, its bookmarks in Git
 /// and its operation log stay as they are. Applying it runs the command again rather than integrating this one,
 /// because `jj op integrate` adds operations of its own, and then one undo isn't enough.
-priv fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process } {
+pub fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process } {
     let on = match settle(jj, at) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
     let op = match aside(jj, at, args) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
     match move run_log(jj, at, revset, op) { .Ok(l) => .Tried { log: move l, op: move op, on: move on }, .Err(e) => .Failed(move e) }
@@ -379,7 +399,7 @@ pub fn read_plan(said: str) -> (Vec<str>, str) {
 }
 
 /// Answers a job. The diff names a commit, which never changes, so it can't disagree with the graph.
-pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process } {
+pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let got: Found = match job.what {
         .Log { revset } => match move run_log(jj, job.at, revset, "") { .Ok(l) => .Log(move l), .Err(e) => .Bad(move e) }
         .Diff { id, op } => {
@@ -393,6 +413,7 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process } {
         .Fetch => fetch(jj, job.at)
         .Act { args, on } => act(jj, job.at, args, on)
         .Try { args, revset } => attempt(jj, job.at, args, revset)
+        .Cut { cut, how, revset, on } => run_cut(jj, job.at, cut, how, revset, on)
         .Plan { args, first } => plan(jj, job.at, args, first)
         .Send { first, args, on } => match move act(jj, job.at, first, on) { .Did(_) => act(jj, job.at, args, ""), other => move other }
     }

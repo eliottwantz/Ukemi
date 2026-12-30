@@ -7,6 +7,9 @@ Open a repository, see its graph and read the diff of a change. Describe changes
 fetch and push. Drag a change onto another one to rebase or squash it: Ukemi shows what the repository would
 look like, conflicts included, and nothing happens until you apply it. Everything but a push can be undone.
 
+Split a change by picking files, hunks or single lines of its diff. They become a new change below it, above it or
+beside it, and you see both before you apply it.
+
 The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
 the graph beside it.
 
@@ -36,6 +39,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `@` | Go to the working copy |
 | `D` | Describe the change. `⌘Return` saves, `Esc` drops what you wrote. |
 | `N` | New change on top |
+| `S` | Split the change: pick what goes to a new one. `Return` in its description previews it, `Esc` stops. |
 | `E` | Edit the change: it becomes the working copy |
 | `B` | Bookmarks. Type a name and `Return` puts it on the change; `Esc` closes the list. |
 | `⌘⌫` | Abandon the change |
@@ -53,6 +57,9 @@ asks your login shell. `UKEMI_JJ` overrides that.
   Applying it runs the command again. `jj op integrate` would add operations of its own, so that one undo isn't
   enough, and can leave divergent changes when something else ran in between.
 - Applying, undoing and pushing first check that the last operation is still the one you were shown.
+- Splitting runs `jj split` with a small script as its diff editor, which writes the lines you picked. The change you split
+  keeps its ID, description and bookmarks; what you picked is the new one. If the change was rewritten meanwhile,
+  the split is refused and nothing changes.
 - Pushing one bookmark names it exactly, and tracks it if it's new. With several remotes you choose which one gets it first.
   A bookmark that was renamed or deleted stays on the
   remote until you push its deletion, so the list keeps it until then.
@@ -70,6 +77,7 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/jj.blood` | Every `jj` command, and reading what it answers |
 | `src/graph.blood` | Which lane each line of the graph runs in |
 | `src/patch.blood` | Reading a diff |
+| `src/cut.blood` | What's picked for a split, and the script that does it |
 | `src/edit.blood`, `src/box_view.blood` | The text box for descriptions |
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
 | `src/state.blood` | The state, and what each message does to it |

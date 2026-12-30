@@ -66,7 +66,7 @@ priv fn change_row(s: State, i: u64, mut v: ui.View<Msg>) {
                 let left = room
                 let names: Vec<(str, u32)> = []
                 if over { names.push(("Drop here", ACCENT)) }
-                if s.is_new(c.id) { names.push(("rewritten", ACCENT)) }
+                if s.is_new(c.id) { names.push(if s.is_made(c.change) { ("new", GREEN) } else { ("rewritten", ACCENT) }) }
                 for n in c.spaces { if c.spaces.len() > 1 || !c.here { names.push(("$n@", GREEN)) } }
                 for m in mine_first(c.marks) { names.push((m.clone(), mark_color(m))) }
                 for t in c.tags { names.push((t.clone(), AMBER)) }

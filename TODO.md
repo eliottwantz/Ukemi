@@ -11,6 +11,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] A bookmark in conflict, and settling it by moving it
 - [ ] "Something else happened first", for an apply, an undo and a push
 - [ ] The shortened error when a remote can't be reached
+- [ ] Splitting off part of a new file, a deleted file and a renamed one
+- [ ] The note when the change you're splitting was rewritten elsewhere
 
 ## Never tried
 
@@ -20,11 +22,16 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] Previews of a drag in a very large repository
 - [ ] A graph of thousands of changes
 - [ ] A remote that wants a password, or an SSH host that isn't known yet: there's no terminal to answer in
+- [ ] Splitting a merge
+- [ ] Splitting a change with a symlink, a submodule or a binary file
+- [ ] Splitting that leaves a conflict further up
 - [ ] More than three remotes that lack a bookmark, in a narrow window
 
 ## Known limits
 
 - A drag doesn't scroll the graph, so both changes must be in sight.
+- Dragging over lines to split them doesn't scroll the diff.
+- A change in conflict, or with a diff too large to show whole, can't be split.
 - A bookmark can't be dragged in the graph.
 - Text in a diff can't be selected.
 - There's no light theme and no app icon.

@@ -1,0 +1,23 @@
+namespace ukemi
+
+priv const WHOLE: str = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,4 +1,5 @@\n one\n-two\n-three\n+TWO\n+THREE\n+more\n-four\n\\ No newline at end of file\n+four\n"
+
+priv fn taken(diff: str, gone: Vec<u64>, come: Vec<u64>) -> str { if part_of(std.bytes.of_str(diff), gone, come) is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "none" } }
+
+test "a part of a file has the picked lines and no others" {
+    std.test.assert_eq("nothing", taken(WHOLE, [], []), "one\ntwo\nthree\nfour")
+    std.test.assert_eq("everything", taken(WHOLE, [2, 3, 4], [2, 3, 4, 5]), "one\nTWO\nTHREE\nmore\nfour\n")
+    std.test.assert_eq("one edit", taken(WHOLE, [2], [2]), "one\nthree\nTWO\nfour")
+    // A last line without an end gets one when something comes after it.
+    std.test.assert_eq("after the end", taken(WHOLE, [], [5]), "one\ntwo\nthree\nfour\nfour\n")
+    // A line that isn't in the diff means these aren't the lines you saw.
+    assert taken(WHOLE, [9], []) == "none" && taken(WHOLE, [], [1]) == "none" && taken("", [], []) == "none"
+}
+
+test "a part keeps bytes that aren't text" {
+    let d: Vec<u8> = std.bytes.of_str("@@ -1,1 +1,2 @@\n ")
+    for b in [0xE9u8, 0xFF, 0x0D, 0x0A] { d.push(b) }
+    for b in std.bytes.of_str("+x\n") { d.push(b) }
+    let got: Vec<u8> = if part_of(d, [], []) is .Some(b) { b.clone() } else { [] }
+    assert got == [0xE9, 0xFF, 0x0D, 0x0A]
+}

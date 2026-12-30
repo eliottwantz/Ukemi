@@ -50,17 +50,33 @@ priv fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, mut v: ui.Vie
     }
 }
 
-priv fn code_row(r: u64, l: Line, from: u64, to: u64, first: bool, cw: f32, mut v: ui.View<Msg>) {
+/// How much of something is picked, as a mark.
+priv fn much_mark(m: Much) -> (str, u32) { match m { .None => ("○", FAINT), .Some => ("◐", ACCENT), .All => ("●", ACCENT) } }
+
+/// The mark in front of a file or a hunk while you pick lines.
+priv fn pick_mark(mut v: ui.View<Msg>, m: Much) { let (t, c) = much_mark(m); say(mut v, "pick", t, 13.0, ui.FACE_REGULAR, c) }
+
+/// `pick` is there while you pick lines: which one it is, and how much of it is picked.
+priv fn code_row(r: u64, l: Line, from: u64, to: u64, first: bool, cw: f32, pick: Option<(u64, u64, Much)>, mut v: ui.View<Msg>) {
     let (bg, mark, sign, ink): (u32, u32, str, u32) = match l.kind {
         .Add => (ADDED, 0x1F5C40, "+", GREEN)
         .Delete => (GONE, 0x742A38, "−", RED)
         .Hunk => (0x181C22, BG, "", FAINT)
         _ => (BG, BG, "", FAINT)
     }
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(bg)), clip_children: true }) }) { mut v =>
-        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(0x59626E)) })
-        v.text_box("o", if first && l.old > 0 { "${l.old}" } else { "" }, .Fixed(NUM_W - 6.0), .Fixed(CODE_H), num)
-        v.text_box("n", if first && l.new > 0 { "${l.new}" } else { "" }, .Fixed(NUM_W), .Fixed(CODE_H), num)
+    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(bg)), hover_bg: if pick is .Some(_) { .Some(rgb(PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
+        let pm: str = if pick is .Some(p) { if first { much_mark(p.2).0 } else { "" } } else { "" }
+        if pick is .Some(p) {
+            let (file, line, _) = p
+            if l.kind is .Hunk { v.on_click(.CutHunk { file, line }) } else {
+                v.on_click(.CutLine { file, line })
+                v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .CutDrag { row: r, y: ev.y }, .End => .CutLet { row: r, done: true }, .Cancel => .CutLet { row: r, done: false } }) }
+            }
+        }
+        let mine = if pick is .Some(p) { p.2 != Much.None } else { false }
+        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(if mine { ACCENT } else { 0x59626E })) })
+        v.text_box("o", if first && l.old > 0 { "${l.old}" } else if !(l.kind is .Delete) { pm.clone() } else { "" }, .Fixed(NUM_W - 6.0), .Fixed(CODE_H), num)
+        v.text_box("n", if first && l.new > 0 { "${l.new}" } else if l.kind is .Delete { pm.clone() } else { "" }, .Fixed(NUM_W), .Fixed(CODE_H), num)
         let sg = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Center), color: .Some(rgb(ink)) })
         v.text_box("g", if first { sign } else { "" }, .Fixed(SIGN_W), .Fixed(CODE_H), sg)
         if l.kind is .Hunk || l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, from, to, cw, mark, mut v) }
@@ -85,8 +101,10 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
         }
         .File(i) => {
             let f = d.files[i]
+            let cuts = s.cuts()
             let (mark, color) = fate_mark(f.fate)
             v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(BG)), hover_bg: .Some(rgb(HOVER)) }) }) { mut v =>
+                if cuts { pick_mark(mut v, s.file_much(i)) }
                 v.on_click(.Jump(i))
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
                 clipped(mut v, "p", file_name(f), w - 170.0, 12.5, ui.FACE_REGULAR, TEXT)
@@ -97,13 +115,21 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
             let f = d.files[i]
             let (mark, color) = fate_mark(f.fate)
             v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
+                if s.cuts() { v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) }
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
                 clipped(mut v, "p", file_name(f), w - 170.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
                 counts(mut v, f.adds, f.dels)
             }
         }
         .Note(i) => v.row_ix(r, ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", if d.files[i].note.is_empty() { "No lines changed" } else { d.files[i].note }, 12.0, ui.FACE_REGULAR, FAINT) }
-        .Code { file, line, from, to, first } => code_row(r, d.files[file].lines[line], from, to, first, cw, mut v)
+        .Code { file, line, from, to, first } => {
+            let l = d.files[file].lines[line]
+            let pick: Option<(u64, u64, Much)> = if !s.cuts() || !(l.counts() || l.kind is .Hunk) { .None } else if l.kind is .Hunk { .Some((file, line, s.hunk_much(file, line))) } else {
+                let at = if d.files[file].solid { 0 } else { line }
+                .Some((file, line, if file < s.picks.len() && at < s.picks[file].len() && s.picks[file][at] { Much.All } else { Much.None }))
+            }
+            code_row(r, l, from, to, first, cw, pick, mut v)
+        }
     }
 }
 
@@ -119,6 +145,7 @@ priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
         if s.can_write() { push(mut v, "describe", "Describe", false, .Describe) }
         push(mut v, "new", "New on top", false, .New)
         if s.can_write() {
+            if s.can_cut() && !s.cuts() { push(mut v, "cut", "Split…", false, .Cut) }
             if !c.here { push(mut v, "edit", "Edit", false, .EditHere) }
             push(mut v, "abandon", "Abandon", false, .Abandon)
         }

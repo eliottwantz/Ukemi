@@ -9,7 +9,7 @@ priv fn jj(at: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std
     std.sys.Process.run(c)?.stdout.trim()
 }
 
-priv fn log_of(at: str, revset: str) -> Log needs { std.sys.Process, std.sys.Env, std.test.Asserts } {
+priv fn log_of(at: str, revset: str) -> Log needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
     match move run(Jj.at("jj"), Job { seq: 1, at: at.clone(), what: .Log { revset: revset.clone() } }).got { .Log(l) => move l, .Bad(e) => { std.test.assert_eq("log", e, ""); Log {} },  _ => Log {} }
 }
 
@@ -83,8 +83,8 @@ test "a folder without jj says so" {
     }
 }
 
-priv fn doing(at: str, what: What) -> Found needs { std.sys.Process, std.sys.Env } { let a = move run(Jj.at("jj"), Job { seq: 1, at: at.clone(), what: what.clone() }); a.got.clone() }
-priv fn act_on(at: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } {
+priv fn doing(at: str, what: What) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } { let a = move run(Jj.at("jj"), Job { seq: 1, at: at.clone(), what: what.clone() }); a.got.clone() }
+priv fn act_on(at: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     match doing(at, .Act { args: args.clone(), on: "" }) { .Did(_) => "ok", .Failed(e) => e.clone(), .Moved => "moved", _ => "?" }
 }
 priv fn titled(l: Log, t: str) -> Change { for c in l.changes { if c.title() == t { return c.clone() } }; Change { id: "", change: "", head: "", rest: "" } }
@@ -211,7 +211,7 @@ test "a push says what it would send, sends it, and a fetch brings it to another
 }
 
 priv fn mark(l: Log, key: str) -> Mark { for m in l.marks { if m.key() == key { return m.clone() } }; Mark { place: .Far, name: "none" } }
-priv fn op_on(at: str, op: MarkOp, key: str, to: str) -> Found needs { std.sys.Process, std.sys.Env, std.test.Asserts } {
+priv fn op_on(at: str, op: MarkOp, key: str, to: str) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
     // Through the state, so that what's tested is what a click runs.
     let s = State { log: log_of(at, "all()"), root: at.clone() }
     for i in 0..s.log.changes.len() { if s.log.changes[i].title() == to { s.at = i } }
@@ -349,5 +349,90 @@ test "a fetch asks every remote, also when one can't be reached, unless you chos
         // Your own choice stands.
         let _ = jj(two, ["config", "set", "--repo", "git.fetch", "[\"spare\"]"])?
         assert doing(two, .Fetch) is .Did(_)
+    }
+}
+
+/// The lines of a file whose text is one of these, as a click on each would pick them.
+priv fn pick(mut s: State, path: str, texts: Vec<str>) needs { std.test.Asserts } {
+    let on: Vec<(u64, u64)> = []
+    if s.diff() is .Some(d) { for i in 0..d.files.len() { if d.files[i].path == path { for k in 0..d.files[i].lines.len() { if d.files[i].lines[k].counts() && texts.contains(d.files[i].lines[k].text) { on.push((i, k)) } } } } }
+    assert on.len() == texts.len()
+    let c = ui.Cmds.new<Msg>()
+    for p in on { update(mut s, .CutLine { file: p.0, line: p.1 }, mut c) }
+}
+priv fn file_at(at: str, title: str, path: str) -> str needs { std.sys.Process } { jj(at, ["file", "show", "-r", "description(exact:${quoted_nl(title)})", "root-file:${quoted(path)}"]) ?? "missing" }
+priv fn quoted_nl(t: str) -> str { "\"$t\\n\"" }
+
+test "a split takes the picked lines and files, and leaves the rest to the change" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        let _ = jj(at, ["git", "init"])?
+        for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+        std.sys.write_text("$at/a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n")?
+        std.sys.write_text("$at/gone.txt", "g1\ng2\n")?
+        std.sys.write_text("$at/old.txt", "same\nsame\nsame\nsame\n")?
+        let _ = jj(at, ["commit", "-m", "base"])?
+        std.sys.write_text("$at/a.txt", "1\nTWO\n3\n4\n5\n6\n7\n8\n9\n10\nELEVEN\n12\n")?
+        std.sys.Fs.make_dir_all("$at/it's a dir")?
+        std.sys.write_text("$at/it's a dir/né \"w\".txt", "n1\nn2\n")?
+        std.sys.write_text("$at/moved.txt", "same\nsame\nsame\nsame\n")?
+        std.sys.Fs.remove_tree("$at/old.txt")?
+        std.sys.write_text("$at/gone.txt", "")?
+        std.sys.Fs.remove_tree("$at/gone.txt")?
+        let _ = jj(at, ["commit", "-m", "work"])?
+        let _ = jj(at, ["bookmark", "create", "feat", "-r", "@-"])?
+
+        let before = log_of(at, "")
+        let work = titled(before, "work")
+        let s = State { log: before.clone(), root: at.clone(), at: 1 }
+        assert s.log.changes[1].title() == "work"
+        s.drawn = work.id.clone()
+        let .Diff { files, .. } = doing(at, .Diff { id: work.id.clone(), op: "" }) else { assert false; return }
+        s.diffs = [Diff { id: work.id.clone(), files: files.clone(), cut: false }]
+        let c = ui.Cmds.new<Msg>()
+        update(mut s, .Cut, mut c)
+        assert s.cuts() && s.cut_count().0 == 0 && !s.cut_trouble().is_empty()
+        // One edit of two, one line of a new file, and one of a deleted one. The rename stays.
+        pick(mut s, "a.txt", ["2", "TWO"])
+        pick(mut s, "it's a dir/né \"w\".txt", ["n2"])
+        pick(mut s, "gone.txt", ["g1"])
+        s.cut_say.set("picked")
+        assert s.cut_trouble().is_empty()
+        update(mut s, .CutTry, mut c)
+        let j = s.outbox[s.outbox.len() - 1].clone()
+        let .Tried { log, op, on } = doing(at, j.what) else { if doing(at, j.what) is .Failed(e) { std.test.assert_eq("try", e, "") }; assert false; return }
+        assert titled(log, "picked").torn == false && titled(log, "work").parents == [titled(log, "picked").id.clone()] && titled(log, "work").change == work.change
+        assert log_of(at, "").ops[0].id == before.ops[0].id
+        s.take(Answer { seq: s.seq, got: .Tried { log: log.clone(), op: op.clone(), on: on.clone() } })
+        assert s.log.changes[s.at].title() == "picked"
+        s.doing = .Nothing
+        s.held = .None
+        update(mut s, .Yes, mut c)
+        let yes = s.outbox[s.outbox.len() - 1].clone()
+        assert doing(at, yes.what) is .Did(_)
+        let l = log_of(at, "")
+        std.test.assert_eq("a", file_at(at, "picked", "a.txt"), "1\nTWO\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12")
+        std.test.assert_eq("new", file_at(at, "picked", "it's a dir/né \"w\".txt"), "n2")
+        std.test.assert_eq("gone", file_at(at, "picked", "gone.txt"), "g2")
+        std.test.assert_eq("old", file_at(at, "picked", "old.txt"), "same\nsame\nsame\nsame")
+        std.test.assert_eq("moved", file_at(at, "picked", "moved.txt"), "missing")
+        // Together they're what the change was.
+        std.test.assert_eq("a after", file_at(at, "work", "a.txt"), "1\nTWO\n3\n4\n5\n6\n7\n8\n9\n10\nELEVEN\n12")
+        std.test.assert_eq("new after", file_at(at, "work", "it's a dir/né \"w\".txt"), "n1\nn2")
+        std.test.assert_eq("gone after", file_at(at, "work", "gone.txt"), "missing")
+        std.test.assert_eq("moved after", file_at(at, "work", "moved.txt"), "same\nsame\nsame\nsame")
+        assert titled(l, "work").change == work.change && titled(l, "work").marks == ["feat"]
+        // The picks were of a commit that's gone now, so they can't be used on what it became.
+        assert doing(at, j.what) is .Failed(e) && e.contains("isn't what it was")
+        std.test.assert_eq("undo", act_on(at, ["undo"]), "ok")
+        assert titled(log_of(at, ""), "work").id == work.id
+        // On top of it, and next to it.
+        let .Cut { cut, .. } = j.what else { assert false; return }
+        let .Tried { log: up, .. } = doing(at, .Cut { cut: cut.clone(), how: .Above, revset: "", on: "" }) else { assert false; return }
+        assert titled(up, "picked").parents == [titled(up, "work").id.clone()]
+        let .Tried { log: side, .. } = doing(at, .Cut { cut: cut.clone(), how: .Beside, revset: "", on: "" }) else { assert false; return }
+        assert titled(side, "picked").parents == titled(side, "work").parents && titled(side, "work").parents == [titled(side, "base").id.clone()]
     }
 }

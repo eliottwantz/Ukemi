@@ -10,7 +10,7 @@ priv fn now_s() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_
 priv fn recent_path() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Ukemi/recent.json" }
 
 /// Runs jobs until the window closes the channel.
-priv fn work(jj: ukemi.Jj, jobs: std.sync.Channel<ukemi.Job>, answers: std.sync.Channel<ukemi.Answer>) needs { std.sys.Process } {
+priv fn work(jj: ukemi.Jj, jobs: std.sync.Channel<ukemi.Job>, answers: std.sync.Channel<ukemi.Answer>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     loop {
         let job = jobs.recv() ?? return
         let _ = answers.send(ukemi.run(jj, job))
