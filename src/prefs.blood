@@ -27,6 +27,10 @@ namespace ukemi
     /// Minutes between two fetches that you didn't ask for, or 0 for never.
     pub fetch: u64 = 0
     pub keys: Vec<Bind> = []
+    /// Looks for new versions of Ukemi.
+    pub updates: bool = true
+    /// The version that ran last.
+    pub ran: str = ""
 }
 
 /// Between these the size of code can be.
@@ -55,6 +59,7 @@ pub fn State.adopt(mut s: State, move p: Settings) {
     let now = s.prefs.clone()
     s.save_prefs = true
     s.sure = false
+    if was.updates != now.updates { s.orders.push(.Change { habits: s.habits() }) }
     if was.fetch != now.fetch { s.fetched_at = s.now }
     if s.root.is_empty() { return }
     if was.around != now.around || was.moves != now.moves {

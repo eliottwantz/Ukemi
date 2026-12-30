@@ -66,6 +66,12 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     pref(mut v, "Open the last one at the start", "Instead of the list") { mut v => yes_no(mut v, p.reopen, Settings { reopen: true, ..p.clone() }, Settings { reopen: false, ..p.clone() }) }
     pref(mut v, "Fetch by itself", "Every so many minutes. An SSH agent may still ask you to approve.") { mut v => pick_one(mut v, [(if n == 0 { "Never" } else { "$n" }, p.fetch == n, Settings { fetch: n, ..p.clone() }) for n in [0u64, 5, 15, 30, 60]]) }
 
+    title(mut v, "Ukemi")
+    pref(mut v, "Tell me about new versions", s.version_said()) { mut v =>
+        if !(s.up.stage is .Getting) { push(mut v, "look", s.up.stage.verb(), false, if s.up.stage is .None { .LookForUpdate } else { .Install }) }
+        yes_no(mut v, p.updates, Settings { updates: true, ..p.clone() }, Settings { updates: false, ..p.clone() })
+    }
+
     v.row("reset", ui.Box { h: .Fixed(72.0), align: .Center, gap: 8.0 }) { mut v =>
         v.space()
         if s.sure { say(mut v, "s", "Everything above goes back to how it came. Your keys stay.", 12.0, ui.FACE_REGULAR, MUTED); push(mut v, "no", "Cancel", false, .Sure(false)); push(mut v, "yes", "Reset", true, .ResetPrefs) } else { push(mut v, "ask", "Reset these settings…", false, .Sure(true)) }

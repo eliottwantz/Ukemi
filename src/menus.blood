@@ -3,6 +3,8 @@ namespace ukemi
 
 /// What `Settings…` answers with, which is there from the start.
 const BAR_SETTINGS: u64 = 9999
+/// The same for `Check for Updates…`.
+const BAR_UPDATES: u64 = 9998
 
 /// One item: what it says, its key, whether it has a check mark, and what it does, or `.None` while it can't.
 struct BarItem { label: str, chord: str = "", on: bool = false, msg: Option<Msg> = .None }
@@ -58,7 +60,7 @@ priv fn about_what(name: str, what: str) -> str {
 pub fn State.write_bar(mut s: State) -> str {
     // The palette goes away when you choose something here. The other two wait for an answer.
     let b = Bar { rests: s.binding is .Some(_) || s.push_open }
-    b.text.push("K\t${native_key(if deed_of("settings") is .Some(d) { let ks = s.keys_of(d); if ks.is_empty() { "" } else { ks[0].clone() } } else { "" })}\n")
+    for x in [("K", "settings"), ("U", "update")] { b.text.push("${x.0}\t${native_key(if deed_of(x.1) is .Some(d) { let ks = s.keys_of(d); if ks.is_empty() { "" } else { ks[0].clone() } } else { "" })}\n") }
     let open = !s.root.is_empty()
 
     b.title("M", "File")
@@ -106,5 +108,5 @@ pub fn State.write_bar(mut s: State) -> str {
 pub fn State.run_bar(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     if s.binding is .Some(_) || s.push_open { return }
     if s.pal_open { s.show_palette(false); cmds.focus(ui.Id.none()) }
-    if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }
+    if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i == BAR_UPDATES { cmds.send(.LookForUpdate) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }
 }

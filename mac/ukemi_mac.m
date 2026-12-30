@@ -106,11 +106,12 @@ static void show_key(NSMenuItem *item, NSString *code, NSString *bits) {
 }
 
 // Blood makes the menu bar with its window. Its first menu only has Hide and Quit, so these go above them.
-static NSMenuItem *app_items(NSMenu *menu) {
-    static NSMenuItem *settings = nil;
-    if (settings) return settings;
-    settings = new_item(@"Settings…", @selector(choose:), 9999);
-    NSArray<NSMenuItem *> *first = @[new_item(@"About Ukemi", @selector(showAbout:), 0), new_line(), settings, new_line()];
+static NSMenuItem *g_settings = nil, *g_updates = nil;
+static void app_items(NSMenu *menu) {
+    if (g_settings) return;
+    g_settings = new_item(@"Settings…", @selector(choose:), 9999);
+    g_updates = new_item(@"Check for Updates…", @selector(choose:), 9998);
+    NSArray<NSMenuItem *> *first = @[new_item(@"About Ukemi", @selector(showAbout:), 0), g_updates, new_line(), g_settings, new_line()];
     for (NSUInteger i = 0; i < first.count; i++) [menu insertItem:first[i] atIndex:(NSInteger)i];
     menu.title = @"Ukemi";
     // Blood made it, and this class adds nothing but a method.
@@ -119,7 +120,6 @@ static NSMenuItem *app_items(NSMenu *menu) {
         if (item.action == @selector(hide:)) item.title = @"Hide Ukemi";
         if ([item.keyEquivalent isEqualToString:@"q"]) item.title = @"Quit Ukemi";
     }
-    return settings;
 }
 
 static NSMenu *menu_named(NSMenu *bar, NSString *title) {
@@ -139,7 +139,7 @@ static NSMenu *menu_named(NSMenu *bar, NSString *title) {
 static void fill_menus(void) {
     NSMenu *bar = NSApplication.sharedApplication.mainMenu;
     if (!bar || !g_menus) return;
-    NSMenuItem *settings = app_items(bar.itemArray.firstObject.submenu);
+    app_items(bar.itemArray.firstObject.submenu);
     NSMenu *menu = nil;
     __block NSMenu *inner = nil;
     // Where the next item goes: at the end, but in View above what Blood has there.
@@ -148,7 +148,8 @@ static void fill_menus(void) {
     for (NSString *line in [g_menus componentsSeparatedByString:@"\n"]) {
         NSArray<NSString *> *f = [line componentsSeparatedByString:@"\t"];
         NSString *kind = f[0];
-        if ([kind isEqualToString:@"K"] && f.count == 3) show_key(settings, f[1], f[2]);
+        if ([kind isEqualToString:@"K"] && f.count == 3) show_key(g_settings, f[1], f[2]);
+        else if ([kind isEqualToString:@"U"] && f.count == 3) show_key(g_updates, f[1], f[2]);
         else if ([kind isEqualToString:@"M"] && f.count == 2) {
             menu = menu_named(bar, f[1]);
             inner = nil;
@@ -205,6 +206,8 @@ void uk_look_drain(void) {
     char all[64];
     while (g_pipe[0] >= 0 && read(g_pipe[0], all, sizeof all) > 0) {}
 }
+
+void uk_poke(void) { tell(); }
 
 uint32_t uk_look_light(void) {
     NSAppearanceName n = [NSApplication.sharedApplication.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];

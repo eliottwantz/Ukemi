@@ -30,7 +30,7 @@ test "the menu bar has what can be done now, with your keys, and the rest in gra
     // A tab in a name would end it.
     assert bar_item(first, "File", "two three").len() == 6
     assert bar_item(first, "View", "Command palette…")[1] != "-" && bar_item(first, "Repository", "Fetch")[1] == "-" && bar_item(first, "Change", "Describe…")[1] == "-" && bar_item(first, "Conflicts", "Combine both sides")[1] == "-"
-    assert first.starts_with("K\t44\t1\n")
+    assert first.starts_with("K\t44\t1\nU\t117\t3\n")
 
     let s = opened([("1", "a"), ("2", "b")])
     let bar = s.write_bar()

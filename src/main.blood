@@ -7,8 +7,16 @@ namespace ukemi.main
 
 priv fn now_s() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
 
-/// Where the list of repositories is kept.
-priv fn recent_path() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Ukemi/recent.json" }
+/// Where the app keeps what it knows.
+priv fn support_path() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Ukemi" }
+
+/// Updates the app until the window closes `orders`.
+priv fn keep_current(u: updater.Updater, habits: updater.Habits, orders: std.sync.Channel<updater.Order>, events: std.sync.Channel<updater.Event>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, updater.Mac, ukemi.Waker } {
+    u.watch(habits, orders) { e =>
+        let _ = events.send(e.clone())
+        ukemi.Waker.poke()
+    }
+}
 
 /// Next to it, what you chose in the app.
 priv fn settings_path(recent: str) -> str { "${std.path.parent(recent) ?? ""}/settings.json" }
@@ -125,17 +133,22 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, ui.desktop.Host.Live, ukemi.Mac, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.Host.Live, ukemi.Mac, ukemi.Waker, updater.Mac, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
         // `git` or `ssh` has a question for you.
         if std.sys.Env.var_non_empty(ukemi.ASKS) is .Some(_) && args.len() == 1 { return ask(args[0]) }
+        // Before anything else: this may be a start to put an update in place, or of a version that's being undone.
+        let u = match move updater.begin(ukemi.update_config(support_path())) {
+            .Go { updater } => move updater
+            .Exit { code } => return code
+        }
         let bright = args.len() > 2 && args[0] == "--shots-light"
         let shots = if args.len() > 2 && (args[0] == "--shots" || bright) { args[1].clone() } else { "" }
         let start: str = if !shots.is_empty() { args[2].clone() } else if args.len() > 0 { args[0].clone() } else { "" }
         let revset: str = if !shots.is_empty() && args.len() > 3 { args[3].clone() } else { "" }
-        if !shots.is_empty() { std.sys.Fs.make_dir_all(shots) ?? () }
+        if !shots.is_empty() { std.sys.Fs.make_dir_all(shots) ?? (); u.confirm() }
         // Pictures leave your list alone.
-        let recent = if shots.is_empty() { recent_path() } else { "" }
+        let recent = if shots.is_empty() { "${support_path()}/recent.json" } else { "" }
         let s = ukemi.State { now: now_s() }
         // Hears of it when the Mac turns light or dark.
         let looks = if shots.is_empty() { ukemi.Mac.look_start() } else { -1 }
@@ -143,14 +156,21 @@ pub fn main() -> u8 {
         if bright { s.colors = .Light }
         if !recent.is_empty() { s.prefs = std.json.decode<ukemi.Settings>(std.sys.Fs.read_text(settings_path(recent)) ?? "{}") ?? ukemi.Settings {}; s.colors = ukemi.Colors.of(s.prefs.colors) }
         if !recent.is_empty() { s.recent = std.json.decode<Vec<str>>(std.sys.Fs.read_text(recent) ?? "[]") ?? [] }
+        s.stuck = if u.blocked() is .Some(b) { b.say() } else { "" }
+        if !recent.is_empty() && s.stuck.is_empty() { s.greet() }
         let jj = ukemi.Jj.at(ukemi.find_jj())
         jj.ask_through(std.sys.Process.self_path() ?? "")
         let jobs = std.sync.Channel.unbounded<ukemi.Job>()
         let answers = std.sync.Channel.unbounded<ukemi.Answer>()
+        let orders = std.sync.Channel.unbounded<updater.Order>()
+        let events = std.sync.Channel.unbounded<updater.Event>()
         scope {
             // A slow diff doesn't hold up the graph.
             let w1 = fork { work(jj, jobs, answers) }
             let w2 = fork { work(jj, jobs, answers) }
+            let habits = s.habits()
+            let updates = !recent.is_empty() && s.stuck.is_empty()
+            let w3 = fork { if updates { keep_current(u, habits, orders, events) } }
             if start.is_empty() && s.prefs.reopen && s.recent.len() > 0 { start = s.recent[0].clone() }
             if !start.is_empty() {
                 let early = ui.Cmds.new<ukemi.Msg>()
@@ -176,6 +196,18 @@ pub fn main() -> u8 {
                 { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) },
             ) {
                 host = r.window_handle(ui.app.MAIN)
+                for o in std.mem.take(mut s.orders) { let _ = orders.send(o) }
+                if s.restart {
+                    s.restart = false
+                    let why: str = try { u.relaunch(if s.root.is_empty() { [] } else { [s.root.clone()] })?; "" } catch { e => e.say() }
+                    if why.is_empty() { break }
+                    let _ = r.send(mut s, ui.app.MAIN, .CantRestart(why), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
+                }
+                loop {
+                    if !r.is_open(ui.app.MAIN) { break }
+                    let .Ok(e) = events.try_recv() else { break }
+                    let _ = r.send(mut s, ui.app.MAIN, .Updating(e.clone()), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
+                }
                 let next = s.caret()
                 if next != caret {
                     caret = next
@@ -198,13 +230,17 @@ pub fn main() -> u8 {
             }
             r.close()
             jobs.close()
+            orders.close()
             // A slow `jj` must not hold the app open after its window is gone. It finishes by itself.
             std.sys.Process.exit(0)
             let _ = std.tasks.Task.join(move w1)
             let _ = std.tasks.Task.join(move w2)
+            let _ = std.tasks.Task.join(move w3)
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move events)
         0
     }
 }

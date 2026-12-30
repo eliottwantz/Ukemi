@@ -15,6 +15,9 @@ pub extern service Mac {
     fn chosen() -> i32 = "uk_chosen"
 }
 
+/// The one part another task calls: it wakes the window.
+pub shareable extern service Waker { fn poke() = "uk_poke" }
+
 /// What the window follows: the Mac's own setting, or yours.
 @derive(Copy, Eq, Show) pub enum Colors { System, Light, Dark }
 pub fn Colors.id(l: Colors) -> str { match l { .System => "", .Light => "light", .Dark => "dark" } }

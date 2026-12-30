@@ -7,6 +7,8 @@
 int32_t uk_look_start(void);
 // Forgets what was there to read.
 void uk_look_drain(void);
+// Gives it something to read, from any thread.
+void uk_poke(void);
 // 1 while the Mac is light.
 uint32_t uk_look_light(void);
 // Fills the menu bar with what `State.write_bar` wrote.

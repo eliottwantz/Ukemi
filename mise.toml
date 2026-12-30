@@ -43,3 +43,32 @@ run = "scripts/package.sh"
 [tasks.install]
 description = "Build the app and copy it to /Applications"
 run = "scripts/package.sh --install"
+
+[tasks.bump]
+description = "Set the next version and draft its notes: mise run bump minor"
+usage = '''
+arg "<part>" help="Which part of the version to raise" {
+  choices "major" "minor" "patch"
+}
+'''
+run = "scripts/bump.sh ${usage_part?} && scripts/notes.sh"
+
+[tasks.notes]
+description = "Draft the notes of the version in package.blood in CHANGELOG.md, with Claude Code"
+run = "scripts/notes.sh"
+
+[tasks.release]
+description = "Make the signed and notarized DMG in build/release"
+run = "scripts/release.sh"
+
+[tasks."release:rehearse"]
+description = "Try a release without Apple or GitHub; its DMG isn't for sharing"
+run = "scripts/release.sh --rehearse"
+
+[tasks."release:draft"]
+description = "Make the DMG and the signed update, and upload them to a draft release on GitHub"
+run = "scripts/release.sh --draft"
+
+[tasks."release:sign"]
+description = "Only sign and upload the update again, if its key wasn't approved in time"
+run = "scripts/release.sh --sign"

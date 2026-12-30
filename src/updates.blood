@@ -1,0 +1,194 @@
+/// Updating the app: what's said about a newer version, and its notes. The `updater` package does the work, in a task
+/// that `main.blood` starts. Nothing is downloaded before you ask, and what's here goes in place when the app quits.
+namespace ukemi
+
+/// `scripts/bump.sh` raises it, together with the one in `package.blood`.
+pub const VERSION: str = "0.1.0"
+pub const PROJECT: str = "eliottwantz/Ukemi"
+/// The public half of the key that updates are signed with: `assets/update-key.pub`.
+pub const UPDATE_KEY: str = ""
+/// The Apple team that signs the app.
+pub const UPDATE_TEAM: str = "TU3N92HFXF"
+pub const BUNDLE_ID: str = "com.develiott.Ukemi"
+
+pub const DAY_S: i64 = 24 * 3600
+
+/// What the updater has to know. `home` is where your settings are.
+pub fn update_config(home: str) -> updater.Config {
+    updater.Config {
+        project: "github.com/$PROJECT", key: UPDATE_KEY.clone(), bundle_id: BUNDLE_ID.clone(), version: VERSION.clone()
+        signer: .Team { id: UPDATE_TEAM.clone() }, data: ["$home/settings.json", "$home/recent.json"], notes: home.clone()
+    }
+}
+
+/// How far the update is.
+@derive(Copy, Eq, Show) pub enum Stage { None, Found, Getting, Ready }
+
+pub struct Update {
+    pub stage: Stage = .None
+    pub version: str = ""
+    /// Of each version since this one, the newest first.
+    pub notes: Vec<updater.Note> = []
+    pub got: u64 = 0
+    pub all: u64 = 0
+    /// You asked, and there's no answer yet.
+    pub looking: bool = false
+    /// You closed what was said, and it still goes in place when the app quits.
+    pub hidden: bool = false
+    /// What went wrong, or that this is the latest version.
+    pub say: str = ""
+    pub is_bad: bool = false
+}
+
+pub fn State.habits(s: State) -> updater.Habits { updater.Habits { looks: s.prefs.updates, installs: false, at_open: true, every_s: 3600, first_s: 2 } }
+
+pub fn State.tell_update(mut s: State, text: str, is_bad: bool) { s.up.looking = false; s.up.say = text.clone(); s.up.is_bad = is_bad; s.up.hidden = false }
+
+pub fn State.take_event(mut s: State, e: updater.Event) {
+    match e {
+        // It also looks by itself, which isn't worth a word.
+        .Looking => {}
+        .News { news } => s.tell_update(news.say(), true)
+        .Latest => { s.up = Update {}; s.tell_update("Ukemi $VERSION is the latest version", false) }
+        .Found { version, notes, .. } => s.up = Update { stage: .Found, version: version.clone(), notes: notes.clone() }
+        .NeedsMacos { version, macos } => { s.up = Update {}; s.tell_update("Ukemi $version is out, but needs macOS $macos", false) }
+        .Getting { got, all } => { s.up.stage = .Getting; s.up.got = got; s.up.all = all }
+        // The notes are only known when it was found just now.
+        .Ready { version } => {
+            let notes: Vec<updater.Note> = if s.up.version == version { s.up.notes.clone() } else { [] }
+            s.up = Update { stage: .Ready, version: version.clone(), notes: move notes }
+        }
+        .Failed { error } => {
+            if s.up.stage is .Getting { s.up.stage = .Found }
+            s.tell_update(if error is .Stopped { "" } else { error.say() }, true)
+        }
+    }
+    if s.up.notes.is_empty() { s.noting = false }
+}
+
+/// What a restart now would lose or break off, or nothing.
+priv fn State.unfinished(s: State) -> str {
+    if s.doing != Doing.Nothing && s.doing != Doing.Listing { return "Wait until jj is done, then restart" }
+    if !s.drafts.is_empty() { return "Save or cancel the description you're writing first" }
+    if s.cutting { return "Finish or cancel the split first" }
+    if s.solve is .Some(v) { if !v.undo.is_empty() || s.shows_solve() { return "Finish or cancel resolving conflicts first" } }
+    ""
+}
+
+/// Looks for a version. What comes of it is said, also when you closed that before.
+pub fn State.look_for_update(mut s: State) {
+    s.greeting = false
+    if !s.stuck.is_empty() { let why = s.stuck.clone(); s.tell_update(why, false) } else if !(s.up.stage is .None) { s.up.hidden = false } else if !s.up.looking { s.up = Update { looking: true }; s.orders.push(.Look) }
+}
+
+/// Downloads what was found, or restarts into it.
+pub fn State.install(mut s: State) {
+    s.noting = false
+    match s.up.stage {
+        .None | .Getting => {}
+        .Found => { s.up.stage = .Getting; s.up.got = 0; s.up.say = ""; s.orders.push(.Install) }
+        .Ready => { let why = s.unfinished(); if why.is_empty() { s.up.say = ""; s.restart = true } else { s.tell_update(why, true) } }
+    }
+}
+
+/// Offers it again later or never, unless you ask.
+pub fn State.put_off_update(mut s: State, o: updater.Order) { if s.up.stage is .Found { s.orders.push(o); s.up = Update {}; s.noting = false } }
+
+/// What the shortcut does: the step that's offered, or else a look. What you can't see comes back first.
+pub fn State.next_update(s: State) -> Msg {
+    if (s.up.stage is .Found || s.up.stage is .Ready) && !s.up.hidden { .Install } else { .LookForUpdate }
+}
+
+/// Remembers that this version ran, and says so if it's a new one.
+pub fn State.greet(mut s: State) {
+    if s.prefs.ran == VERSION { return }
+    s.greeting = !s.prefs.ran.is_empty() && updater.newer(VERSION, s.prefs.ran)
+    s.prefs.ran = VERSION.clone()
+    s.save_prefs = true
+}
+
+/// What the button does next.
+pub fn Stage.verb(g: Stage) -> str { match g { .None => "Check now", .Found => "Download", .Getting => "Stop", .Ready => "Restart" } }
+
+priv fn Update.title(u: Update) -> str {
+    match u.stage { .None => "", .Found => "Ukemi ${u.version} is out", .Getting => "Downloading Ukemi ${u.version}  ·  ${if u.all == 0 { 0 } else { std.num.min(u.got * 100 / u.all, 100) }}%", .Ready => "Ukemi ${u.version} is ready" }
+}
+
+/// What the settings say under it.
+pub fn State.version_said(s: State) -> str { if s.up.stage is .None { "This is Ukemi $VERSION" } else { "This is $VERSION. ${s.up.title()}." } }
+
+/// What there is to say about an update: the text, its color and a symbol. Nothing is an empty text.
+pub fn State.update_said(s: State) -> (str, u32, str) {
+    let u = s.up
+    if u.looking { return ("Checking for updates…", MUTED, "arrow.triangle.2.circlepath") }
+    if !u.say.is_empty() { return if u.is_bad { (u.say.clone(), RED, "exclamationmark.triangle.fill") } else { (u.say.clone(), MUTED, "info.circle.fill") } }
+    if u.stage is .Ready { if !u.hidden { return (u.title(), GREEN, "checkmark.circle.fill") } } else if !(u.stage is .None) { return (u.title(), ACCENT, "arrow.down.app.fill") }
+    if s.greeting { ("Updated to Ukemi $VERSION", GREEN, "checkmark.circle.fill") } else { ("", MUTED, "") }
+}
+
+/// The buttons beside that, the one that matters last.
+pub fn State.update_deeds(s: State) -> Vec<(str, Msg)> {
+    let u = s.up
+    if u.looking { return [] }
+    if !u.say.is_empty() { return if u.is_bad && u.stage is .Found { [("Close", .HushUpdate), ("Try again", .Install)] } else { [("Close", .HushUpdate)] } }
+    if u.stage is .Ready && u.hidden { return [] }
+    let out: Vec<(str, Msg)> = []
+    if !u.notes.is_empty() && !(u.stage is .Getting) { out.push(("What's new", .ShowNotes(true))) }
+    match u.stage {
+        .Found => { out.push(("Later", .PutOffUpdate)); out.push(("Download", .Install)) }
+        .Getting => out.push(("Stop", .StopUpdate))
+        .Ready => { out.push(("When I quit", .HushUpdate)); out.push(("Restart", .Install)) }
+        _ => if s.greeting { out.push(("What's new", .Browse("https://github.com/$PROJECT/releases/tag/v$VERSION"))); out.push(("Close", .HushUpdate)) }
+    }
+    out
+}
+
+/// In the bottom right corner of the page, above the bar.
+pub fn update_toast(s: State, mut v: ui.View<Msg>) {
+    let (text, color, sign) = s.update_said()
+    if text.is_empty() || s.noting { return }
+    // An overlay over the whole window would hide what's below it from accessibility, so this has a row without a height,
+    // and only what's drawn above that is covered.
+    v.row("update", ui.Box { h: .Fixed(0.0), justify: .End, align: .End, pad: ui.Insets { right: 14.0 } }) { mut v => v.col("over", ui.Box { w: .Hug, h: .Fixed(60.0), pad: ui.Insets { bottom: 14.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.row("card", ui.Box { w: .Hug, h: .Fixed(46.0), gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 11.0, border_w: 1.0, border: .Some(rgb(v, LINE)), shadow_blur: 24.0, shadow_dy: 6.0, shadow_alpha: 0.35, pad: ui.Insets { left: 14.0, right: 9.0 } }) }) { mut v =>
+            v.system_symbol("i", sign, 18.0, 15.0, 2, .Color { color: rgb(v, color) })
+            clipped(mut v, "t", text, s.w - 420.0, 13.0, ui.FACE_MEDIUM, TEXT)
+            v.spacer("g", .Fixed(4.0), .Fill)
+            let all = s.update_deeds()
+            for i in 0..all.len() { v.row_ix(i, ui.Box { w: .Hug }) { mut v => push(mut v, "b", all[i].0, i + 1 == all.len() && (s.up.stage is .Found || s.up.stage is .Ready), all[i].1.clone()) } }
+        }
+    } }
+}
+
+pub const NOTES_W: f32 = 560.0
+
+/// A line of the notes without the signs of Markdown that it may have.
+priv fn plain_note(l: str) -> str {
+    let t = l.replace("**", "").replace("`", "")
+    if t.starts_with("- ") { "•  ${t[2..]}" } else { t }
+}
+
+/// The notes of every version since this one.
+pub fn notes_sheet(s: State, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .ShowNotes(false))
+    v.col("n", ui.Box { pad: ui.Insets.xy(22.0, 18.0), gap: 12.0 }) { mut v =>
+        say(mut v, "t", "What's new in Ukemi", 16.0, ui.FACE_SEMIBOLD, TEXT)
+        // Short notes get a small card. Longer ones scroll.
+        let rows: u64 = 0
+        for n in s.up.notes { rows += 2; for l in n.text.lines() { rows += 1 + l.len() / 80 } }
+        v.scroll("all", ui.Box { h: .Fixed(std.num.min<f32>(rows.to_f32() * 22.0, std.num.max<f32>(s.h - 320.0, 120.0))) }) { mut v => for i in 0..s.up.notes.len() {
+            let n = s.up.notes[i]
+            v.col_ix(i, ui.Box { gap: 5.0, pad: ui.Insets { bottom: 14.0 } }) { mut v =>
+                say(mut v, "v", n.version, 13.5, ui.FACE_SEMIBOLD, TEXT)
+                let ls = n.text.lines()
+                for k in 0..ls.len() { v.row_ix(k, ui.Box {}) { mut v => v.text_box("l", plain_note(ls[k]), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(rgb(v, TEXT)) })) } }
+            }
+        } }
+        v.row("b", ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
+            if s.up.stage is .Found { push(mut v, "skip", "Skip this version", false, .SkipUpdate) }
+            v.space()
+            push(mut v, "no", "Close", false, .ShowNotes(false))
+            if s.up.stage is .Found || s.up.stage is .Ready { push(mut v, "yes", s.up.stage.verb(), true, .Install) }
+        }
+    }
+}

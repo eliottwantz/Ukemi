@@ -212,6 +212,20 @@ pub enum Msg {
     Finder
     /// Empties the list of repositories.
     ForgetAll
+    /// Looks for a new version, or takes the next step with the one that shows.
+    LookForUpdate
+    NextUpdate
+    /// Downloads the version that was found, or restarts into the one that's here.
+    Install
+    StopUpdate
+    /// Tells about it again tomorrow, or never.
+    PutOffUpdate
+    SkipUpdate
+    /// Closes what's said about it.
+    HushUpdate
+    ShowNotes(bool)
+    Updating(updater.Event)
+    CantRestart(str)
     /// A click on a card, which does nothing to what's under it.
     Hold
 }
@@ -358,6 +372,16 @@ pub struct State {
     pub fetched_at: i64 = 0
     pub hushed: bool = false
     pub outbox: Vec<Job> = []
+    /// How an update of the app goes, whether its notes are open, and what the updater is to do.
+    pub up: Update = Update {}
+    pub noting: bool = false
+    pub orders: Vec<updater.Order> = []
+    /// Why this copy can't update itself, or nothing.
+    pub stuck: str = ""
+    /// This version runs for the first time, after another one.
+    pub greeting: bool = false
+    /// The app is to quit, and open again as the new version.
+    pub restart: bool = false
     /// The repository you're in, or empty on the first page.
     pub root: str = ""
     /// What's being opened, and why the last try failed.
@@ -1768,7 +1792,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OwnRevset(c) => { let _ = s.own_revset.apply_change(c) }
         .SaveRevset => { let next = Settings { revset: s.own_revset.value.trim(), ..s.prefs.clone() }; s.adopt(move next); cmds.focus(ui.Id.none()) }
         .Sure(on) => s.sure = on
-        .ResetPrefs => { s.colors = .System; let next = Settings { keys: s.prefs.keys.clone() }; s.adopt(move next) }
+        .ResetPrefs => { s.colors = .System; let next = Settings { keys: s.prefs.keys.clone(), ran: s.prefs.ran.clone() }; s.adopt(move next) }
         .ResetKeys => { s.prefs.keys.clear(); s.save_prefs = true; s.sure = false }
         .FindKey(c) => { let _ = s.key_field.apply_change(c) }
         .Rebind { id, more } => { s.binding = .Some(Binding { id: move id, more }); cmds.focus(bind_id()) }
@@ -1793,6 +1817,16 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
             update(mut s, move m, mut cmds)
         }
+        .LookForUpdate => s.look_for_update()
+        .NextUpdate => { let next = s.next_update(); update(mut s, move next, mut cmds) }
+        .Install => s.install()
+        .StopUpdate => s.orders.push(.Stop)
+        .PutOffUpdate => s.put_off_update(.Later { wait_s: DAY_S })
+        .SkipUpdate => s.put_off_update(.Skip)
+        .HushUpdate => { s.greeting = false; s.up.say = ""; s.up.hidden = s.up.stage is .Ready }
+        .ShowNotes(on) => s.noting = on && !s.up.notes.is_empty()
+        .Updating(e) => s.take_event(e)
+        .CantRestart(why) => s.tell_update(why, true)
         .Hold => if s.pal_open { cmds.focus(pal_field_id()) } else if s.binding is .Some(_) { cmds.focus(bind_id()) }
     }
 }

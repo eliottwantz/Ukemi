@@ -1,0 +1,104 @@
+/// What the app does with what the updater says.
+namespace ukemi
+
+priv fn say_it(mut s: State, all: Vec<Msg>) { let c = ui.Cmds.new<Msg>(); for m in all { update(mut s, m.clone(), mut c) } }
+priv fn news_of(version: str) -> Msg { .Updating(.Found { version: version.clone(), notes: [updater.Note { version: version.clone(), text: "- New" }], size: 10 }) }
+/// The text, and what's offered beside it.
+priv fn said_of(s: State) -> str { let out = s.update_said().0; for d in s.update_deeds() { out.push(" | "); out.push(d.0) }; out }
+
+test "an update is downloaded when you ask, and then restarts the app" {
+    let s = State {}
+    assert said_of(s) == "" && s.habits() == updater.Habits { looks: true, installs: false, at_open: true, every_s: 3600, first_s: 2 }
+    say_it(mut s, [news_of("9.0.0")])
+    assert said_of(s) == "Ukemi 9.0.0 is out | What's new | Later | Download" && s.orders.is_empty()
+    say_it(mut s, [.ShowNotes(true), .Install, .Updating(.Getting { got: 5, all: 10 })])
+    assert s.orders == [updater.Order.Install] && !s.noting && said_of(s) == "Downloading Ukemi 9.0.0  ·  50% | Stop"
+    say_it(mut s, [.Updating(.Ready { version: "9.0.0" })])
+    assert said_of(s) == "Ukemi 9.0.0 is ready | What's new | When I quit | Restart" && !s.restart
+    // Closed, it comes back before anything happens.
+    say_it(mut s, [.HushUpdate])
+    assert said_of(s) == ""
+    say_it(mut s, [.NextUpdate])
+    assert !s.restart && said_of(s).contains("Restart")
+    say_it(mut s, [.NextUpdate])
+    assert s.restart
+}
+
+test "a restart waits for what it would lose" {
+    let s = State { doing: .Acting }
+    say_it(mut s, [.Updating(.Ready { version: "9.0.0" }), .Install])
+    assert !s.restart && said_of(s) == "Wait until jj is done, then restart | Close"
+    s.doing = .Nothing
+    s.drafts.push(Draft { change: "a", text: Edit.of("half a sen") })
+    say_it(mut s, [.HushUpdate, .LookForUpdate, .Install])
+    assert !s.restart && said_of(s).starts_with("Save or cancel")
+    s.drafts.clear()
+    say_it(mut s, [.HushUpdate, .LookForUpdate, .Install])
+    assert s.restart
+}
+
+test "a version can be put off, skipped or stopped" {
+    let s = State {}
+    say_it(mut s, [news_of("9.0.0"), .PutOffUpdate, news_of("9.0.0"), .ShowNotes(true), .SkipUpdate])
+    assert s.orders == [updater.Order.Later { wait_s: DAY_S }, updater.Order.Skip] && said_of(s) == "" && !s.noting
+    say_it(mut s, [news_of("9.0.0"), .Install, .StopUpdate, .Updating(.Failed { error: .Stopped })])
+    assert s.up.stage is .Found && said_of(s).ends_with("Download")
+    say_it(mut s, [.Install, .Updating(.Failed { error: .Network { why: "gone" } })])
+    assert said_of(s).ends_with(" | Close | Try again")
+}
+
+test "asking looks once, and says what came of it" {
+    let s = State {}
+    say_it(mut s, [.LookForUpdate, .LookForUpdate])
+    assert s.orders == [updater.Order.Look] && said_of(s) == "Checking for updates…"
+    say_it(mut s, [.Updating(.Latest)])
+    assert said_of(s) == "Ukemi $VERSION is the latest version | Close"
+    say_it(mut s, [.HushUpdate])
+    assert said_of(s) == ""
+    // A copy that can't update itself says why.
+    let t = State { stuck: "Move it first." }
+    say_it(mut t, [.LookForUpdate])
+    assert t.orders.is_empty() && said_of(t) == "Move it first. | Close"
+}
+
+test "turning it off reaches the updater, and a reset keeps the version that ran" {
+    let s = State {}
+    s.greet()
+    assert !s.greeting && s.prefs.ran == VERSION && s.save_prefs
+    say_it(mut s, [.Set(Settings { updates: false, ..s.prefs.clone() })])
+    assert s.orders == [updater.Order.Change { habits: s.habits() }] && !s.habits().looks
+    say_it(mut s, [.ResetPrefs])
+    assert s.prefs.updates && s.prefs.ran == VERSION
+    s.prefs.ran = "0.0.1"
+    s.greet()
+    assert said_of(s) == "Updated to Ukemi $VERSION | What's new | Close"
+}
+
+priv fn toast_id() -> ui.Id { ui.key("root").child("page").child("update").child("over") }
+
+test "the toast is in the corner, and only takes the clicks on itself" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    say_it(mut s, [news_of("9.0.0")])
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    let .Some(r) = w.rect_of(toast_id()) else { assert false; return }
+    // Above the bar, and nothing moved for it.
+    assert r.h == 60.0 && r.y + r.h == s.h - s.foot_h() && r.x + r.w == s.w - 14.0 && r.w < 700.0
+    click(mut w, mut s, 200.0, TOP_H + FILTER_H + ROW_H * 1.5)
+    assert s.at == 1 && s.up.stage is .Found
+    click(mut w, mut s, r.x + r.w - 40.0, r.y + 23.0)
+    assert s.up.stage is .Getting && s.orders == [updater.Order.Install] && s.at == 1
+    // The same place without a repository, and in the settings.
+    for p in [true, false] {
+        let t = State { prefs_open: p }
+        say_it(mut t, [news_of("9.0.0")])
+        let w = ui.Scene.open<Msg>(4096, t.w, t.h)
+        w.prefer(.Instant)
+        show(mut w, t)
+        let .Some(r) = w.rect_of(toast_id()) else { assert false; return }
+        assert r.y + r.h == t.h
+        click(mut w, mut t, r.x + r.w - 40.0, r.y + 23.0)
+        assert t.up.stage is .Getting
+    }
+}

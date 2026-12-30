@@ -1,23 +1,34 @@
 #!/usr/bin/env bash
 # Builds build/Ukemi.app, signed for this Mac only. `--install` also copies it to /Applications.
+# `--out DIR` builds DIR/Ukemi.app instead: release.sh signs that one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+OUT=build
 INSTALL=false
 case "${1:-}" in
   "") ;;
   --install) INSTALL=true ;;
-  *) echo "usage: scripts/package.sh [--install]" >&2; exit 2 ;;
+  --out) OUT=${2:?--out needs a folder} ;;
+  *) echo "usage: scripts/package.sh [--install | --out DIR]" >&2; exit 2 ;;
 esac
-ID=com.develiott.Ukemi
-APP=build/Ukemi.app
-BIN=build/ukemi-release
+APP=$OUT/Ukemi.app
+BIN=$OUT/ukemi-release
 VERSION=$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)
+ID=$(sed -n 's/^pub const BUNDLE_ID: str = "\(.*\)"/\1/p' src/updates.blood)
+# What's in the program has to be what the scripts go by.
+grep -q "^pub const VERSION: str = \"$VERSION\"" src/updates.blood || { echo "package: VERSION in src/updates.blood isn't $VERSION, the one in package.blood" >&2; exit 1; }
+if [[ -f assets/update-key.pub ]]; then
+  grep -qF "$(tail -n 1 assets/update-key.pub)" src/updates.blood || { echo "package: UPDATE_KEY in src/updates.blood isn't the key in assets/update-key.pub" >&2; exit 1; }
+fi
 
-mkdir -p build
+mkdir -p build "$OUT"
+UPDATER=$(scripts/updater.sh)
 blood build --release -o "$BIN"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Ukemi"
+# It has code by others in it.
+cp "$UPDATER/updater/lib/LICENSES.txt" "$APP/Contents/Resources/updater-licenses.txt"
 MIN=$(otool -l "$BIN" | awk '/minos/ {print $2; exit}')
 # Assets.car has the layers, for macOS 26 and later, and AppIcon.icns is for the ones before. The paths are whole ones:
 # a helper of Xcode's that may have been started from another folder does the work.

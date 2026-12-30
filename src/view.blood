@@ -99,10 +99,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("page", ui.Box { h: .Fill }) { mut v =>
             hear_keys(s, mut v)
             top_bar(s, mut v)
-            if s.prefs_open { prefs_side(s, mut v); return }
-            if s.root.is_empty() { first_page(s, mut v); return }
+            if s.prefs_open { prefs_side(s, mut v); update_toast(s, mut v); return }
+            if s.root.is_empty() { first_page(s, mut v); update_toast(s, mut v); return }
             if !s.typing { fixed_keys(s, mut v) }
             v.row("sides", ui.Box { h: .Fill }) { mut v => if s.panes is .Some(p) && s.shows_solve() { merge_side(s, p, mut v); return }; if s.shows_twin() { twin_side(s, mut v); return }; log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_spaces() { spaces_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_solve() { solve_side(s, mut v) } else { change_side(s, mut v) } }
+            update_toast(s, mut v)
             foot(s, mut v)
         }
         sheets(s, mut v)
