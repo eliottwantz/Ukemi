@@ -144,6 +144,10 @@ pub enum What {
     Try { args: Vec<str>, revset: str }
     /// The same for splitting a change, or doing it if `on` isn't empty.
     Cut { cut: Cut, how: How, revset: str, on: str }
+    /// The files in conflict in a commit.
+    Torn { id: str }
+    /// What solving conflicts comes to, or doing it if `on` isn't empty.
+    Mend { mend: Mend, revset: str, on: str }
     /// What a push with these arguments would send, if `first` had run. Without that it's empty.
     Plan { args: Vec<str>, first: Vec<str> }
     /// Runs `first` and then `args`, if `on` is still the last operation.
@@ -162,6 +166,8 @@ pub enum Found {
     Failed(str)
     /// `op` shows the result, and `on` is the operation it was tried on.
     Tried { log: Log, op: str, on: str }
+    /// `more` files weren't read.
+    Torn { id: str, files: Vec<Torn>, more: u64 }
     /// `lines` is empty when there's nothing to push, and `why` says so.
     Plan { lines: Vec<str>, why: str, on: str }
 }
@@ -440,6 +446,8 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.
         .Act { args, on } => act(jj, job.at, args, on)
         .Try { args, revset } => attempt(jj, job.at, args, revset)
         .Cut { cut, how, revset, on } => run_cut(jj, job.at, cut, how, revset, on)
+        .Torn { id } => run_torn(jj, job.at, id)
+        .Mend { mend, revset, on } => run_mend(jj, job.at, mend, revset, on)
         .Plan { args, first } => plan(jj, job.at, args, first)
         .Send { first, args, on } => match move act(jj, job.at, first, on) { .Did(_) => act(jj, job.at, args, ""), other => move other }
     }

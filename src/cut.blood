@@ -206,7 +206,7 @@ pub fn part_of(diff: Vec<u8>, gone: Vec<u64>, come: Vec<u64>) -> Option<Vec<u8>>
 }
 
 /// Text as one word for the shell.
-priv fn word(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+pub fn word(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
 
 const SCRIPT: str = "set -eu
 L=$$1

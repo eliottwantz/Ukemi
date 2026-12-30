@@ -708,3 +708,164 @@ test "the timeline shows earlier moments, and only a yes goes back to one" {
     w.input_with(mut s, .Key { key: .Escape }, draw, on)
     assert !s.shows_times() && !s.timing
 }
+
+priv fn solved(s: State) -> (u64, u64) { if s.solve is .Some(v) { v.count() } else { (9, 9) } }
+
+test "conflicts are chosen in the panel, and stay chosen after a no" {
+    let l = log([("1", "a"), ("2", "b"), ("3", "c")])
+    l.changes[0].torn = true
+    l.changes[1].torn = true
+    let s = State {}
+    go(mut s, .Open("/r"))
+    let j0 = job(mut s)
+    s.take(Answer { seq: j0.seq, got: .Log(move l) })
+    s.outbox.clear()
+    s.diffing = ""
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'r' } }, draw, on)
+    let j = job(mut s)
+    assert j.what is .Torn { id } && id == "a"
+    let text = "top\n<<<<<<< conflict 1 of 2\n+++++++ x 1 \"Left\"\nL\n------- y 2 \"Base\"\nB\n+++++++ z 3 \"Right\"\nR\n>>>>>>> conflict 1 of 2 ends\nmid\n<<<<<<< conflict 2 of 2\n+++++++ x 1 \"Left\"\nL2\n------- y 2 \"Base\"\n+++++++ z 3 \"Right\"\nR2\n>>>>>>> conflict 2 of 2 ends\n"
+    let f = Torn { path: "a.txt", pieces: read_torn(std.bytes.of_str(text)) }
+    s.take(Answer { seq: j.seq, got: .Torn { id: "a", files: [move f, Torn { path: "link", note: "Not text" }], more: 0 } })
+    assert s.shows_solve() && s.torn_below() == .Some(1)
+    s.outbox.clear()
+    s.diffing = ""
+    show(mut w, s)
+    // Nothing to preview yet.
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.outbox.is_empty() && s.dropped is .None
+    go(mut s, .TakeWhole { file: 0, side: 0 })
+    assert solved(s) == (2, 3)
+    go(mut s, .TakeWhole { file: 0, side: 0 })
+    assert solved(s) == (0, 3)
+    go(mut s, .TakeSide { file: 0, piece: 1, side: 2, how: .Only })
+    go(mut s, .TakeSide { file: 0, piece: 1, side: 0, how: .After })
+    if s.solve is .Some(v) { assert v.place_of(0, 1, 2) == 1 && v.place_of(0, 1, 0) == 2 && v.count() == (1, 3) } else { assert false }
+    show(mut w, s)
+    // By hand, from what's chosen.
+    go(mut s, .WriteOwn { file: 0, piece: 1 })
+    show(mut w, s)
+    if s.own is .Some(o) { std.test.assert_eq("from", o.text.text, "R\nL") } else { assert false }
+    go(mut s, .Write(.Insert("!")))
+    // Letters are text now, and the preview waits for the box.
+    go(mut s, .SolveTry)
+    assert s.dropped is .None
+    go(mut s, .SaveText)
+    assert s.own is .None && !s.typing && solved(s) == (1, 3)
+    // Something else is written about another change meanwhile.
+    go(mut s, .WriteOwn { file: 0, piece: 3 })
+    go(mut s, .Pick(2))
+    s.outbox.clear()
+    s.diffing = ""
+    assert !s.shows_solve() && !s.writes_own()
+    go(mut s, .Describe)
+    go(mut s, .Write(.Insert("x")))
+    assert written(s) == "Change 3\n\nMore about it.x"
+    go(mut s, .DropText)
+    go(mut s, .Pick(0))
+    s.outbox.clear()
+    s.diffing = ""
+    assert s.writes_own()
+    go(mut s, .DropText)
+    assert s.own is .None && s.shows_solve()
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let t = job(mut s)
+    let .Mend { mend, on: o, .. } = t.what else { assert false; return }
+    assert o.is_empty() && mend.id == "a" && mend.files.len() == 1
+    if mend.files[0].bytes is .Some(b) { assert std.text.from_utf8_lossy(b.view_of()).starts_with("top\nR\nL!\nmid\n<<<<<<< ") } else { assert false }
+    let after = log([("1", "a2"), ("2", "b"), ("3", "c")])
+    after.changes[0].torn = true
+    after.changes[1].torn = true
+    s.take(Answer { seq: t.seq, got: .Tried { log: move after, op: "t", on: "op1" } })
+    assert s.previews() && plan_of(s).sum().0 == "Some of its conflicts are left"
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .No)
+    assert s.shows_solve() && solved(s) == (1, 3)
+    s.outbox.clear()
+    s.diffing = ""
+    // Rewritten elsewhere, its conflicts are read again, and what was chosen stays where it still fits.
+    go(mut s, .Refresh)
+    let newer = log([("1", "a3"), ("2", "b"), ("3", "c")])
+    newer.changes[0].torn = true
+    let r = job(mut s)
+    s.take(Answer { seq: r.seq, got: .Log(move newer) })
+    s.outbox.retain { x => !(x.what is .Diff { .. }) }
+    let r2 = job(mut s)
+    s.diffing = ""
+    assert r2.what is .Torn { id } && id == "a3" && !s.idle()
+    // The first conflict is the same, and the second one isn't.
+    let moved = Torn { path: "a.txt", pieces: read_torn(std.bytes.of_str(text.replace("L2", "L3"))) }
+    s.take(Answer { seq: r2.seq, got: .Torn { id: "a3", files: [move moved], more: 0 } })
+    assert s.shows_solve() && solved(s) == (1, 2)
+    if s.solve is .Some(v) { assert v.choices[0][1] is .Own { text: t, .. } && t == "R\nL!" } else { assert false }
+    s.outbox.clear()
+    s.diffing = ""
+    // Solved elsewhere, there's nothing left to choose.
+    go(mut s, .Refresh)
+    listed(mut s, [("1", "a4"), ("2", "b"), ("3", "c")])
+    assert s.solve is .None && s.note.contains("are gone")
+}
+
+test "the keys go through the conflicts, take sides, combine them and take that back" {
+    let l = log([("1", "a"), ("2", "b")])
+    l.changes[0].torn = true
+    let s = State {}
+    go(mut s, .Open("/r"))
+    let j0 = job(mut s)
+    s.take(Answer { seq: j0.seq, got: .Log(move l) })
+    s.outbox.clear()
+    s.diffing = ""
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'r' } }, draw, on)
+    let j = job(mut s)
+    let one = "<<<<<<< conflict 1 of 2\n+++++++ x 1 \"Left\"\nlet sum = price * count;\n------- y 2 \"Base\"\nlet total = price * count;\n+++++++ z 3 \"Right\"\nlet total = price * amount;\n>>>>>>> conflict 1 of 2 ends\nmid\n"
+    let two = "<<<<<<< conflict 2 of 2\n+++++++ x 1 \"Left\"\nL\n------- y 2 \"Base\"\nB\n+++++++ z 3 \"Right\"\nR\n>>>>>>> conflict 2 of 2 ends\n"
+    let f = Torn { path: "a.js", pieces: read_torn(std.bytes.of_str("$one$two")), runs: .Some(false) }
+    show_torn(mut f)
+    s.take(Answer { seq: j.seq, got: .Torn { id: "a", files: [move f], more: 0 } })
+    s.outbox.clear()
+    s.diffing = ""
+    show(mut w, s)
+    if s.solve is .Some(v) { assert v.mixable() == [(0u64, 0u64)] } else { assert false }
+    w.input_with(mut s, .Key { key: .Char { ch: 'c' } }, draw, on)
+    assert solved(s) == (1, 2)
+    // `n` goes to what's open here, and makes no new change.
+    w.input_with(mut s, .Key { key: .Char { ch: 'n' } }, draw, on)
+    assert s.clash() is .Some(x) && x == (0u64, 2u64) && s.outbox.is_empty()
+    w.input_with(mut s, .Key { key: .Char { ch: '2' } }, draw, on)
+    w.input_with(mut s, .Key { key: .Char { ch: '1' } }, draw, on)
+    if s.solve is .Some(v) { assert v.place_of(0, 2, 2) == 1 && v.place_of(0, 2, 0) == 2; if v.mend().files[0].bytes is .Some(b) { std.test.assert_eq("file", std.text.from_utf8_lossy(b.view_of()), "let sum = price * amount;\nmid\nR\nL\n") } else { assert false } } else { assert false }
+    show(mut w, s)
+    // The box shows the result, and grows with it.
+    w.input_with(mut s, .Key { key: .Char { ch: 'w' } }, draw, on)
+    let small = s.own_lines()
+    go(mut s, .Write(.Insert("1\n2\n3\n4\n5\n6")))
+    show(mut w, s)
+    assert s.own_lines() > small
+    go(mut s, .WheelOwn(-500.0))
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.own is .None && s.shows_solve()
+    show(mut w, s)
+    let z = ui.Mods { cmd: true }
+    w.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: z }, draw, on)
+    if s.solve is .Some(v) { assert v.place_of(0, 2, 2) == 1 && v.place_of(0, 2, 0) == 0 } else { assert false }
+    go(mut s, .SolveBack)
+    go(mut s, .SolveBack)
+    go(mut s, .SolveBack)
+    assert solved(s) == (0, 2) && s.outbox.is_empty()
+    go(mut s, .SolveAgain)
+    assert solved(s) == (1, 2)
+    go(mut s, .Bases)
+    go(mut s, .Wide { file: 0, piece: 0 })
+    go(mut s, .Runs(0))
+    show(mut w, s)
+    if s.solve is .Some(v) { assert v.mend().files[0].runs == .Some(true) } else { assert false }
+}

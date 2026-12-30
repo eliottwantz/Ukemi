@@ -77,6 +77,35 @@ pub enum Msg {
     CutSay(ui.FieldChange)
     CutTry
     CutDrop
+    /// Reads the conflicts of the change to solve them, or of another one after going there.
+    Solve
+    SolveAt(u64)
+    TakeSide { file: u64, piece: u64, side: u64, how: Take }
+    TakeWhole { file: u64, side: u64 }
+    /// Opens the box for the result of a conflict, or drops what was written.
+    WriteOwn { file: u64, piece: u64 }
+    DropOwn { file: u64, piece: u64 }
+    WheelSolve(f32)
+    WheelOwn(f32)
+    /// Goes to the next conflict that's still open.
+    NextOpen
+    /// Takes the nth side of the conflict the keys are for, or leaves it out again.
+    TakeNth(u64)
+    /// Takes both sides in one, in one conflict or wherever that works.
+    Mix { file: u64, piece: u64 }
+    MixHere
+    MixAll
+    WriteHere
+    OpenHere
+    /// Shows what the sides started from, or the sides of a conflict that's solved.
+    Bases
+    Wide { file: u64, piece: u64 }
+    /// Whether a file is to be executable.
+    Runs(u64)
+    /// Takes the last choice back, or does it again.
+    SolveBack
+    SolveAgain
+    SolveTry
     /// Moves the change's lines into the earlier changes that last touched them.
     Absorb
     /// A change is dragged from its row: it's at this place in the window.
@@ -100,6 +129,8 @@ pub enum Msg {
     Below
     Above
     Beside
+    /// Conflicts are solved in it. There's no change it's dropped on.
+    Solve
     /// Back to how it all was after an operation. There's no change it's dropped on.
     Past
     /// Each line goes to the earlier change that last touched it. There's no change it's dropped on.
@@ -118,6 +149,8 @@ pub struct Move {
     pub how: How = .Branch
     /// What's split off, when it's that: then both changes are the one that's split.
     pub cut: Option<Cut> = .None
+    /// The files with their conflicts solved, when it's that.
+    pub mend: Option<Mend> = .None
     /// The operation that it goes back to, when it's that.
     pub past: Option<Op> = .None
     /// The preview's operation, and the one it was tried on. Empty until it's here.
@@ -248,6 +281,13 @@ pub struct State {
     pub cut_from: Option<u64> = .None
     pub cut_was: Vec<Vec<bool>> = []
     pub cut_say: ui.TextField = ui.TextField {}
+    /// The conflicts you're solving, and the box for one of them.
+    pub solve: Option<Solve> = .None
+    pub own: Option<Own> = .None
+    /// The change was rewritten, so its conflicts are being read again.
+    pub reread: bool = false
+    pub solve_rows: Vec<Sow> = []
+    pub solve_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
     /// The changes there were before something made a new one. The next graph picks that.
     pub known: Set<str> = Set.new()
     pub split: f32 = 540.0
@@ -295,6 +335,7 @@ pub fn State.relist(mut s: State) {
     let _ = s.list.scroll_to(keep)
     s.remark()
     s.retime()
+    s.resolve_rows()
 }
 
 /// Lays the diff out again, for its width and what's picked.
@@ -438,6 +479,7 @@ priv fn State.close(mut s: State) {
     s.goal = ""
     s.pushing.clear()
     s.end_cut()
+    s.end_solve()
     s.known = Set.new()
     s.push_first.clear()
     s.typing = false
@@ -497,12 +539,24 @@ priv fn State.take_log(mut s: State, move l: Log) {
         for c in s.log.changes { if c.id == s.cut_of { still = true } }
         if !still { s.end_cut(); s.note = "That change isn't what it was, so what you picked is gone" }
     }
+    let newer: str = ""
+    if s.dropped is .None {
+        let gone = false
+        if s.solve is .Some(v) { gone = true; for c in s.log.changes { if c.id == v.id { gone = false } else if c.change == v.change && c.torn && !c.fixed { newer = c.id.clone() } } }
+        if gone && newer.is_empty() { s.end_solve(); s.note = "The conflicts you were resolving are gone" }
+        if !gone { newer = "" }
+    }
     let moved = kept != s.at || s.to_here
     s.to_here = false
     s.at = kept
     s.relist()
     if fresh || moved { s.reveal() }
     s.show()
+    if newer.is_empty() { return }
+    // What you chose stays while the conflicts of the new commit are read.
+    if std.mem.take(mut s.solve) is .Some(v) { let next = move v; next.id = newer.clone(); s.solve = .Some(move next) }
+    s.reread = true
+    s.run(.Torn { id: move newer }, .Planning, "Reading the conflicts again…")
 }
 
 /// Where a change is in the graph: the same commit, or else what it was rewritten to.
@@ -535,7 +589,7 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     for c in before.changes { was.insert(c.change.clone(), c.torn); ids.insert(c.id.clone()) }
     let now: Set<str> = Set.new()
     let fresh: Set<str> = Set.new()
-    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), past: m.past.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
+    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
     for c in l.changes {
         now.insert(c.change.clone())
         if ids.contains(c.id) { continue }
@@ -547,7 +601,7 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     }
     for c in before.changes { if !now.contains(c.change) { next.gone += 1 } }
     next.into = l.into.len()
-    for c in l.changes { if c.change == next.from.change { next.left = !c.empty } }
+    for c in l.changes { if c.change == next.from.change { next.left = if next.how == How.Solve { c.torn } else { !c.empty } } }
     let from = next.from.clone()
     let onto = next.onto.clone()
     s.fresh = move fresh
@@ -568,6 +622,7 @@ priv fn State.try_move(mut s: State) {
     let .Some(m) = s.dropped else { return }
     let revset = s.asked.clone()
     if m.cut is .Some(c) { s.run(.Cut { cut: c.clone(), how: m.how, revset: move revset, on: "" }, .Trying, "Working out a preview…"); return }
+    if m.mend is .Some(d) { s.run(.Mend { mend: d.clone(), revset: move revset, on: "" }, .Trying, "Working out a preview…"); return }
     let args = move_args(m)
     s.run(.Try { args: move args, revset: move revset }, .Trying, "Working out a preview…")
 }
@@ -578,6 +633,8 @@ pub fn move_args(m: Move) -> Vec<str> {
         .Alone => ["rebase", "--revisions=${m.from.rev()}", "--onto=${m.onto.rev()}"]
         // Those are a `Cut`.
         .Below | .Above | .Beside => []
+        // That's a `Mend`.
+        .Solve => []
         .Absorb => ["absorb", "--from=${m.from.rev()}"]
         // What's on the remotes stays as it's known to be: they don't go back, and a push compares with that.
         .Past => ["op", "restore", if m.past is .Some(o) { o.id.clone() } else { "@" }, "--what=repo"]
@@ -586,6 +643,22 @@ pub fn move_args(m: Move) -> Vec<str> {
     }
 }
 priv fn both(a: str, b: str) -> str { if a.is_empty() || a == b { b.clone() } else if b.is_empty() { a.clone() } else { "$a\n\n$b" } }
+
+/// Forgets the conflicts and what was chosen.
+priv fn State.end_solve(mut s: State) {
+    if s.own is .Some(_) { s.typing = false }
+    s.own = .None
+    s.reread = false
+    s.solve = .None
+    s.solve_rows.clear()
+}
+
+/// The text that has the box: the result of a conflict, or a description.
+pub fn State.editing(s: State) -> Option<view Edit> {
+    if s.writes_own() { if s.own is .Some(o) { return .Some(o.text) } }
+    if s.draft() is .Some(d) { return .Some(d.text) }
+    .None
+}
 
 /// Forgets what was picked to split off.
 priv fn State.end_cut(mut s: State) {
@@ -674,7 +747,7 @@ pub fn State.take(mut s: State, move a: Answer) {
                 for c in s.real.changes { was.insert(c.change.clone()) }
                 s.known = move was
                 s.end_cut()
-            } }
+            } else if m.mend is .Some(_) { s.end_solve() } }
             // The preview stays up until the graph it became is here.
             s.dropped = .None
             s.fresh = Set.new()
@@ -690,7 +763,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
-                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), past: m.past.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
+                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
                 s.dropped = .Some(move next)
                 s.try_move()
                 return
@@ -703,6 +776,7 @@ pub fn State.take(mut s: State, move a: Answer) {
         .Failed(why) => {
             if seq != s.seq { return }
             s.doing = .Nothing
+            if s.reread { s.end_solve() }
             s.saving = ""
             s.naming = false
             s.to_here = false
@@ -727,6 +801,31 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.take_try(move log, op, on)
             s.refit()
             s.reveal()
+            s.next()
+        }
+        .Torn { id, files, more } => {
+            if seq != s.seq { return }
+            s.doing = .Nothing
+            let again = std.mem.take(mut s.reread)
+            let change: str = ""
+            for c in s.log.changes { if c.id == id { change = c.change.clone() } }
+            let here = if s.picked() is .Some(c) { c.id == id } else { false }
+            let old: Option<Solve> = if again { std.mem.take(mut s.solve) } else { .None }
+            if here || old is .Some(_) {
+                let choices = no_choices(files)
+                let next = Solve { id: move id, change: move change, files: move files, more, choices: move choices }
+                if old is .Some(o) {
+                    let now = next.carry(o)
+                    let lost: u64 = 0
+                    for x in o.spots() { if !o.is_open(x.0, x.1) { let kept = false; for n in now { if n.0 == x { kept = true } }; if !kept { lost += 1 } } }
+                    s.note = if lost == 0 { "The change was rewritten. What you chose is still here." } else { "The change was rewritten, and ${plural(lost, "conflict")} you resolved ${if lost == 1 { "isn't" } else { "aren't" }} the same anymore" }
+                    // The box stays with its conflict.
+                    if std.mem.take(mut s.own) is .Some(b) { for n in now { if n.0 == (b.file, b.piece) { s.own = .Some(Own { file: n.1.0, piece: n.1.1, text: b.text.clone(), top: b.top }) } }; if s.own is .None { s.typing = false } }
+                } else { s.own = .None; s.marking = false; s.timing = false }
+                s.solve = .Some(move next)
+            }
+            s.refit()
+            if !again { let _ = s.solve_list.scroll_to(0) }
             s.next()
         }
         .Plan { lines, why, on } => {
@@ -788,11 +887,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .FocusFilter => if !s.root.is_empty() { s.field.select_all(); cmds.focus(field_id()) }
         .Pick(i) => { s.timing = false; s.pick(i); cmds.focus(ui.Id.none()) }
-        .Step { down } => if s.shows_times() { s.step_time(down) } else if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
+        .Step { down } => if s.shows_solve() { s.step_clash(down) } else if s.shows_times() { s.step_time(down) } else if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
         .GoHere => for i in 0..s.log.changes.len() { if s.log.changes[i].here { s.pick(i); return } }
         .WheelLog(dy) => { let _ = s.list.scroll_by(dy) }
         .WheelDiff(dy) => { let _ = s.diff_list.scroll_by(dy) }
-        .Page { down } => if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else { let by = s.diff_h() - HEAD_H - CODE_H * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
+        .Page { down } => if s.shows_solve() { let by = s.solve_h() - HEAD_H - CODE_H * 2.0; let _ = s.solve_list.scroll_by(if down { by } else { -by }) } else if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else { let by = s.diff_h() - HEAD_H - CODE_H * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
         .Jump(file) => {
             let top: f32 = 0.0
             for i in 0..s.rows.len() {
@@ -804,7 +903,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Split(x) => { s.split = s.split_fit(x); s.reflow(false) }
         .Drop => s.grabbed = false
         .Describe => {
-            if !s.can_write() { return }
+            if !s.can_write() || s.shows_solve() { return }
             s.marking = false
             s.timing = false
             if s.draft() is .None { if s.picked() is .Some(c) { s.drafts.push(Draft { change: c.change.clone(), text: Edit.of(c.text.trim()) }) } }
@@ -815,12 +914,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Write(op) => {
             let cols = s.box_cols()
+            if s.writes_own() { s.write(op); return }
             let change: str = if s.draft() is .Some(d) { d.change.clone() } else { return }
             for d in mut s.drafts { if d.change == change { d.text.apply(op, cols) } }
         }
         .Paste | .Copy { .. } => {}
         .BoxFocus(on) => s.typing = on
         .SaveText => {
+            if s.writes_own() { s.keep_own(); cmds.focus(ui.Id.none()); return }
             if !s.idle() || !s.can_write() { return }
             let (change, text): (str, str) = if s.draft() is .Some(d) { (d.change.clone(), d.text.text.trim()) } else { return }
             let rev: str = if s.picked() is .Some(c) { c.rev() } else { return }
@@ -829,6 +930,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
         }
         .DropText => {
+            if s.writes_own() { s.own = .None; s.typing = false; s.resolve_rows(); cmds.focus(ui.Id.none()); return }
             let change: str = if s.draft() is .Some(d) { d.change.clone() } else { return }
             s.drafts.retain { d => d.change != change }
             s.typing = false
@@ -901,6 +1003,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.run(.Cut { cut: move cut, how: m.how, revset: "", on: m.on.clone() }, .Acting, "Splitting…")
                     return
                 }
+                if m.mend is .Some(d) { let mend = d.clone(); s.run(.Mend { mend: move mend, revset: "", on: m.on.clone() }, .Acting, "Resolving…"); return }
                 let (args, on) = (move_args(m), m.on.clone())
                 s.act(move args, on, "Applying…")
                 return
@@ -920,6 +1023,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.pull is .Some(_) { s.pull = .None; return }
             if s.dropped is .Some(_) { if s.doing != Doing.Acting { s.end_move() }; return }
             if s.asks is .None && s.cuts() { s.end_cut(); s.refit(); return }
+            if s.asks is .None && s.shows_solve() { s.end_solve(); s.refit(); return }
             // One thing at a time: what's asked comes before the list behind it.
             if s.asks is .None { s.marking = false; s.timing = false }
             s.asks = .None
@@ -934,6 +1038,42 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.mark_field.set("")
             s.remark()
             cmds.focus(if on { mark_field_id() } else { ui.Id.none() })
+        }
+        .Solve => {
+            if !s.idle() || s.shows_solve() || !s.can_solve() { return }
+            s.marking = false
+            s.timing = false
+            // What was chosen before is still there.
+            if s.shows_solve() { s.refit(); return }
+            let id = s.log.changes[s.at].id.clone()
+            s.run(.Torn { id: move id }, .Planning, "Reading the conflicts…")
+        }
+        .SolveAt(i) => { s.pick(i); update(mut s, .Solve, mut cmds) }
+        .TakeSide { file, piece, side, how } => s.take_side(file, piece, side, how)
+        .TakeWhole { file, side } => s.take_whole(file, side)
+        .WriteOwn { file, piece } => { s.write_own(file, piece); if s.own is .Some(_) { cmds.focus(own_id()) } }
+        .DropOwn { file, piece } => s.choose(file, piece, .Open)
+        .WheelOwn(dy) => s.wheel_own(dy)
+        .NextOpen => s.next_open()
+        .TakeNth(n) => { s.take_nth(n); s.reveal_clash() }
+        .Mix { file, piece } => s.mix_all([(file, piece)])
+        .MixHere => if s.clash() is .Some(at) { s.mix_all([at]); s.reveal_clash() }
+        .MixAll => { let at = if s.solve is .Some(v) { v.mixable() } else { [] }; s.mix_all(at) }
+        .WriteHere => if s.clash() is .Some(at) { update(mut s, .WriteOwn { file: at.0, piece: at.1 }, mut cmds) }
+        .OpenHere => if s.clash() is .Some(at) { s.choose(at.0, at.1, .Open); s.reveal_clash() }
+        .Bases => s.flip_bases()
+        .Wide { file, piece } => s.flip_wide(file, piece)
+        .Runs(file) => s.flip_runs(file)
+        .SolveBack => s.rechoose(true)
+        .SolveAgain => s.rechoose(false)
+        .WheelSolve(dy) => { let _ = s.solve_list.scroll_by(dy) }
+        .SolveTry => {
+            if !s.shows_solve() || !s.idle() || s.own is .Some(_) { return }
+            let mend: Mend = if s.solve is .Some(v) { v.mend() } else { return }
+            if mend.files.is_empty() { return }
+            let c = s.log.changes[s.at].clone()
+            s.dropped = .Some(Move { from: c.clone(), onto: c.clone(), how: .Solve, mend: .Some(move mend) })
+            s.try_move()
         }
         .Absorb => {
             if !s.idle() || s.cuts() || !s.can_absorb() { return }

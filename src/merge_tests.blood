@@ -1,0 +1,44 @@
+/// Combining two edits of the same words.
+namespace ukemi
+
+priv fn put(base: str, a: str, b: str) -> str {
+    let one = merge_words(base, a, b)
+    // Which side is which makes no difference.
+    let two = merge_words(base, b, a)
+    if one is .Some(x) { if two is .Some(y) { if x == y { return x.clone() } } ; return "not the same both ways" }
+    if two is .None { "clash" } else { "not the same both ways" }
+}
+
+test "edits of different words are combined" {
+    let base = "def greet(name):\n    print(name)\n"
+    std.test.assert_eq("two places", put(base, "def greet(name, loud):\n    print(name)\n", "def greet(name):\n    return print(name)\n"), "def greet(name, loud):\n    return print(name)\n")
+    std.test.assert_eq("one line", put("let total = price * count;\n", "let sum = price * count;\n", "let total = price * amount;\n"), "let sum = price * amount;\n")
+    std.test.assert_eq("the same edit", put("alpha one beta two gamma\n", "alpha ONE beta two gamma\n", "alpha ONE beta TWO gamma\n"), "alpha ONE beta TWO gamma\n")
+    std.test.assert_eq("letters beyond ASCII", put("été hiver jour nuit\n", "ÉTÉ hiver jour nuit\n", "été hiver jour 夜\n"), "ÉTÉ hiver jour 夜\n")
+    std.test.assert_eq("a line taken out", put("aa bb\ncc dd\nee ff\n", "cc dd\nee ff\n", "aa bb\ncc dd\nee gg\n"), "cc dd\nee gg\n")
+}
+
+test "edits that touch, or that leave little of the text, aren't" {
+    let base = "let total = price * count;\n"
+    std.test.assert_eq("same word", put(base, "let sum = price * count;\n", "let all = price * count;\n"), "clash")
+    std.test.assert_eq("only a space between", put("return big number\n", "return small number\n", "return big count\n"), "clash")
+    std.test.assert_eq("two additions at one place", put("f(a)\n", "f(a, b)\n", "f(a, c)\n"), "clash")
+    std.test.assert_eq("deleted", put(base, "", "let total = price * amount;\n"), "clash")
+    std.test.assert_eq("nothing before", put("", "one\n", "two\n"), "clash")
+    std.test.assert_eq("written anew", put("one two three\n", "something else entirely\n", "one two four\n"), "clash")
+}
+
+test "writing starts from what's settled, with only the lines that clash twice" {
+    let base = "def f(a):\n    x = sum(a)\n    go(x)\n"
+    std.test.assert_eq("one line clashes", merge_lines(base, "def f(a, b):\n    x = sum(a)\n    go(x)\n", "def f(a: int):\n    x = len(a)\n    go(x)\n") ?? "none", "def f(a, b):\ndef f(a: int):\n    x = len(a)\n    go(x)")
+    std.test.assert_eq("another number of lines", merge_lines(base, "def f(a):\n", base) ?? "none", "none")
+    std.test.assert_eq("all of it", merge_lines("a\n", "b\n", "c\n") ?? "none", "none")
+}
+
+test "a side shows what it took out and put in" {
+    let l = changed_lines(lines_of("a\nold word\nc\n", "", .Context), lines_of("a\nnew word\nc\nd\n", "", .Context))
+    let told: str = ""
+    for x in l { told.push(match x.kind { .Add => "+", .Delete => "-", _ => " " }); told.push(x.text); told.push("|") }
+    std.test.assert_eq("lines", told, " a|-old word|+new word| c|+d|")
+    assert l[2].marks == [(0u64, 3u64)]
+}

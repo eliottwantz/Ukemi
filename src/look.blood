@@ -23,6 +23,9 @@ pub const MARK_ACTS_H: f32 = 40.0
 /// The timeline: what's above it, and an operation in it.
 pub const TIMES_TOP_H: f32 = 66.0
 pub const TIME_H: f32 = 34.0
+/// The conflicts: what's above them, and the box for the result of one.
+pub const SOLVE_TOP_H: f32 = 70.0
+pub const OWN_TOP_H: f32 = 34.0
 pub const LANE_W: f32 = 16.0
 /// Lanes past this one aren't drawn, so that the text keeps its room.
 pub const LANES: u64 = 14
@@ -105,6 +108,11 @@ pub fn State.marks_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - MARKS_TOP
 
 pub fn State.times_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - TIMES_TOP_H - s.foot_h(), 40.0) }
 
+/// The box for a result with what's above and below it.
+pub fn State.own_h(s: State) -> f32 { if s.own is .Some(_) { OWN_TOP_H + s.own_lines().to_f32() * BOX_LINE + BOX_PAD * 2.0 + 10.0 } else { 0.0 } }
+
+pub fn State.solve_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - SOLVE_TOP_H - s.own_h() - s.foot_h(), 40.0) }
+
 /// What the strip above the bottom bar says.
 pub fn State.strip_lines(s: State) -> Vec<str> {
     match s.asks {
@@ -116,6 +124,7 @@ pub fn State.strip_lines(s: State) -> Vec<str> {
 }
 pub fn State.strip_h(s: State) -> f32 {
     if s.dropped is .Some(_) || (s.cuts() && s.asks is .None) { return 76.0 }
+    if s.shows_solve() && s.asks is .None { return 48.0 }
     if s.asks is .None { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0, 48.0) }
 }
 /// Everything below the two sides.
@@ -125,6 +134,7 @@ pub fn State.foot_h(s: State) -> f32 { BAR_H + s.strip_h() }
 pub fn State.box_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - 36.0 - BOX_PAD * 2.0 - 4.0) / MONO_W).to_u64(), 20) }
 pub fn box_id() -> ui.Id { ui.key("root").child("page").child("sides").child("change").child("about").child("box") }
 
+pub fn own_id() -> ui.Id { ui.key("root").child("page").child("sides").child("solve").child("own").child("box") }
 pub fn mark_field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("marks").child("top").child("f").child("name") }
 pub fn field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("log").child("filter").child("revset") }
 

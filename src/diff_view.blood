@@ -19,7 +19,7 @@ priv fn fate_mark(f: Fate) -> (str, u32) { match f { .Added => ("A", GREEN), .De
 priv fn file_name(f: File) -> str { if f.was.is_empty() { f.path.clone() } else { "${f.was} → ${f.path}" } }
 
 /// A piece of a line, on the grid of the monospaced font. `cw` is how wide a column is.
-priv fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, mut v: ui.View<Msg>) {
+pub fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, mut v: ui.View<Msg>) {
     let (at, ix, k, m): (u64, u64, u64, u64) = (from, 0, 0, 0)
     while at < to {
         while k < l.spans.len() && l.spans[k].end <= at { k += 1 }
@@ -44,7 +44,7 @@ priv fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, mut v: ui.Vie
         let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(color)), skip_text_measure: true, text_trim: .Cap })
         let w = cols.to_f32() * cw
         // Text draws no background of its own.
-        if marked { v.row("s$ix", ui.Box { w: .Fixed(w), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(mark)) }) }) { mut v => v.text_box("t", l.text[at..end], .Fixed(w), .Fixed(CODE_H), st) } } else { v.text_box("s$ix", l.text[at..end], .Fixed(w), .Fixed(CODE_H), st) }
+        if marked { v.row("s$ix", ui.Box { w: .Fixed(w), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(mark)) }) }) { mut v => v.text_box("t", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) } } else { v.text_box("s$ix", shown_tabs(l.text[at..end]), .Fixed(w), .Fixed(CODE_H), st) }
         ix += 1
         at = end
     }
@@ -145,6 +145,7 @@ priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
         if s.can_write() { push(mut v, "describe", "Describe", false, .Describe) }
         push(mut v, "new", "New on top", false, .New)
         if s.can_write() {
+            if c.torn { push(mut v, "solve", "Resolve…", true, .Solve) }
             if s.can_cut() && !s.cuts() { push(mut v, "cut", "Split…", false, .Cut) }
             if s.can_absorb() && !s.cuts() { push(mut v, "absorb", "Absorb…", false, .Absorb) }
             if !c.here { push(mut v, "edit", "Edit", false, .EditHere) }
@@ -157,7 +158,7 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
     let w = s.diff_w() - 36.0
     v.col("about", ui.Box { h: .Fixed(s.about_h()), pad: ui.Insets { left: 18.0, right: 18.0, top: 4.0 } }) { mut v =>
         if s.dropped is .None { acts(s, c, mut v) }
-        if s.draft() is .Some(d) { v.row("gap", ui.Box { h: .Fixed(4.0) }) { _v => }; text_box(s, d.text, mut v) } else { v.row("title", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+        if s.draft() is .Some(d) { v.row("gap", ui.Box { h: .Fixed(4.0) }) { _v => }; text_box(s, d.text, "What does this change do?", BOX_LINES, first_row(d.text, s.box_cols()), "", mut v) } else { v.row("title", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
             let title = c.title()
             clipped(mut v, "t", if title.is_empty() { "(no description)" } else { title }, w, 16.0, ui.FACE_SEMIBOLD, if title.is_empty() { FAINT } else { TEXT })
         } }

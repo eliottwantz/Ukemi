@@ -527,3 +527,134 @@ test "an earlier moment is shown as it would be, and restoring it takes one undo
         assert doing(at, .Try { args: move_args(m), revset: "young" }) is .Failed(e3) && e3.starts_with("The graph can't be listed as it was then: ")
     }
 }
+
+/// Two changes that disagree about a text, a deleted file and one that isn't text, and one on top.
+priv fn clashing(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = jj(at, ["git", "init", "--config=user.name=Test", "--config=user.email=test@example.com"])?
+    for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+    let odd = "$at/it's a \"dir\""
+    std.sys.Fs.make_dir_all(odd)?
+    std.sys.write_text("$at/a.txt", "one\n1\n2\n3\n4\n5\ntwo\n")?
+    std.sys.write_text("$odd/gone.txt", "g\n")?
+    std.sys.Fs.write("$at/x.bin", [1u8, 0u8, 2u8])?
+    let _ = jj(at, ["commit", "-m", "base"])?
+    std.sys.write_text("$at/a.txt", "ONE\n1\n2\n3\n4\n5\nTWO\n")?
+    std.sys.write_text("$odd/gone.txt", "G\n")?
+    std.sys.Fs.write("$at/x.bin", [1u8, 0u8, 3u8])?
+    let _ = jj(at, ["commit", "-m", "left"])?
+    let _ = jj(at, ["new", "description(substring:\"base\")"])?
+    std.sys.write_text("$at/a.txt", "uno\n1\n2\n3\n4\n5\ndos\n")?
+    std.sys.Fs.remove("$odd/gone.txt")?
+    std.sys.Fs.write("$at/x.bin", [1u8, 0u8, 4u8])?
+    let _ = jj(at, ["commit", "-m", "right"])?
+    std.sys.write_text("$at/top.txt", "t\n")?
+    let _ = jj(at, ["commit", "-m", "top"])?
+    let _ = jj(at, ["rebase", "-s", "description(substring:\"right\")", "-o", "description(substring:\"left\")"])?
+}
+
+priv fn conflicts(at: str, id: str) -> Solve needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if doing(at, .Torn { id: id.clone() }) is .Torn { files, more, .. } { Solve { id: id.clone(), files: files.clone(), more, choices: no_choices(files) } } else { Solve { id: "", files: [], choices: [] } }
+}
+
+test "conflicts are solved one by one, by a side, by both, by hand or by deleting" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        clashing(at)?
+        let before = log_of(at, "")
+        let right = titled(before, "right")
+        assert right.torn && titled(before, "top").torn && titled(before, "").torn
+        let v = conflicts(at, right.id)
+        assert v.files.len() == 3 && v.count() == (0, 4)
+        assert v.files[0].path == "a.txt" && v.files[0].plain && v.files[0].clashes() == 2
+        assert v.files[1].path == "it's a \"dir\"/gone.txt" && !v.files[2].plain
+        let .Clash { sides, .. } = v.files[1].pieces[0] else { assert false; return }
+        assert sides.len() == 3 && sides[0].name == "left" && !sides[0].gone && sides[2].name == "right" && sides[2].gone
+        // One of the two in the text: the other is still there, and so are those in the other files.
+        v.choices[0][0] = .Sides([2, 0])
+        let some = v.mend()
+        assert some.files.len() == 1
+        let .Tried { log, op, on } = doing(at, .Mend { mend: some.clone(), revset: "", on: "" }) else { assert false; return }
+        assert titled(log, "right").torn && log_of(at, "").ops[0].id == on && !op.is_empty()
+        assert doing(at, .Mend { mend: some.clone(), revset: "", on: on.clone() }) is .Did(_)
+        let l2 = log_of(at, "")
+        let half = titled(l2, "right")
+        assert half.torn && half.change == right.change
+        // What was read before no longer counts.
+        assert doing(at, .Mend { mend: some.clone(), revset: "", on: "" }) is .Failed(e) && e.contains("isn't what it was")
+        let w = conflicts(at, half.id)
+        assert w.count() == (0, 3) && w.files[0].clashes() == 1
+        let k: u64 = if w.files[0].pieces[0] is .Clash { .. } { 0 } else { 1 }
+        w.choices[0][k] = .Own { text: "both", lines: [] }
+        w.choices[1][0] = .Sides([2])
+        w.choices[2][0] = .Sides([2])
+        assert w.count() == (3, 3)
+        assert doing(at, .Mend { mend: w.mend(), revset: "", on: l2.ops[0].id.clone() }) is .Did(_)
+        let done = log_of(at, "")
+        // The ones on top are solved with it.
+        assert !titled(done, "right").torn && !titled(done, "top").torn && !titled(done, "").torn
+        std.test.assert_eq("text", std.sys.Fs.read_text("$at/a.txt")?, "uno\nONE\n1\n2\n3\n4\n5\nboth\n")
+        assert !(std.sys.Fs.exists("$at/it's a \"dir\"/gone.txt")?) && std.sys.Fs.read("$at/x.bin")? == [1u8, 0u8, 4u8]
+        assert doing(at, .Act { args: ["undo"], on: done.ops[0].id.clone() }) is .Did(_)
+        assert titled(log_of(at, ""), "right").id == half.id
+    }
+}
+
+test "a conflict from below can be solved in a change on top, and one that isn't text says so" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        clashing(at)?
+        let top = titled(log_of(at, ""), "top")
+        let v = conflicts(at, top.id)
+        assert v.count() == (0, 4)
+        for f in 0..3 { for p in 0..v.files[f].pieces.len() { if v.files[f].pieces[p] is .Clash { .. } { v.choices[f][p] = .Sides([0]) } } }
+        assert doing(at, .Mend { mend: v.mend(), revset: "", on: log_of(at, "").ops[0].id.clone() }) is .Did(_)
+        let l = log_of(at, "")
+        assert titled(l, "right").torn && !titled(l, "top").torn && std.sys.Fs.read_text("$at/a.txt")? == "ONE\n1\n2\n3\n4\n5\nTWO\n"
+        // Two links.
+        let _ = jj(at, ["new", "root()"])?
+        std.sys.Fs.symlink("x", "$at/link")?
+        let _ = jj(at, ["commit", "-m", "link x"])?
+        let _ = jj(at, ["new", "root()"])?
+        std.sys.Fs.symlink("y", "$at/link")?
+        let _ = jj(at, ["commit", "-m", "link y"])?
+        let _ = jj(at, ["new", "description(substring:\"link x\")", "description(substring:\"link y\")", "-m", "links"])?
+        let o = conflicts(at, titled(log_of(at, ""), "links").id)
+        assert o.files.len() == 1 && o.files[0].pieces.is_empty() && !o.files[0].note.is_empty() && o.count() == (0, 1) && o.mend().files.is_empty()
+    }
+}
+
+test "three sides, Windows line ends and executable files are solved as they are" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        let _ = jj(at, ["git", "init", "--config=user.name=Test", "--config=user.email=test@example.com"])?
+        for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+        std.sys.write_text("$at/w.txt", "a\r\nred green blue pink\r\nc\r\n")?
+        let _ = jj(at, ["commit", "-m", "base"])?
+        for x in [("s1", "RED green blue pink"), ("s2", "red green BLUE pink"), ("s3", "red green blue PINK")] {
+            let _ = jj(at, ["new", "description(substring:\"base\")", "-m", x.0.clone()])?
+            std.sys.write_text("$at/w.txt", "a\r\n${x.1}\r\nc\r\n")?
+            std.sys.write_text("$at/run", "${x.0}\n")?
+            if x.0 == "s2" { let _ = jj(at, ["file", "chmod", "x", "run"])? }
+        }
+        let _ = jj(at, ["new", "description(substring:\"s1\")", "description(substring:\"s2\")", "description(substring:\"s3\")", "-m", "all"])?
+        let v = conflicts(at, titled(log_of(at, ""), "all").id)
+        assert v.files.len() == 2 && v.files[0].path == "run" && v.files[0].runs == .Some(false) && v.files[1].runs is .None
+        assert sides_of(v.files[1].pieces[1]).len() == 3
+        let mix = v.mix(1, 1) ?? ""
+        // Only spaces are between the last two.
+        std.test.assert_eq("mix", mix, "")
+        v.choices[1][1] = .Sides([4, 0])
+        v.choices[0][0] = .Sides([2])
+        v.files[0].runs = .Some(true)
+        assert doing(at, .Mend { mend: v.mend(), revset: "", on: log_of(at, "").ops[0].id.clone() }) is .Did(_)
+        assert !titled(log_of(at, ""), "all").torn
+        std.test.assert_eq("text", std.sys.Fs.read_text("$at/w.txt")?, "a\r\nred green blue PINK\r\nRED green blue pink\r\nc\r\n")
+        std.test.assert_eq("runs", jj(at, ["file", "list", "run", "--template", "executable"])?, "true")
+    }
+}

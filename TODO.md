@@ -14,6 +14,9 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] Splitting off part of a new file, a deleted file and a renamed one
 - [ ] The note when the change you're splitting was rewritten elsewhere
 
+- [ ] Resolving conflicts with more than two sides, or in files with Windows line ends
+- [ ] The keys for conflicts, and ⌘↩ in the box for a result
+
 ## Never tried
 
 - [ ] VoiceOver. Only the accessibility tree and clicks sent through it were checked.
@@ -35,6 +38,9 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 
 - A drag doesn't scroll the graph, so both changes must be in sight.
 - The timeline lists the last 1000 operations, and shows a moment only if your revset worked then.
+- Conflicts between links or folders have to be resolved in a terminal.
+- When only whether a file is executable is in conflict, that has to be settled with `jj file chmod`.
+- Edits that touch each other aren't combined, and neither are texts of which a side kept less than half.
 - An absorb takes the whole change. To absorb only some lines, split them off first.
 - Dragging over lines to split them doesn't scroll the diff.
 - A change in conflict, or with a diff too large to show whole, can't be split.

@@ -77,7 +77,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(.Char { ch: 'f' }, up, .Fetch)
             v.key(.Char { ch: 'p' }, up, .Push)
             if !s.typing { letters(s, mut v) }
-            v.row("sides", ui.Box { h: .Fill }) { mut v => log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else { change_side(s, mut v) } }
+            v.row("sides", ui.Box { h: .Fill }) { mut v => log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_solve() { solve_side(s, mut v) } else { change_side(s, mut v) } }
             foot(s, mut v)
         }
     }
@@ -86,6 +86,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 /// The shortcuts that would get in the way of writing.
 priv fn letters(s: State, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
+    if s.shows_solve() && s.asks is .None { solve_keys(mut v); return }
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
     v.key(.Escape, none, .No)
@@ -94,6 +95,7 @@ priv fn letters(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'd' }, none, .Describe)
     v.key(.Char { ch: 's' }, none, .Cut)
     v.key(.Char { ch: 'a' }, none, .Absorb)
+    v.key(.Char { ch: 'r' }, none, .Solve)
     v.key(.Char { ch: 'n' }, none, .New)
     v.key(.Char { ch: 'b' }, none, .Marks(true))
     v.key(.Char { ch: 't' }, none, .Times(!s.shows_times()))
@@ -102,6 +104,25 @@ priv fn letters(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '/' }, none, .FocusFilter)
     v.key(.Char { ch: '@' }, none, .GoHere)
     v.key(.Char { ch: '@' }, ui.Mods { shift: true }, .GoHere)
+    for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }
+    for k in [ui.KeyIn.Up, ui.KeyIn.Char { ch: 'k' }] { v.key(k, none, .Step { down: false }) }
+    v.key(.Space, none, .Page { down: true })
+    v.key(.Space, ui.Mods { shift: true }, .Page { down: false })
+}
+
+/// Those for conflicts. Nothing here changes the repository, so that a slip of the finger can't either.
+priv fn solve_keys(mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .SolveBack)
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .SolveAgain)
+    v.key(.Escape, none, .No)
+    v.key(.Enter, none, .SolveTry)
+    for n in 0u64..9 { v.key(.Char { ch: '1' + n.to_u32() }, none, .TakeNth(n)) }
+    v.key(.Char { ch: '0' }, none, .OpenHere)
+    v.key(.Char { ch: 'c' }, none, .MixHere)
+    v.key(.Char { ch: 'w' }, none, .WriteHere)
+    v.key(.Char { ch: 'o' }, none, .Bases)
+    v.key(.Char { ch: 'n' }, none, .NextOpen)
     for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }
     for k in [ui.KeyIn.Up, ui.KeyIn.Char { ch: 'k' }] { v.key(k, none, .Step { down: false }) }
     v.key(.Space, none, .Page { down: true })

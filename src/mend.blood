@@ -1,0 +1,362 @@
+/// Conflicts: reading what each side has, putting a solution together, and giving that to `jj`.
+///
+/// `jj` writes a file in conflict with every side in full, between markers. What isn't solved goes back as it was
+/// written, byte by byte, and `jj` reads the conflict from that again.
+namespace ukemi
+
+/// One side of a conflict, or what they started from.
+pub struct Side {
+    /// The change it's from, and what that has to do with it: "rebase destination".
+    pub name: str
+    pub role: str = ""
+    pub base: bool = false
+    /// The file was deleted on this side.
+    pub gone: bool = false
+    pub bytes: Vec<u8> = []
+    pub lines: Vec<Line> = []
+    /// Its lines, and those of the original that it took out.
+    pub edits: Vec<Line> = []
+}
+
+pub enum Piece {
+    /// What all sides agree on.
+    Same { bytes: Vec<u8>, lines: Vec<Line> }
+    /// `raw` is all of it with its markers.
+    Clash { raw: Vec<u8>, sides: Vec<Side> }
+}
+
+/// A file in conflict.
+pub struct Torn {
+    pub path: str
+    pub pieces: Vec<Piece> = []
+    /// It's text, so its lines can be shown and written.
+    pub plain: bool = true
+    /// For each piece, both sides in one, if they changed different words.
+    pub mixes: Vec<Option<str>> = []
+    /// Whether it's to be executable, if that's in conflict too.
+    pub runs: Option<bool> = .None
+    /// Why there's nothing to choose.
+    pub note: str = ""
+}
+
+/// What becomes of one conflict in a file.
+pub enum Choice {
+    Open
+    /// These sides, one after the other.
+    Sides(Vec<u64>)
+    /// What you wrote.
+    Own { text: str, lines: Vec<Line> }
+    /// What Ukemi made of both sides.
+    Mixed { text: str, lines: Vec<Line> }
+}
+
+/// Files as they are to be. Without bytes the file is deleted.
+pub struct Mended { pub path: str, pub bytes: Option<Vec<u8>>, pub runs: Option<bool> = .None }
+pub struct Mend { pub id: str, pub files: Vec<Mended> }
+
+/// More files than this aren't read.
+pub const TORN_MOST: u64 = 200
+
+priv fn run_of(b: Vec<u8>, from: u64, to: u64, c: u8) -> u64 { let n: u64 = 0; while from + n < to && b[from + n] == c { n += 1 }; n }
+priv fn part(b: Vec<u8>, from: u64, to: u64) -> Vec<u8> { [b[i] for i in from..to] }
+priv fn text_of(b: Vec<u8>) -> str { std.text.from_utf8_lossy(b.view_of()) }
+
+/// Whether a line is a marker of `n` of these characters.
+priv fn marks(b: Vec<u8>, from: u64, to: u64, c: u8, n: u64) -> bool { run_of(b, from, to, c) == n && (from + n == to || b[from + n] == ' ') }
+
+/// How long the markers are. `jj` makes them longer than anything like them in the file.
+priv fn mark_len(b: Vec<u8>) -> u64 {
+    let (at, best): (u64, u64) = (0, 0)
+    while at < b.len() {
+        let end = at
+        while end < b.len() && b[end] != '\n' { end += 1 }
+        let n = run_of(b, at, end, '<')
+        if n >= 7 && n > best && text_of(part(b, at + n, end)).starts_with(" conflict ") { best = n }
+        at = end + 1
+    }
+    best
+}
+
+const NO_END: str = " (no terminating newline)"
+
+/// What a marker says about its side: `abcd 1234 "Title" (rebase destination)`.
+priv fn side_of(said: str) -> Side {
+    let t = said.trim()
+    let role = ""
+    if t.ends_with(")") {
+        let from: Option<u64> = .None
+        for i in 0..t.len() { if t.byte(i) == '(' { from = .Some(i) } }
+        if from is .Some(i) { if i > 0 && t.byte(i - 1) == ' ' { role = t[i + 1..t.len() - 1].clone(); t = t[0..i].trim() } }
+    }
+    let first: Option<u64> = .None
+    for i in 0..t.len() { if t.byte(i) == '"' { first = .Some(i); break } }
+    if first is .Some(i) { if t.ends_with("\"") && i + 1 < t.len() - 1 { return Side { name: t[i + 1..t.len() - 1].clone(), role: move role } } }
+    Side { name: move t, role: move role }
+}
+
+/// Reads a file as `jj` writes it with whole sides. Without conflicts it's one piece.
+pub fn read_torn(b: Vec<u8>) -> Vec<Piece> {
+    let n = mark_len(b)
+    let out: Vec<Piece> = []
+    let (at, kept, open, from): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let inside = false
+    let sides: Vec<Side> = []
+    let bare = false
+    while n > 0 && at < b.len() {
+        let end = at
+        while end < b.len() && b[end] != '\n' { end += 1 }
+        let next = std.num.min(end + 1, b.len())
+        if !inside {
+            if marks(b, at, end, '<', n) {
+                if at > kept { out.push(.Same { bytes: part(b, kept, at), lines: [] }) }
+                inside = true
+                open = at
+                sides.clear()
+            }
+            at = next
+            continue
+        }
+        let last = marks(b, at, end, '>', n)
+        if last || marks(b, at, end, '+', n) || marks(b, at, end, '-', n) {
+            let k = sides.len()
+            // Its text ends where this marker starts.
+            if k > 0 { sides[k - 1].bytes = part(b, from, if bare { before_end(b, from, at) } else { at }) }
+            if last {
+                out.push(.Clash { raw: part(b, open, next), sides: std.mem.take(mut sides) })
+                inside = false
+                kept = next
+            } else {
+                let said = text_of(part(b, at + n, end)).trim_end()
+                bare = said.ends_with(NO_END)
+                let s = side_of(if bare { said[0..said.len() - NO_END.len()].clone() } else { said })
+                s.base = b[at] == '-'
+                sides.push(move s)
+                from = next
+            }
+        }
+        at = next
+    }
+    // A conflict without its end isn't one.
+    if inside { return [.Same { bytes: b.clone(), lines: [] }] }
+    if kept < b.len() { out.push(.Same { bytes: part(b, kept, b.len()), lines: [] }) }
+    out
+}
+
+/// Where a text ends without its last line break, which may be a Windows one.
+priv fn before_end(b: Vec<u8>, from: u64, to: u64) -> u64 {
+    let end = if to > from { to - 1 } else { to }
+    if end > from && end < to && b[end - 1] == '\r' { end - 1 } else { end }
+}
+
+/// The lines of a text as they're shown, colored.
+pub fn lines_of(text: str, lang: str, kind: LineKind) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let lex = syntax.start(lang)
+    for l in text.lines() {
+        let t = shown_text(l)
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lex, t, mut spans)
+        out.push(Line { kind, text: move t, spans: move spans })
+    }
+    out
+}
+
+/// Fills in the lines of every piece, what each side changed, and what both come to.
+pub fn show_torn(mut t: Torn) {
+    t.mixes = [if p is .Clash { sides, .. } { mix_of(sides) } else { Option<str>.None } for p in t.pieces]
+    let lang = lang_of(t.path)
+    let out: Vec<Piece> = []
+    let was = std.mem.take(mut t.pieces)
+    for p in move was {
+        out.push(match move p {
+            .Same { bytes, .. } => { let lines = lines_of(text_of(bytes), lang, .Context); Piece.Same { bytes: move bytes, lines: move lines } }
+            .Clash { raw, sides } => { let all = move sides; show_sides(mut all, lang); Piece.Clash { raw: move raw, sides: move all } }
+        })
+    }
+    t.pieces = move out
+}
+
+/// All sides in one, if they all edited the same text in different places.
+priv fn mix_of(sides: Vec<Side>) -> Option<str> {
+    let base: Option<str> = .None
+    for s in sides { if s.base { if base is .Some(b) { if b != text_of(s.bytes) { return .None } } else { base = .Some(text_of(s.bytes)) } } }
+    let .Some(from) = base else { return .None }
+    let all: Option<str> = .None
+    for s in sides {
+        if s.base { continue }
+        if s.gone { return .None }
+        let next: str = if all is .Some(a) { merge_words(from, a, text_of(s.bytes)) ?? return .None } else { text_of(s.bytes) }
+        all = .Some(move next)
+    }
+    all
+}
+
+/// The lines of a result, with marks on what's not in the original.
+pub fn result_lines(sides: Vec<Side>, text: str, lang: str) -> Vec<Line> {
+    let base: Vec<Line> = []
+    for s in sides { if s.base { base = s.lines.clone(); break } }
+    let all = changed_lines(base, lines_of(text, lang, .Add))
+    all.retain { l => !(l.kind is .Delete) }
+    all
+}
+
+priv fn show_sides(mut sides: Vec<Side>, lang: str) {
+    for s in mut sides { s.lines = lines_of(text_of(s.bytes), lang, if s.base { .Delete } else { .Add }) }
+    let k: u64 = 0
+    while k < sides.len() && !sides[k].base { k += 1 }
+    if k == sides.len() { return }
+    let first = sides[k].lines.clone()
+    // Each is compared with what's before it, and the first with what's after it.
+    for i in 0..sides.len() {
+        if sides[i].base { continue }
+        let o = if i > 0 && sides[i - 1].base { i - 1 } else { k }
+        let edits = changed_lines(if o == k { first } else { sides[o].lines }, sides[i].lines)
+        sides[i].edits = move edits
+    }
+}
+
+/// A side with nothing in it was deleted.
+priv fn mark_gone(mut t: Torn) {
+    let out: Vec<Piece> = []
+    let was = std.mem.take(mut t.pieces)
+    for p in move was {
+        out.push(match move p {
+            .Clash { raw, sides } => { let all = move sides; for s in mut all { if !s.base && s.bytes.is_empty() { s.gone = true } }; Piece.Clash { raw: move raw, sides: move all } }
+            same => move same
+        })
+    }
+    t.pieces = move out
+}
+
+/// How many conflicts a file has.
+pub fn Torn.clashes(t: Torn) -> u64 { let n: u64 = 0; for p in t.pieces { if p is .Clash { .. } { n += 1 } }; n }
+
+pub fn no_choices(files: Vec<Torn>) -> Vec<Vec<Choice>> { [[Choice.Open for _p in t.pieces] for t in files] }
+
+priv fn join(mut out: Vec<u8>, more: Vec<u8>, windows: bool) {
+    if more.is_empty() { return }
+    // A side without an end was last, and isn't anymore.
+    if out.len() > 0 && out[out.len() - 1] != '\n' { if windows { out.push('\r') }; out.push('\n') }
+    for b in more { out.push(b) }
+}
+
+/// Whether lines end as on Windows. `jj` ends its markers as the file's own lines do.
+priv fn is_windows(raw: Vec<u8>) -> bool {
+    for i in 0..raw.len() { if raw[i] == '\n' { return i > 0 && raw[i - 1] == '\r' } }
+    false
+}
+
+/// A text you wrote, with the line ends of the sides it's for.
+priv fn own_bytes(text: str, sides: Vec<Side>, windows: bool) -> Vec<u8> {
+    let own: str = text.replace("\r\n", "\n")
+    let ends = false
+    for s in sides { if !s.base && s.bytes.len() > 0 && s.bytes[s.bytes.len() - 1] == '\n' { ends = true } }
+    if ends && own.len() > 0 && !own.ends_with("\n") { own.push("\n") }
+    std.bytes.of_str(if windows { own.replace("\n", "\r\n") } else { own })
+}
+
+/// The file with what's chosen, or `.None` if it's to be deleted.
+pub fn Torn.solved(t: Torn, choices: Vec<Choice>) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let windows = false
+    for p in t.pieces { if p is .Clash { raw, .. } { if is_windows(raw) { windows = true } } }
+    for i in 0..t.pieces.len() {
+        match t.pieces[i] {
+            .Same { bytes, .. } => join(mut out, bytes, windows)
+            .Clash { raw, sides } => match choices[i] {
+                .Open => join(mut out, raw, windows)
+                .Sides(which) => {
+                    let gone = which.len() > 0 && t.pieces.len() == 1
+                    for k in which { if !sides[k].gone { gone = false } }
+                    if gone { return .None }
+                    for k in which { join(mut out, sides[k].bytes, windows) }
+                }
+                .Own { text, .. } | .Mixed { text, .. } => join(mut out, own_bytes(text, sides, windows), windows)
+            }
+        }
+    }
+    .Some(move out)
+}
+
+@derive(std.Json) struct TornPath { path: str }
+const STYLE: str = "--config=ui.conflict-marker-style=\"snapshot\""
+
+/// Every file in conflict in a commit, or why they can't be read.
+pub fn run_torn(jj: Jj, at: str, id: str) -> Found needs { std.sys.Process } {
+    let t = "self.conflicted_files().map(|f| json({\"path\" => stringify(f.path())}) ++ \"\\n\").join(\"\")"
+    let o = match move run_jj(jj, at, ["log", "--no-graph", "--revision=$id", "--template=$t", "--ignore-working-copy"]) { .Ok(o) => move o, .Err(e) => return .Failed(move e) }
+    let files: Vec<Torn> = []
+    let more: u64 = 0
+    // What kind of conflict each is, which its text doesn't say.
+    let kinds: Vec<str> = match run_jj(jj, at, ["resolve", "--list", "--revision=$id", "--ignore-working-copy"]) { .Ok(r) => r.out.lines(), .Err(_) => [] }
+    for l in o.out.lines() {
+        if !l.starts_with("{") { continue }
+        if files.len() >= TORN_MOST { more += 1; continue }
+        let path = try { std.json.decode<TornPath>(l.clone())?.path } catch { std.json.Bad { .. } => continue }
+        let one = "root-file:${quoted(path)}"
+        let f = Torn { path: move path }
+        match move run_raw(jj, at, ["file", "show", "--revision=$id", STYLE.clone(), "--ignore-working-copy", one.clone()]) {
+            .Err(e) => f.note = move e
+            .Ok(b) => {
+                f.plain = !b.contains(0) && std.bytes.is_valid_utf8(b.view_of())
+                f.pieces = read_torn(b)
+                if f.clashes() == 0 { f.pieces.clear(); f.note = "Not a conflict between texts, but between links, folders or the like. Use jj in a terminal for this one." }
+            }
+        }
+        // A side with nothing may be an empty file, or none at all.
+        let bare = false
+        if f.pieces.len() == 1 { if f.pieces[0] is .Clash { sides, .. } { for s in sides { if !s.base && s.bytes.is_empty() { bare = true } } } }
+        let kind: str = ""
+        for k in kinds { if k.starts_with("${f.path} ") { let rest = k[f.path.len()..].trim(); if rest.contains("-sided") && rest.split(" ")[0].ends_with("-sided") { kind = move rest } } }
+        if f.pieces.is_empty() && kind.contains("executable") { f.note = "Only whether it's executable is in conflict. In a terminal, use jj file chmod x, or n for not." }
+        if bare && kind.contains(" deletion") { mark_gone(mut f) }
+        if !f.pieces.is_empty() && kind.contains("executable") {
+            f.runs = match run_jj(jj, at, ["file", "list", "--revision=$id", "--template=executable", "--ignore-working-copy", one]) { .Ok(r) => .Some(r.out.trim() == "true"), .Err(_) => .None }
+        }
+        if f.plain { show_torn(mut f) }
+        files.push(move f)
+    }
+    .Torn { id: id.clone(), files: move files, more }
+}
+
+/// Puts the solution in the change, or works out what that comes to if `on` is empty.
+pub fn run_mend(jj: Jj, at: str, m: Mend, revset: str, on: str) -> Found needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let dir = "${jj.tmp}/ukemi-${std.time.wall_ns()}"
+    let got: Found = match move lay_out(m, dir) {
+        .Err(e) => .Failed(move e)
+        .Ok(_) => {
+            let args: Vec<str> = [
+                // Against nothing, so that a conflict that came from below is there to edit too.
+                "diffedit", "--from=root()", "--to=exactly(commit_id(${m.id}) & ::visible_heads(), 1)", "--tool=ukemi-mend", STYLE.clone()
+                "--config=merge-tools.ukemi-mend.program=\"/bin/sh\""
+                "--config=merge-tools.ukemi-mend.edit-args=[${quoted("$dir/mend.sh")}, \"$$right\"]"
+                "--config=ui.diff-instructions=false"
+            ]
+            for f in m.files { args.push("root-file:${quoted(f.path)}") }
+            let r = if on.is_empty() { attempt(jj, at, args, revset) } else { act(jj, at, args, on) }
+            if r is .Failed(e) { if e.contains("fewer than the expected 1") || e.contains("(got 0)") || e.contains("isn't in the repository") { r = .Failed("The change isn't what it was when you opened its conflicts") } }
+            move r
+        }
+    }
+    std.sys.Fs.remove_tree(dir) ?? ()
+    move got
+}
+
+/// Writes the files, and the script that puts them in place.
+priv fn lay_out(m: Mend, dir: str) -> Result<bool, str> needs { std.sys.Fs } {
+    let steps: Vec<str> = ["set -eu", "R=$$1", "put() { [ -f \"$$R/$$1\" ] && [ ! -L \"$$R/$$1\" ] || { echo \"Couldn't find $$1\" >&2; exit 3; }; chmod u+w \"$$R/$$1\"; cat \"$$2\" > \"$$R/$$1\"; }"]
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        for i in 0..m.files.len() {
+            let f = m.files[i]
+            match f.bytes {
+                .None => steps.push("rm -f \"$$R\"/${word(f.path)}")
+                .Some(b) => { std.sys.Fs.write("$dir/$i", b)?; steps.push("put ${word(f.path)} ${word("$dir/$i")}")
+                    if f.runs is .Some(x) { steps.push("chmod ${if x { "+x" } else { "-x" }} \"$$R\"/${word(f.path)}") }
+                }
+            }
+        }
+        std.sys.write_text("$dir/mend.sh", "${std.text.join(steps, "\n")}\n")?
+    } catch { std.sys.IoError { .. } => return .Err("Couldn't write to a temporary folder") }
+    .Ok(true)
+}

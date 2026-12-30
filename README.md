@@ -16,6 +16,12 @@ touched it. The preview marks those changes and shows only what each one takes i
 The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
 the graph beside it.
 
+Resolve conflicts by what each side changed, not by comparing blocks of text. Where the sides changed different words,
+Ukemi offers both in one, for a single conflict or for all of them. Otherwise take a side, several in the order you
+like, a whole file, or write the result: lines that can be settled already are. The result is shown right away, every
+choice can be taken back, and choices stay when the change is rewritten elsewhere. What you leave open stays in
+conflict, and the preview says which changes on top are resolved with it.
+
 The timeline lists every operation. Pick one and the graph shows the repository as it was then, with what's different
 now marked. Look around in it, and restore it if that's where you want to be.
 
@@ -46,6 +52,13 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `D` | Describe the change. `⌘Return` saves, `Esc` drops what you wrote. |
 | `N` | New change on top |
 | `S` | Split the change: pick what goes to a new one. `Return` in its description previews it, `Esc` stops. |
+| `R` | Resolve the change's conflicts. These keys are for that panel only: |
+| `N`, `↑` `↓` | The next open conflict, the one before or after |
+| `1` `2` … | Take that side, after those you took already, or leave it out again |
+| `C`, `W`, `0` | Combine both sides, write the result, reopen |
+| `O` | Show what the sides started from |
+| `⌘Z`, `⇧⌘Z` | Take a choice back, and do it again |
+| `Return`, `Esc` | Preview what you chose, stop |
 | `A` | Absorb the change's lines into the earlier changes that last touched them |
 | `E` | Edit the change: it becomes the working copy |
 | `T` | Timeline. `↓` / `↑` go to older and newer moments, `Return` restores the one you're at, `Esc` comes back to now. |
@@ -68,6 +81,8 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - Splitting runs `jj split` with a small script as its diff editor, which writes the lines you picked. The change you split
   keeps its ID, description and bookmarks; what you picked is the new one. If the change was rewritten meanwhile,
   the split is refused and nothing changes.
+- Resolving runs `jj diffedit` with a small script that puts the files in place. Conflicts you left open go back exactly
+  as `jj` wrote them. A conflict that came from a change below is best resolved there: Ukemi offers to go to it.
 - Absorbing is `jj absorb`. Lines that don't clearly belong to one change that you can rewrite stay where they are. A
   change without a description goes away when nothing is left in it.
 - Pushing one bookmark names it exactly, and tracks it if it's new. With several remotes you choose which one gets it first.
@@ -91,7 +106,9 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/graph.blood` | Which lane each line of the graph runs in |
 | `src/patch.blood` | Reading a diff |
 | `src/cut.blood` | What's picked for a split, and the script that does it |
-| `src/edit.blood`, `src/box_view.blood` | The text box for descriptions |
+| `src/merge.blood` | Combining two edits word by word, and what one side changed |
+| `src/mend.blood`, `src/solve.blood`, `src/solve_view.blood` | Reading and writing conflicts, what's chosen, and the panel |
+| `src/edit.blood`, `src/box_view.blood` | The text box for descriptions and results |
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
 | `src/times_view.blood` | The timeline |
 | `src/state.blood` | The state, and what each message does to it |

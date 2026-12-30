@@ -76,7 +76,7 @@ pub fn expand_tabs(s: str) -> str from {} {
 priv fn wordy(b: u8) -> bool { b >= 128 || b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 
 /// Words, and every other sign by itself, as byte ranges of `s[from..to]`.
-priv fn words_of(s: str, from: u64, to: u64) -> Vec<(u64, u64)> {
+pub fn words_of(s: str, from: u64, to: u64) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let i = from
     while i < to {
@@ -224,7 +224,7 @@ priv fn diff_name(s: str) -> str {
 priv fn without_side(path: str) -> str { if path.starts_with("a/") || path.starts_with("b/") { path[2..].clone() } else { path.clone() } }
 
 /// A line's text as it's shown.
-priv fn shown_text(s: str) -> str {
+pub fn shown_text(s: str) -> str {
     let end = if s.len() > LONGEST { s.floor_char_boundary(LONGEST) } else { s.len() }
     let t = expand_tabs(s[0..end].clone())
     if end < s.len() { t.push(" …") }
@@ -318,8 +318,9 @@ pub fn read_diff(diff: str) -> Vec<File> {
     out
 }
 
-/// Columns a character takes: two for East Asian wide characters and emoji.
+/// Columns a character takes: two for East Asian wide characters and emoji, and for a tab in a text box.
 pub fn char_cols(c: u32) -> u64 {
+    if c == '\t' { return 2 }
     if c < 0x1100 { return 1 }
     if c <= 0x115F || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF)
         || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0x1F300 && c <= 0x1FAFF)

@@ -30,22 +30,27 @@ priv fn box_key(key: ui.KeyIn, m: ui.Mods) -> Option<Msg> {
     }
 }
 
-pub fn text_box(s: State, e: Edit, mut v: ui.View<Msg>) {
+/// `lines` rows are shown from `first` on, with the colors of `lang`.
+pub fn text_box(s: State, e: Edit, hint: str, lines: u64, first: u64, lang: str, mut v: ui.View<Msg>) {
     let cols = s.box_cols()
     let cw = v.measure_text("0000000000", ui.Font.sized(12.0, ui.FACE_MONO)) / 10.0
     let rows = e.rows(cols)
     let (crow, ccol) = e.locate(rows, e.caret)
-    // The caret's row is always in sight.
-    let first = if crow >= BOX_LINES { crow + 1 - BOX_LINES } else { 0 }
+    let inked = if lang.is_empty() { [] } else { inks(e.text, lang) }
+    let n: u64 = 0
+    let start: u64 = 0
     let (lo, hi) = e.range()
     let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(TEXT)), skip_text_measure: true })
     let faint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(FAINT)) })
     let caret = v.style(ui.Style { bg: .Some(rgb(ACCENT)) })
     let sel = v.style(ui.Style { bg: .Some(rgb(ACCENT).with_alpha(0.35)) })
     let frame = v.style(ui.Style { bg: .Some(rgb(SIDE)), border_w: 1.0, border: .Some(rgb(if s.typing { ACCENT } else { LINE })), radius: 7.0, pad: ui.Insets.all(BOX_PAD), clip_children: true })
-    v.col("box", ui.Box { h: .Fixed(BOX_LINES.to_f32() * BOX_LINE + BOX_PAD * 2.0), style: frame }) { mut v =>
-        for r in first..std.num.min(rows.len(), first + BOX_LINES) {
+    v.col("box", ui.Box { h: .Fixed(lines.to_f32() * BOX_LINE + BOX_PAD * 2.0), style: frame }) { mut v =>
+        for r in 0..std.num.min(rows.len(), first + lines) {
             let (from, to) = rows[r]
+            // Which line this row is of, for its colors.
+            while n < inked.len() && from > start + inked[n].text.len() { start += inked[n].text.len() + 1; n += 1 }
+            if r < first { continue }
             v.stack_ix(r, ui.Box { h: .Fixed(BOX_LINE) }) { mut v =>
                 let a = std.num.max(lo, from)
                 let b = std.num.min(hi, to)
@@ -54,8 +59,8 @@ pub fn text_box(s: State, e: Edit, mut v: ui.View<Msg>) {
                     let x1 = if b > a { x0 + width_of(e.text[a..b]).to_f32() * cw } else { x0 + 4.0 }
                     v.row("sel", ui.Box { h: .Fill, pad: ui.Insets { left: x0 } }) { mut v => v.rect("on", ui.Box { w: .Fixed(std.num.max<f32>(x1 - x0, 4.0)), h: .Fill, style: sel }) }
                 }
-                if from < to { v.text_box("t", shown_tabs(e.text[from..to]), .Fill, .Fixed(BOX_LINE), mono) }
-                if e.text.is_empty() && e.composing.is_empty() { v.text_box("hint", "What does this change do?", .Fill, .Fixed(BOX_LINE), faint) }
+                if from < to { if n < inked.len() { v.row("t", ui.Box { h: .Fill }) { mut v => code_text(inked[n], from - start, to - start, cw, SIDE, mut v) } } else { v.text_box("t", shown_tabs(e.text[from..to]), .Fill, .Fixed(BOX_LINE), mono) } }
+                if e.text.is_empty() && e.composing.is_empty() { v.text_box("hint", hint, .Fill, .Fixed(BOX_LINE), faint) }
                 if r == crow && s.typing {
                     v.row("caret", ui.Box { h: .Fill, pad: ui.Insets { left: ccol.to_f32() * cw } }) { mut v =>
                         if !e.composing.is_empty() { v.text("ime", e.composing, faint) }
@@ -73,13 +78,31 @@ pub fn text_box(s: State, e: Edit, mut v: ui.View<Msg>) {
             .Text { text } => .Send(.Write(.Insert(text.clone())))
             .Composing { text, .. } => .Send(.Write(.Compose(text.clone())))
             .Key { key: k, .. } => match box_key(k, ev.mods) { .Some(m) => .Send(m), .None => .Pass }
+            .Wheel { dy, .. } if s.writes_own() => .Send(.WheelOwn(dy))
             .Focus => .Send(.BoxFocus(true))
             .Blur => .Send(.BoxFocus(false))
             _ => .Pass
         }
     }
     v.describe(0, e.text)
-    v.describe_click_label("Description")
+    v.describe_click_label("Text")
+}
+
+/// The first row of a description that's shown: the caret's row is always in sight.
+pub fn first_row(e: Edit, cols: u64) -> u64 { let row = e.locate(e.rows(cols), e.caret).0; if row >= BOX_LINES { row + 1 - BOX_LINES } else { 0 } }
+/// The first row of a result that's shown.
+pub fn Own.first(o: Own) -> u64 { (o.top / BOX_LINE + 0.5).to_u64() }
+
+/// The lines of a text as they are, with colors.
+priv fn inks(text: str, lang: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let lex = syntax.start(lang)
+    for l in text.split("\n") {
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lex, l, mut spans)
+        out.push(Line { kind: .Context, text: l.clone(), spans: move spans })
+    }
+    out
 }
 
 priv fn width_of(t: str) -> u64 { let n: u64 = 0; for c in t.chars() { n += char_cols(c) }; n }
@@ -87,16 +110,18 @@ priv fn width_of(t: str) -> u64 { let n: u64 = 0; for c in t.chars() { n += char
 /// Where the caret is in the window, while the box has the keyboard. macOS puts what it offers for
 /// accents, emoji and other languages next to it, and sends such text only when it knows this place.
 pub fn State.caret(s: State) -> Option<(f32, f32)> {
-    let .Some(d) = s.draft() else { return .None }
+    let .Some(e) = s.editing() else { return .None }
     if !s.typing { return .None }
-    let rows = d.text.rows(s.box_cols())
-    let (row, col) = d.text.locate(rows, d.text.caret)
-    let shown = std.num.min(row, BOX_LINES - 1)
-    .Some((s.split + EDGE_W + 18.0 + BOX_PAD + col.to_f32() * MONO_W, TOP_H + 4.0 + ACTS_H + 4.0 + BOX_PAD + shown.to_f32() * BOX_LINE))
+    let rows = e.rows(s.box_cols())
+    let (row, col) = e.locate(rows, e.caret)
+    let top = if s.writes_own() { SOLVE_TOP_H + OWN_TOP_H } else { 4.0 + ACTS_H + 4.0 }
+    let first = if s.writes_own() { if s.own is .Some(o) { o.first() } else { 0 } } else { first_row(e, s.box_cols()) }
+    let shown = row - std.num.min(first, row)
+    .Some((s.split + EDGE_W + 18.0 + BOX_PAD + col.to_f32() * MONO_W, TOP_H + top + BOX_PAD + shown.to_f32() * BOX_LINE))
 }
 
 /// A tab takes two columns here.
-priv fn shown_tabs(s: str) -> str from {} {
+pub fn shown_tabs(s: str) -> str from {} {
     let out: str = ""
     for c in s.chars() { if c == '\t' { out.push("  ") } else { out.push_char(c) } }
     out

@@ -1,0 +1,132 @@
+/// Putting two edits of the same text together, word by word, and showing what one side changed.
+///
+/// `jj` merges whole lines, so two edits of one line are a conflict even when they have nothing to do with each
+/// other. A combination is only ever offered: words that don't overlap can still not make sense together.
+namespace ukemi
+
+/// Words `from..to` of the original became `with`.
+priv struct Swap { from: u64, to: u64, with: str }
+
+/// Beyond this many pairs, texts aren't compared.
+const PAIRS_MAX: u64 = 2_000_000
+
+/// Words, and every other sign by itself.
+priv fn bits_of(s: str) -> Vec<str> { [s[r.0..r.1].clone() for r in words_of(s, 0, s.len())] }
+priv fn is_blank(s: str) -> bool { s.trim().is_empty() }
+
+/// Which of `a` is which of `b`, by their longest common sequence, or `.None` if that's too much work.
+/// `heavy` counts longer ones for more, so that words matter more than signs.
+priv fn paired(a: Vec<str>, b: Vec<str>, heavy: bool) -> Option<Vec<(u64, u64)>> {
+    let head: u64 = 0
+    while head < a.len() && head < b.len() && a[head] == b[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < a.len() - head && tail < b.len() - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    let (n, m) = (a.len() - head - tail, b.len() - head - tail)
+    if n > 0 && m > PAIRS_MAX / n { return .None }
+    let w = m + 1
+    let best: Vec<u32> = Vec.filled((n + 1) * w, 0u32)
+    for r in 0..n {
+        let i = n - 1 - r
+        for c in 0..m {
+            let k = m - 1 - c
+            let most = std.num.max(best[(i + 1) * w + k], best[i * w + k + 1])
+            if a[head + i] == b[head + k] { most = std.num.max(most, best[(i + 1) * w + k + 1] + (if heavy { a[head + i].len().to_u32() } else { 1u32 })) }
+            best[i * w + k] = most
+        }
+    }
+    let out: Vec<(u64, u64)> = [(i, i) for i in 0..head]
+    let (i, k): (u64, u64) = (0, 0)
+    while i < n && k < m {
+        let same = a[head + i] == b[head + k]
+        if same && best[i * w + k] == best[(i + 1) * w + k + 1] + (if heavy { a[head + i].len().to_u32() } else { 1u32 }) { out.push((head + i, head + k)); i += 1; k += 1 } else if best[(i + 1) * w + k] >= best[i * w + k + 1] { i += 1 } else { k += 1 }
+    }
+    for t in 0..tail { out.push((a.len() - tail + t, b.len() - tail + t)) }
+    .Some(move out)
+}
+
+/// What a side did to the original, or `.None` if it kept too little of it to call that an edit.
+priv fn swaps(base: Vec<str>, side: Vec<str>) -> Option<Vec<Swap>> {
+    let .Some(same) = paired(base, side, true) else { return .None }
+    let (kept, all): (u64, u64) = (0, 0)
+    for b in base { if !is_blank(b) { all += b.len() } }
+    for p in same { if !is_blank(base[p.0]) { kept += base[p.0].len() } }
+    if all == 0 || kept * 2 < all { return .None }
+    let out: Vec<Swap> = []
+    let (i, k): (u64, u64) = (0, 0)
+    let ends = move same
+    ends.push((base.len(), side.len()))
+    for p in ends {
+        if p.0 > i || p.1 > k { out.push(Swap { from: i, to: p.0, with: std.text.join([side[j].clone() for j in k..p.1], "") }) }
+        i = p.0 + 1
+        k = p.1 + 1
+    }
+    .Some(move out)
+}
+
+/// Whether something that stays, other than space, is between two edits. Without that they're one place.
+priv fn apart(base: Vec<str>, from: u64, to: u64) -> bool { for i in from..to { if !is_blank(base[i]) { return true } }; false }
+
+/// Both edits of a text in one, or `.None` if they touch each other.
+pub fn merge_words(base: str, left: str, right: str) -> Option<str> {
+    let b = bits_of(base)
+    let .Some(x) = swaps(b, bits_of(left)) else { return .None }
+    let .Some(y) = swaps(b, bits_of(right)) else { return .None }
+    let all: Vec<Swap> = []
+    let (i, k): (u64, u64) = (0, 0)
+    // The last edit, and whose it is: 1, 2, or 3 for one that both made.
+    let (end, whose): (u64, u64) = (0, 0)
+    while i < x.len() || k < y.len() {
+        let both = i < x.len() && k < y.len() && x[i].from == y[k].from && x[i].to == y[k].to && x[i].with == y[k].with
+        let first = k >= y.len() || (i < x.len() && (x[i].from < y[k].from || (x[i].from == y[k].from && x[i].to <= y[k].to)))
+        let who: u64 = if both { 3 } else if first { 1 } else { 2 }
+        let e = if who == 2 { y[k] } else { x[i] }
+        if whose != 0 && who != whose && (e.from < end || !apart(b, end, e.from)) { return .None }
+        all.push(Swap { from: e.from, to: e.to, with: e.with.clone() })
+        end = e.to
+        whose = who
+        if who != 2 { i += 1 }
+        if who != 1 { k += 1 }
+    }
+    let out: str = ""
+    let at: u64 = 0
+    for e in all {
+        for j in at..e.from { out.push(b[j]) }
+        out.push(e.with)
+        at = e.to
+    }
+    for j in at..b.len() { out.push(b[j]) }
+    .Some(move out)
+}
+
+/// Where to start writing from: each line that can be settled is, and only the others are there twice.
+/// `.None` if the lines of both sides don't match up with those of the original.
+pub fn merge_lines(base: str, left: str, right: str) -> Option<str> {
+    let (b, x, y) = (base.lines(), left.lines(), right.lines())
+    if b.is_empty() || x.len() != b.len() || y.len() != b.len() { return .None }
+    let out: Vec<str> = []
+    let settled: u64 = 0
+    for i in 0..b.len() {
+        if x[i] == b[i] || x[i] == y[i] { out.push(y[i].clone()); settled += 1; continue }
+        if y[i] == b[i] { out.push(x[i].clone()); settled += 1; continue }
+        if merge_words(b[i], x[i], y[i]) is .Some(one) { out.push(one.clone()); settled += 1 } else { out.push(x[i].clone()); out.push(y[i].clone()) }
+    }
+    if settled == 0 { .None } else { .Some(std.text.join(out, "\n")) }
+}
+
+/// A side's lines with what it took out of the original in between, and marks on the words that changed.
+pub fn changed_lines(base: Vec<Line>, side: Vec<Line>) -> Vec<Line> {
+    let same = paired([l.text.clone() for l in base], [l.text.clone() for l in side], false) ?? []
+    let out: Vec<Line> = []
+    let (i, k): (u64, u64) = (0, 0)
+    let ends = move same
+    ends.push((base.len(), side.len()))
+    for p in ends {
+        for j in i..p.0 { out.push(Line { kind: .Delete, text: base[j].text.clone(), spans: base[j].spans.clone() }) }
+        for j in k..p.1 { out.push(Line { kind: .Add, text: side[j].text.clone(), spans: side[j].spans.clone() }) }
+        if p.1 < side.len() { out.push(Line { kind: .Context, text: side[p.1].text.clone(), spans: side[p.1].spans.clone() }) }
+        i = p.0 + 1
+        k = p.1 + 1
+    }
+    mark_edits(mut out)
+    out
+}

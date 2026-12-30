@@ -36,7 +36,7 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
         .Choose => if choose() is .Some(p) { ukemi.update(mut s, .Open(p.clone()), mut cmds) }
         .Paste => if ui.engine.host_clipboard_read(host) is .Some(t) { ukemi.update(mut s, .Write(.Insert(t.replace("\r\n", "\n"))), mut cmds) }
         .Copy { cut } => {
-            let text: str = if s.draft() is .Some(d) { d.text.selected() } else { "" }
+            let text: str = if s.editing() is .Some(e) { e.selected() } else { "" }
             if !text.is_empty() && ui.engine.host_clipboard_write(host, text) && cut { ukemi.update(mut s, .Write(.Backspace), mut cmds) }
         }
         other => ukemi.update(mut s, move other, mut cmds)

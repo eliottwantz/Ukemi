@@ -23,6 +23,13 @@ pub fn Move.sum(m: Move) -> (str, u32) {
         if m.torn > 0 { bits.push("${plural(m.torn, "conflict")} from then") }
         return (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else { GREEN })
     }
+    if m.how == How.Solve {
+        bits.push(if m.left { "Some of its conflicts are left" } else { "No conflicts left in it" })
+        let more = if m.left { m.mended } else { m.mended - std.num.min(m.mended, 1) }
+        if more > 0 { bits.push("${plural(more, "more change")} resolved with it") }
+        if m.torn > 0 { bits.push("${plural(m.torn, "new conflict")}") }
+        return (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else if m.left { AMBER } else { GREEN })
+    }
     if m.how == How.Absorb {
         bits.push("Into ${plural(m.into, "change")}")
         bits.push(if m.left { "the rest stays where it is" } else { "nothing is left over" })
@@ -75,6 +82,7 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
                 mode(s, m, "beside", "Beside", .Beside, mut v)
                 return
             }
+            if m.how == How.Solve { say(mut v, "to", "with conflicts resolved", 12.5, ui.FACE_REGULAR, MUTED); return }
             if m.how == How.Absorb { say(mut v, "to", "absorbed into the changes that last touched its lines", 12.5, ui.FACE_REGULAR, MUTED); return }
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
@@ -115,7 +123,7 @@ priv fn cutting(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn named(c: Change) -> str { let t = c.title(); if t.is_empty() { "${c.head}${c.rest}" } else { t } }
+pub fn named(c: Change) -> str { let t = c.title(); if t.is_empty() { "${c.head}${c.rest}" } else { t } }
 
 priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
     let bad = a is .Trouble(_)
@@ -132,7 +140,7 @@ priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
 
 pub fn foot(s: State, mut v: ui.View<Msg>) {
     v.col("foot", ui.Box { h: .Fixed(s.foot_h()) }) { mut v =>
-        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) }
+        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) }
         v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(SIDE)) }) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
             let still = s.dropped is .None

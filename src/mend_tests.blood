@@ -1,0 +1,41 @@
+/// Reading files in conflict, and putting them together again.
+namespace ukemi
+
+const TWO: str = "top\n<<<<<<< conflict 1 of 2\n+++++++ abc 123 \"Left (a)\" (rebase destination)\nL\n------- abd 124 \"Base\" (parents of rebased revision)\nB\n+++++++ abe 125 \"Say \"hi\"\" (rebased revision)\nR1\nR2\n>>>>>>> conflict 1 of 2 ends\nmid\n<<<<<<< conflict 2 of 2\n+++++++ side #1\n------- base\nx\n+++++++ side #2 (no terminating newline)\ny\n>>>>>>> conflict 2 of 2 ends"
+
+priv fn torn(text: str) -> Torn { Torn { path: "a.txt", pieces: read_torn(std.bytes.of_str(text)) } }
+priv fn told(t: Torn, c: Vec<Choice>) -> str { if t.solved(c) is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "deleted" } }
+
+test "a file in conflict is read into its sides, and what's open goes back as it was" {
+    let t = torn(TWO)
+    assert t.pieces.len() == 4 && t.clashes() == 2
+    let .Clash { sides, .. } = t.pieces[1] else { assert false; return }
+    assert sides.len() == 3 && sides[0].name == "Left (a)" && sides[0].role == "rebase destination" && !sides[0].base && sides[1].base
+    std.test.assert_eq("name", sides[2].name, "Say \"hi\"")
+    std.test.assert_eq("open", told(t, [.Open, .Open, .Open, .Open]), TWO)
+    std.test.assert_eq("first", told(t, [.Open, .Sides([0]), .Open, .Sides([2])]), "top\nL\nmid\ny")
+    std.test.assert_eq("both, turned around", told(t, [.Open, .Sides([2, 0]), .Open, .Sides([2, 1])]), "top\nR1\nR2\nL\nmid\ny\nx\n")
+    std.test.assert_eq("own", told(t, [.Open, .Own { text: "mine", lines: [] }, .Open, .Own { text: "", lines: [] }]), "top\nmine\nmid\n")
+    assert told(t, [.Open, .Sides([0]), .Open, .Open]).starts_with("top\nL\nmid\n<<<<<<< conflict 2 of 2\n")
+}
+
+test "Windows line ends stay, also where a side has no last one" {
+    let t = torn("a\r\n<<<<<<< conflict 1 of 1\r\n+++++++ x 1 \"L\" (no terminating newline)\r\nb1\r\n------- x 0 \"B\" (no terminating newline)\r\nb\r\n+++++++ y 2 \"R\" (no terminating newline)\r\nb2\r\n>>>>>>> conflict 1 of 1 ends")
+    let .Clash { sides, .. } = t.pieces[1] else { assert false; return }
+    assert sides[0].name == "L" && sides[0].bytes == std.bytes.of_str("b1")
+    std.test.assert_eq("both", told(t, [.Open, .Sides([0, 2])]), "a\r\nb1\r\nb2")
+    std.test.assert_eq("own", told(t, [.Open, .Own { text: "x\ny", lines: [] }]), "a\r\nx\r\ny")
+}
+
+test "text that only looks like a conflict stays text" {
+    for s in ["", "plain\n", "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n", "<<<<<<< conflict 1 of 1\n+++++++ a\nno end\n"] {
+        let t = torn(s)
+        assert t.clashes() == 0
+        std.test.assert_eq("same", told(t, [.Open for _p in t.pieces]), s)
+    }
+    // Longer markers mean that shorter ones are part of the file.
+    let t = torn("<<<<<<<<< conflict 1 of 1\n+++++++++ a\n<<<<<<< conflict 1 of 1\n+++++++ in\n--------- b\n+++++++++ c\n>>>>>>>>> conflict 1 of 1 ends\n")
+    let .Clash { sides, .. } = t.pieces[0] else { assert false; return }
+    assert t.pieces.len() == 1 && sides.len() == 3
+    std.test.assert_eq("inner", told(t, [.Sides([0])]), "<<<<<<< conflict 1 of 1\n+++++++ in\n")
+}

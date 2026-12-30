@@ -1,0 +1,465 @@
+/// Solving the conflicts of a change: what's chosen so far, and the rows that show it.
+namespace ukemi
+
+/// What a button on a side does: only this one, this one after those that are chosen, or not this one.
+@derive(Copy, Eq, Show) pub enum Take { Only, After, Not }
+
+/// What a conflict was before you chose something else for it.
+pub struct Was { file: u64, piece: u64, choice: Choice }
+
+/// The conflicts of one commit, and what you chose for each piece of each file.
+pub struct Solve {
+    pub id: str
+    /// The change, which stays the same when the commit is rewritten.
+    pub change: str = ""
+    pub files: Vec<Torn>
+    pub more: u64 = 0
+    pub choices: Vec<Vec<Choice>>
+    /// The conflict the keys are for, of all of them in order.
+    pub at: u64 = 0
+    /// What the sides started from is shown too.
+    pub bases: bool = false
+    /// Solved conflicts whose sides are shown in full again.
+    pub wide: Vec<(u64, u64)> = []
+    pub undo: Vec<Vec<Was>> = []
+    pub redo: Vec<Vec<Was>> = []
+}
+
+/// The conflict you're writing the result of.
+pub struct Own { pub file: u64, pub piece: u64, pub text: Edit, pub top: f32 = 0.0 }
+
+/// A row of the panel. `side` counts what they started from too.
+@derive(Copy, Eq, Show) pub enum Sow {
+    Head(u64)
+    Whole(u64)
+    Note(u64)
+    Fold(u64)
+    Clash { file: u64, piece: u64, n: u64 }
+    Side { file: u64, piece: u64, side: u64 }
+    Bare { file: u64, piece: u64, side: u64 }
+    Text { file: u64, piece: u64, side: u64, line: u64, from: u64, to: u64 }
+    /// What a conflict comes to: its title, and lines you wrote or that come from a side.
+    Result { file: u64, piece: u64 }
+    OwnText { file: u64, piece: u64, line: u64, from: u64, to: u64 }
+    Taken { file: u64, piece: u64, side: u64, line: u64, from: u64, to: u64 }
+    Same { file: u64, piece: u64, line: u64, from: u64, to: u64 }
+    Gap
+}
+
+/// Lines around a conflict that are shown.
+const AROUND: u64 = 3
+
+pub fn Sow.h(r: Sow) -> f32 {
+    match r {
+        .Head(_) => HEAD_H
+        .Whole(_) => 40.0
+        .Note(_) => NOTE_H
+        .Fold(_) => 22.0
+        .Clash { .. } => 38.0
+        .Side { .. } => 32.0
+        .Result { .. } => 28.0
+        .Bare { .. } | .Text { .. } | .OwnText { .. } | .Taken { .. } | .Same { .. } => CODE_H
+        .Gap => GAP_H
+    }
+}
+
+pub fn State.can_solve(s: State) -> bool { if s.picked() is .Some(c) { s.can_write() && c.torn } else { false } }
+
+/// The panel is shown. The conflicts stay read while you look at something else.
+pub fn State.shows_solve(s: State) -> bool {
+    if s.dropped is .Some(_) || s.shows_marks() || s.shows_times() { return false }
+    if s.solve is .Some(v) { if s.picked() is .Some(c) { return c.id == v.id } }
+    false
+}
+
+/// The box is that of a conflict, and not of a description.
+pub fn State.writes_own(s: State) -> bool { s.own is .Some(_) && s.shows_solve() }
+
+/// How many conflicts are solved, and how many there are.
+pub fn Solve.count(v: Solve) -> (u64, u64) {
+    let (n, of): (u64, u64) = (0, 0)
+    for i in 0..v.files.len() { let c = v.file_count(i); n += c.0; of += c.1 }
+    (n, of)
+}
+pub fn Solve.file_count(v: Solve, file: u64) -> (u64, u64) {
+    let (n, of): (u64, u64) = (0, 0)
+    let t = v.files[file]
+    for i in 0..t.pieces.len() { if t.pieces[i] is .Clash { .. } { of += 1; if !(v.choices[file][i] is .Open) { n += 1 } } }
+    // One that can't be solved here is one too.
+    if t.pieces.is_empty() { of = 1 }
+    (n, of)
+}
+
+/// Where a side comes in what's chosen, from 1, or 0.
+pub fn Solve.place_of(v: Solve, file: u64, piece: u64, side: u64) -> u64 {
+    if v.choices[file][piece] is .Sides(which) { for i in 0..which.len() { if which[i] == side { return i + 1 } } }
+    0
+}
+/// Every conflict in order: its file and its piece.
+pub fn Solve.spots(v: Solve) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for f in 0..v.files.len() { for p in 0..v.files[f].pieces.len() { if v.files[f].pieces[p] is .Clash { .. } { out.push((f, p)) } } }
+    out
+}
+/// The conflict the keys are for.
+pub fn Solve.spot(v: Solve) -> Option<(u64, u64)> { let all = v.spots(); if v.at < all.len() { .Some(all[v.at]) } else { .None } }
+pub fn Solve.is_at(v: Solve, file: u64, piece: u64) -> bool { if v.spot() is .Some(x) { x.0 == file && x.1 == piece } else { false } }
+/// The text of both sides in one, if there is one and it isn't chosen yet.
+pub fn Solve.mix(v: Solve, file: u64, piece: u64) -> Option<str> {
+    if piece >= v.files[file].mixes.len() || v.choices[file][piece] is .Mixed { .. } { return .None }
+    v.files[file].mixes[piece].clone()
+}
+/// The open conflicts that both sides in one would solve.
+pub fn Solve.mixable(v: Solve) -> Vec<(u64, u64)> { [x for x in v.spots() if v.is_open(x.0, x.1) && v.mix(x.0, x.1) is .Some(_)] }
+/// The sides of a conflict without what they started from.
+pub fn sides_of(p: Piece) -> Vec<u64> { if p is .Clash { sides, .. } { [i for i in 0..sides.len() if !sides[i].base] } else { [] } }
+
+pub fn Solve.is_open(v: Solve, file: u64, piece: u64) -> bool { v.choices[file][piece] is .Open }
+
+/// The files that have something solved, as they'd be.
+pub fn Solve.mend(v: Solve) -> Mend {
+    let out: Vec<Mended> = []
+    for i in 0..v.files.len() { if v.file_count(i).0 > 0 { out.push(Mended { path: v.files[i].path.clone(), bytes: v.files[i].solved(v.choices[i]), runs: v.files[i].runs }) } }
+    Mend { id: v.id.clone(), files: move out }
+}
+
+/// The nearest change below that the conflict could have come from: the last one in conflict on the way down.
+pub fn State.torn_below(s: State) -> Option<u64> {
+    let at = s.at
+    let found: Option<u64> = .None
+    loop {
+        let next: Option<u64> = .None
+        if at >= s.log.changes.len() { break }
+        for p in s.log.changes[at].near { for i in at + 1..s.log.changes.len() { if s.log.changes[i].id == p && s.log.changes[i].torn && !s.log.changes[i].fixed && next is .None { next = .Some(i) } } }
+        let .Some(i) = next else { break }
+        found = .Some(i)
+        at = i
+    }
+    found
+}
+
+/// Chooses a side in one conflict.
+pub fn State.take_side(mut s: State, file: u64, piece: u64, side: u64, how: Take) {
+    let .Some(v) = s.solve else { return }
+    if file >= v.choices.len() || piece >= v.choices[file].len() { return }
+    let which: Vec<u64> = match v.choices[file][piece] { .Sides(w) => w.clone(), _ => [] }
+    match how {
+        .Only => which = [side]
+        .After => if !which.contains(side) { which.push(side) }
+        .Not => which.retain { k => k != side }
+    }
+    s.choose(file, piece, if which.is_empty() { Choice.Open } else { Choice.Sides(move which) })
+}
+
+/// Chooses the same side in every conflict of a file, or takes that back.
+pub fn State.take_whole(mut s: State, file: u64, side: u64) {
+    let .Some(v) = s.solve else { return }
+    if file >= v.files.len() { return }
+    let off = v.is_whole(file, side)
+    let at: Vec<u64> = []
+    for i in 0..v.files[file].pieces.len() { if v.files[file].pieces[i] is .Clash { sides, .. } { if side < sides.len() { at.push(i) } } }
+    for i in at { s.choose(file, i, if off { Choice.Open } else { Choice.Sides([side]) }) }
+}
+pub fn Solve.is_whole(v: Solve, file: u64, side: u64) -> bool {
+    for i in 0..v.files[file].pieces.len() {
+        if v.files[file].pieces[i] is .Clash { .. } { match v.choices[file][i] { .Sides(w) => if w.len() != 1 || w[0] != side { return false }, _ => return false } }
+    }
+    true
+}
+
+pub fn State.choose(mut s: State, file: u64, piece: u64, move c: Choice) { s.choose_all([Was { file, piece, choice: move c }]) }
+
+/// Puts choices in place, and gives back what was there.
+priv fn Solve.swap(mut v: Solve, step: Vec<Was>) -> Vec<Was> {
+    let was: Vec<Was> = []
+    for c in step {
+        was.push(Was { file: c.file, piece: c.piece, choice: v.choices[c.file][c.piece].clone() })
+        v.choices[c.file][c.piece] = c.choice.clone()
+    }
+    was
+}
+/// Moves the keys to a conflict.
+priv fn Solve.go(mut v: Solve, file: u64, piece: u64) { let all = v.spots(); for i in 0..all.len() { if all[i] == (file, piece) { v.at = i } } }
+
+/// Several choices that are one step to take back.
+priv fn State.choose_all(mut s: State, step: Vec<Was>) {
+    if step.is_empty() { return }
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    let was = next.swap(step)
+    next.undo.push(move was)
+    next.redo.clear()
+    next.go(step[0].file, step[0].piece)
+    s.solve = .Some(move next)
+    s.resolve_rows()
+}
+
+/// Takes the last choice back, or does it again.
+pub fn State.rechoose(mut s: State, back: bool) {
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    let step = if back { next.undo.pop() ?? [] } else { next.redo.pop() ?? [] }
+    if !step.is_empty() {
+        let was = next.swap(step)
+        if back { next.redo.push(move was) } else { next.undo.push(move was) }
+        next.go(step[0].file, step[0].piece)
+    }
+    s.solve = .Some(move next)
+    s.resolve_rows()
+    s.reveal_clash()
+}
+
+/// Goes to the next conflict, or the one before.
+pub fn State.step_clash(mut s: State, down: bool) {
+    if s.solve is .Some(v) { let n = v.spots().len(); if down { if v.at + 1 < n { s.go_clash(v.at + 1) } } else if v.at > 0 { s.go_clash(v.at - 1) } }
+}
+/// Goes to the next one that's still open, from the top again after the last.
+pub fn State.next_open(mut s: State) {
+    let to: Option<u64> = .None
+    if s.solve is .Some(v) {
+        let all = v.spots()
+        for k in 1..all.len() + 1 { let i = (v.at + k) % all.len(); if to is .None && v.is_open(all[i].0, all[i].1) { to = .Some(i) } }
+    }
+    if to is .Some(i) { s.go_clash(i) }
+}
+priv fn State.go_clash(mut s: State, i: u64) {
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    next.at = i
+    s.solve = .Some(move next)
+    s.reveal_clash()
+}
+
+/// Scrolls so that the conflict the keys are for starts at the top, right under its file.
+pub fn State.reveal_clash(mut s: State) {
+    let .Some(v) = s.solve else { return }
+    let (top, head): (f32, f32) = (0.0, 0.0)
+    for r in s.solve_rows {
+        if r is .Head(_) { head = top }
+        // Above a file's first conflict is what goes for the whole file.
+        if r is .Clash { file, piece, n } { if v.is_at(file, piece) { let to = if n == 1 && top - head < 160.0 { head } else { top - HEAD_H }; let _ = s.solve_list.scroll_to(ui.engine.units(std.num.max<f32>(to, 0.0))); return } }
+        top += r.h()
+    }
+}
+
+/// The conflict the keys are for.
+pub fn State.clash(s: State) -> Option<(u64, u64)> { if s.solve is .Some(v) { v.spot() } else { .None } }
+
+/// The key of a side takes it after those that are taken, or leaves it out again.
+pub fn State.take_nth(mut s: State, n: u64) {
+    let .Some(at) = s.clash() else { return }
+    let .Some(v) = s.solve else { return }
+    let of = sides_of(v.files[at.0].pieces[at.1])
+    if n >= of.len() { return }
+    let taken = v.place_of(at.0, at.1, of[n]) > 0
+    let alone = !v.files[at.0].plain
+    // A file that isn't text can't be one side after the other, and neither can one that's deleted.
+    if v.files[at.0].pieces[at.1] is .Clash { sides, .. } { for k in of { if sides[k].gone { alone = true } } }
+    s.take_side(at.0, at.1, of[n], if taken { .Not } else if alone { .Only } else { .After })
+}
+
+/// Takes both sides in one in these conflicts.
+pub fn State.mix_all(mut s: State, at: Vec<(u64, u64)>) {
+    let step: Vec<Was> = []
+    if s.solve is .Some(v) {
+        for x in at {
+            let .Clash { sides, .. } = v.files[x.0].pieces[x.1] else { continue }
+            if v.mix(x.0, x.1) is .Some(text) { step.push(Was { file: x.0, piece: x.1, choice: .Mixed { lines: result_lines(sides, text, lang_of(v.files[x.0].path)), text: text.clone() } }) }
+        }
+    }
+    s.choose_all(step)
+}
+
+/// Shows or hides something about the conflicts.
+pub fn State.flip_bases(mut s: State) {
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    next.bases = !next.bases
+    s.solve = .Some(move next)
+    s.resolve_rows()
+    s.reveal_clash()
+}
+pub fn State.flip_wide(mut s: State, file: u64, piece: u64) {
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    if next.wide.contains((file, piece)) { next.wide.retain { x => x != (file, piece) } } else { next.wide.push((file, piece)) }
+    s.solve = .Some(move next)
+    s.resolve_rows()
+}
+pub fn State.flip_runs(mut s: State, file: u64) {
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    if file < next.files.len() { if next.files[file].runs is .Some(x) { next.files[file].runs = .Some(!x) } }
+    s.solve = .Some(move next)
+}
+
+priv fn same_sides(a: Piece, b: Piece) -> bool {
+    let .Clash { sides: x, .. } = a else { return false }
+    let .Clash { sides: y, .. } = b else { return false }
+    if x.len() != y.len() { return false }
+    for i in 0..x.len() { if x[i].base != y[i].base || x[i].gone != y[i].gone || x[i].bytes != y[i].bytes { return false } }
+    true
+}
+
+/// Takes over what was chosen in the same conflicts before the change was rewritten. Gives where each of the
+/// old ones is now, for those that are still there.
+pub fn Solve.carry(mut v: Solve, old: Solve) -> Vec<((u64, u64), (u64, u64))> {
+    let out: Vec<((u64, u64), (u64, u64))> = []
+    for x in old.spots() {
+        for f in 0..v.files.len() {
+            if v.files[f].path != old.files[x.0].path { continue }
+            if v.files[f].runs is .Some(_) { v.files[f].runs = old.files[x.0].runs }
+            for p in 0..v.files[f].pieces.len() {
+                let used = false
+                for o in out { if o.1 == (f, p) { used = true } }
+                if used || !same_sides(v.files[f].pieces[p], old.files[x.0].pieces[x.1]) { continue }
+                v.choices[f][p] = old.choices[x.0][x.1].clone()
+                out.push((x, (f, p)))
+                break
+            }
+        }
+    }
+    if old.spot() is .Some(at) { for o in out { if o.0 == at { v.go(o.1.0, o.1.1) } } }
+    v.bases = old.bases
+    out
+}
+
+priv fn texts_of(sides: Vec<Side>) -> Vec<str> { [std.text.from_utf8_lossy(d.bytes.view_of()) for d in sides] }
+
+/// Starts writing the result of a conflict, from what's chosen, or from all sides.
+pub fn State.write_own(mut s: State, file: u64, piece: u64) {
+    let text = ""
+    if s.solve is .Some(v) {
+        if file >= v.files.len() || piece >= v.files[file].pieces.len() || !v.files[file].plain { return }
+        let .Clash { sides, .. } = v.files[file].pieces[piece] else { return }
+        let bytes: Vec<u8> = []
+        match v.choices[file][piece] {
+            .Own { text: t, .. } | .Mixed { text: t, .. } => text = t.clone()
+            .Sides(w) => { for k in w { for b in sides[k].bytes { bytes.push(b) } } }
+            .Open => {
+                let of = sides_of(v.files[file].pieces[piece])
+                let said = texts_of(sides)
+                if v.mix(file, piece) is .Some(m) { text = m.clone() } else if of.len() == 2 && of[1] == of[0] + 2 { text = merge_lines(said[of[0] + 1], said[of[0]], said[of[1]]) ?? "" }
+                if text.is_empty() { for k in of { for b in sides[k].bytes { bytes.push(b) } } }
+            }
+        }
+        if text.is_empty() { text = std.text.from_utf8_lossy(bytes.view_of()) }
+        text = text.replace("\r\n", "\n")
+        if text.ends_with("\n") { text = text[0..text.len() - 1].clone() }
+    } else { return }
+    s.own = .Some(Own { file, piece, text: Edit.of(text) })
+    s.typing = true
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    next.go(file, piece)
+    s.solve = .Some(move next)
+    s.resolve_rows()
+    s.reveal_clash()
+    s.follow_caret()
+}
+
+/// Rows of text in the box for a result: as many as it has, if there's room.
+pub fn State.own_lines(s: State) -> u64 {
+    let .Some(o) = s.own else { return 0 }
+    let most = std.num.max<u64>(((s.h - TOP_H - SOLVE_TOP_H - BAR_H - 48.0) * 0.5 / BOX_LINE).to_u64(), 5)
+    std.num.clamp<u64>(o.text.rows(s.box_cols()).len() + 1, 5, most)
+}
+
+/// Types in the box for a result.
+pub fn State.write(mut s: State, op: EditOp) {
+    let was = s.own_lines()
+    let .Some(o) = s.own else { return }
+    let next = o.clone()
+    next.text.apply(op, s.box_cols())
+    s.own = .Some(move next)
+    if s.own_lines() != was { s.resolve_rows() }
+    s.follow_caret()
+}
+priv fn State.follow_caret(mut s: State) {
+    let .Some(o) = s.own else { return }
+    let rows = o.text.rows(s.box_cols())
+    let top = o.text.locate(rows, o.text.caret).0.to_f32() * BOX_LINE
+    let room = s.own_lines().to_f32() * BOX_LINE
+    let to = if top < o.top { top } else if top + BOX_LINE > o.top + room { top + BOX_LINE - room } else { return }
+    let next = o.clone()
+    next.top = to
+    s.own = .Some(move next)
+}
+pub fn State.wheel_own(mut s: State, dy: f32) {
+    let .Some(o) = s.own else { return }
+    let most = std.num.max<f32>((o.text.rows(s.box_cols()).len().to_f32() - s.own_lines().to_f32()) * BOX_LINE, 0.0)
+    let next = o.clone()
+    next.top = std.num.clamp<f32>(o.top + dy, 0.0, most)
+    s.own = .Some(move next)
+}
+
+/// What you wrote is the result.
+pub fn State.keep_own(mut s: State) {
+    let .Some(o) = std.mem.take(mut s.own) else { return }
+    s.typing = false
+    let lang: str = if s.solve is .Some(v) { lang_of(v.files[o.file].path) } else { "" }
+    let text = o.text.text.clone()
+    let lines: Vec<Line> = []
+    if s.solve is .Some(v) { if v.files[o.file].pieces[o.piece] is .Clash { sides, .. } { lines = result_lines(sides, text, lang) } }
+    s.choose(o.file, o.piece, .Own { text: move text, lines: move lines })
+}
+
+/// Lays the panel's rows out again, at the same place.
+pub fn State.resolve_rows(mut s: State) {
+    let keep = s.solve_list.offset()
+    let rows: Vec<Sow> = []
+    let cols = s.code_cols()
+    if s.solve is .Some(v) {
+        for f in 0..v.files.len() {
+            let t = v.files[f]
+            rows.push(.Head(f))
+            if !t.note.is_empty() || t.pieces.is_empty() { rows.push(.Note(f)); rows.push(.Gap); continue }
+            rows.push(.Whole(f))
+            let n: u64 = 0
+            for p in 0..t.pieces.len() {
+                match t.pieces[p] {
+                    .Same { lines, .. } => {
+                        if !t.plain { continue }
+                        // Only what's next to a conflict helps to solve it.
+                        let head = if p > 0 { std.num.min(AROUND, lines.len()) } else { 0 }
+                        let tail = if p + 1 < t.pieces.len() { std.num.max(lines.len() - std.num.min(AROUND, lines.len()), head) } else { lines.len() }
+                        for i in 0..head { for r in wrap_cols(lines[i].text, 0, lines[i].text.len(), cols) { rows.push(.Same { file: f, piece: p, line: i, from: r.0, to: r.1 }) } }
+                        // One or two lines take no more room than saying so.
+                        if tail - head < 3 { tail = head }
+                        if tail > head { rows.push(.Fold(tail - head)) }
+                        for i in tail..lines.len() { for r in wrap_cols(lines[i].text, 0, lines[i].text.len(), cols) { rows.push(.Same { file: f, piece: p, line: i, from: r.0, to: r.1 }) } }
+                    }
+                    .Clash { sides, .. } => {
+                        n += 1
+                        rows.push(.Clash { file: f, piece: p, n })
+                        let open = v.choices[f][p] is .Open
+                        if !open && t.plain {
+                            rows.push(.Result { file: f, piece: p })
+                            match v.choices[f][p] {
+                                .Own { lines, .. } | .Mixed { lines, .. } => for i in 0..lines.len() { for r in wrap_cols(lines[i].text, 0, lines[i].text.len(), cols) { rows.push(.OwnText { file: f, piece: p, line: i, from: r.0, to: r.1 }) } }
+                                .Sides(w) => for k in w { for i in 0..sides[k].lines.len() { let l = sides[k].lines[i]; for r in wrap_cols(l.text, 0, l.text.len(), cols) { rows.push(.Taken { file: f, piece: p, side: k, line: i, from: r.0, to: r.1 }) } } }
+                                .Open => {}
+                            }
+                        }
+                        // Once it's solved, the result is what counts.
+                        let full = open || !t.plain || v.wide.contains((f, p))
+                        for k in 0..sides.len() {
+                            let d = sides[k]
+                            if d.base && !v.bases { continue }
+                            rows.push(.Side { file: f, piece: p, side: k })
+                            if !full { continue }
+                            let shown = if d.base { d.lines.len() } else { d.edits.len() }
+                            if !t.plain || d.gone || shown == 0 { rows.push(.Bare { file: f, piece: p, side: k }); continue }
+                            for i in 0..shown { let n = if d.base { d.lines[i].text.len() } else { d.edits[i].text.len() }; for r in wrap_cols(if d.base { d.lines[i].text } else { d.edits[i].text }, 0, n, cols) { rows.push(.Text { file: f, piece: p, side: k, line: i, from: r.0, to: r.1 }) } }
+                        }
+                    }
+                }
+            }
+            rows.push(.Gap)
+        }
+    }
+    let heights: Vec<i64> = [ui.engine.units(r.h()) for r in rows]
+    s.solve_list = ui.VList.from(rows.len(), 0, heights, [r is .Head(_) for r in rows], s.solve_h(), CODE_H * 12.0)
+    let _ = s.solve_list.scroll_to(keep)
+    s.solve_rows = move rows
+}
