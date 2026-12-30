@@ -1,0 +1,138 @@
+/// How the lines of both sides lie next to the merged file: what's the same, what `jj` took from one side by
+/// itself, and what it left to you.
+namespace ukemi
+
+/// A stretch of a merged piece, with the lines it is in the files of both sides. `from` says whose it is: 0 for
+/// all the same, 1 for the left one's change, 2 for the right one's, and 3 for a bit of both.
+@derive(Copy, Eq, Show) pub struct Weft { pub from: u64, pub m: (u64, u64), pub a: (u64, u64), pub b: (u64, u64) }
+
+/// More different lines than this and two files are too far apart to lay next to each other.
+const APART_MOST: i64 = 1_500
+
+/// Which line of `a` is which of `b`, with the fewest lines added and taken out (Myers' algorithm).
+pub fn line_pairs(a: Vec<str>, b: Vec<str>) -> Option<Vec<(u64, u64)>> {
+    let head: u64 = 0
+    while head < a.len() && head < b.len() && a[head] == b[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < a.len() - head && tail < b.len() - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    // Numbers compare faster than lines.
+    let ids: Map<str, u64> = Map.new()
+    let (x, y): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in head..a.len() - tail { let next = ids.len(); let id = ids.get(a[i]) ?? next; if id == next { ids.insert(a[i].clone(), id) }; x.push(id) }
+    for i in head..b.len() - tail { let next = ids.len(); let id = ids.get(b[i]) ?? next; if id == next { ids.insert(b[i].clone(), id) }; y.push(id) }
+    let (n, m) = (x.len().to_i64(), y.len().to_i64())
+    let most = std.num.min(n + m, APART_MOST)
+    // How far each diagonal gets with `d` differences. `far[k + mid]` is for diagonal `k`.
+    let mid = most + 1
+    let far: Vec<i64> = Vec.filled((most * 2 + 3).to_u64(), 0i64)
+    let trail: Vec<Vec<i64>> = []
+    let found = false
+    let d: i64 = 0
+    while d <= most && !found {
+        let k = -d
+        while k <= d {
+            let at = if k == -d || (k != d && far[(mid + k - 1).to_u64()] < far[(mid + k + 1).to_u64()]) { far[(mid + k + 1).to_u64()] } else { far[(mid + k - 1).to_u64()] + 1 }
+            while at < n && at - k < m && at - k >= 0 && x[at.to_u64()] == y[(at - k).to_u64()] { at += 1 }
+            far[(mid + k).to_u64()] = at
+            if at >= n && at - k >= m { found = true; break }
+            k += 2
+        }
+        trail.push([far[(mid + i).to_u64()] for i in -d..d + 1])
+        d += 1
+    }
+    if !found { return .None }
+    let back: Vec<(u64, u64)> = []
+    let (i, j) = (n, m)
+    let e = trail.len().to_i64() - 1
+    while e > 0 {
+        let k = i - j
+        let was = trail[(e - 1).to_u64()]
+        let mid2 = e - 1
+        let down = k == -e || (k != e && was[(mid2 + k - 1).to_u64()] < was[(mid2 + k + 1).to_u64()])
+        let k0 = if down { k + 1 } else { k - 1 }
+        let i0 = was[(mid2 + k0).to_u64()]
+        let j0 = i0 - k0
+        while i > i0 && j > j0 { i -= 1; j -= 1; back.push((i.to_u64(), j.to_u64())) }
+        i = i0
+        j = j0
+        e -= 1
+    }
+    while i > 0 && j > 0 { i -= 1; j -= 1; back.push((i.to_u64(), j.to_u64())) }
+    let out: Vec<(u64, u64)> = [(q, q) for q in 0..head]
+    for r in 0..back.len() { let p = back[back.len() - 1 - r]; out.push((p.0 + head, p.1 + head)) }
+    for t in 0..tail { out.push((a.len() - tail + t, b.len() - tail + t)) }
+    .Some(move out)
+}
+
+/// Where each piece is in the file of one side, or `.None` if it isn't what the conflicts say.
+priv fn lie_of(pieces: Vec<Vec<str>>, clash: Vec<bool>, whole: Vec<str>) -> Option<(Vec<(u64, u64)>, Vec<Option<u64>>)> {
+    let all: Vec<str> = []
+    for p in pieces { for l in p { all.push(l.clone()) } }
+    let .Some(pairs) = line_pairs(whole, all) else { return .None }
+    let to: Vec<Option<u64>> = [Option<u64>.None for _l in all]
+    for p in pairs { to[p.1] = .Some(p.0) }
+    let out: Vec<(u64, u64)> = []
+    // `done` is the first line of the side that isn't part of a piece yet, and `last` is right after its last pair.
+    let (m, done): (u64, u64) = (0, 0)
+    for i in 0..pieces.len() {
+        let n = pieces[i].len()
+        if clash[i] {
+            let start = if n > 0 { to[m] ?? return .None } else { done }
+            for j in 0..n { if to[m + j] != .Some(start + j) { return .None } }
+            // Lines before it that have no pair belong to the piece before.
+            if start > done { if out.is_empty() { return .None }; let w = out[out.len() - 1]; out[out.len() - 1] = (w.0, start) }
+            out.push((start, start + n))
+            done = start + n
+        } else {
+            let last = done
+            for j in 0..n { if to[m + j] is .Some(k) { last = k + 1 } }
+            out.push((done, last))
+            done = last
+        }
+        m += n
+    }
+    if done < whole.len() { if out.is_empty() || clash[clash.len() - 1] { return .None }; let w = out[out.len() - 1]; out[out.len() - 1] = (w.0, whole.len()) }
+    .Some((move out, move to))
+}
+
+priv fn alike(a: Vec<str>, x: (u64, u64), b: Vec<str>, y: (u64, u64)) -> bool {
+    if x.1 - x.0 != y.1 - y.0 { return false }
+    for i in 0..x.1 - x.0 { if a[x.0 + i] != b[y.0 + i] { return false } }
+    true
+}
+
+/// Lays both files along the merged one. For each piece, `left` and `right` have what it is on that side.
+pub fn weave(left: Vec<Vec<str>>, right: Vec<Vec<str>>, clash: Vec<bool>, a: Vec<str>, b: Vec<str>) -> Option<Vec<Vec<Weft>>> {
+    let .Some((pa, ta)) = lie_of(left, clash, a) else { return .None }
+    let .Some((pb, tb)) = lie_of(right, clash, b) else { return .None }
+    let out: Vec<Vec<Weft>> = []
+    let (ma, mb): (u64, u64) = (0, 0)
+    for i in 0..clash.len() {
+        let parts: Vec<Weft> = []
+        let n = left[i].len()
+        if clash[i] { parts.push(Weft { from: 0, m: (0, 0), a: pa[i], b: pb[i] }) } else {
+            let (m, x, y): (u64, u64, u64) = (0, pa[i].0, pb[i].0)
+            for j in 0..n + 1 {
+                let (k, l): (u64, u64) = if j == n { (pa[i].1, pb[i].1) } else {
+                    let .Some(k) = ta[ma + j] else { continue }
+                    let .Some(l) = tb[mb + j] else { continue }
+                    (k, l)
+                }
+                if j > m || k > x || l > y {
+                    let (in_a, in_b) = (alike(left[i], (m, j), a, (x, k)), alike(left[i], (m, j), b, (y, l)))
+                    parts.push(Weft { from: if in_a { 1 } else if in_b { 2 } else { 3 }, m: (m, j), a: (x, k), b: (y, l) })
+                }
+                if j == n { break }
+                let z = parts.len()
+                if z > 0 && parts[z - 1].from == 0 && parts[z - 1].m.1 == j { let w = parts[z - 1]; parts[z - 1] = Weft { from: 0, m: (w.m.0, j + 1), a: (w.a.0, k + 1), b: (w.b.0, l + 1) } } else { parts.push(Weft { from: 0, m: (j, j + 1), a: (k, k + 1), b: (l, l + 1) }) }
+                m = j + 1
+                x = k + 1
+                y = l + 1
+            }
+        }
+        out.push(move parts)
+        ma += n
+        mb += right[i].len()
+    }
+    .Some(move out)
+}

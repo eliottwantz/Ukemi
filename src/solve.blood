@@ -179,7 +179,7 @@ priv fn Solve.swap(mut v: Solve, step: Vec<Was>) -> Vec<Was> {
     was
 }
 /// Moves the keys to a conflict.
-priv fn Solve.go(mut v: Solve, file: u64, piece: u64) { let all = v.spots(); for i in 0..all.len() { if all[i] == (file, piece) { v.at = i } } }
+pub fn Solve.go(mut v: Solve, file: u64, piece: u64) { let all = v.spots(); for i in 0..all.len() { if all[i] == (file, piece) { v.at = i } } }
 
 /// Several choices that are one step to take back.
 priv fn State.choose_all(mut s: State, step: Vec<Was>) {
@@ -232,6 +232,8 @@ priv fn State.go_clash(mut s: State, i: u64) {
 
 /// Scrolls so that the conflict the keys are for starts at the top, right under its file.
 pub fn State.reveal_clash(mut s: State) {
+    if s.panes_stale() { s.resolve_rows() }
+    if s.panes is .Some(_) { s.center_clash(); return }
     let .Some(v) = s.solve else { return }
     let (top, head): (f32, f32) = (0.0, 0.0)
     for r in s.solve_rows {
@@ -361,7 +363,7 @@ pub fn State.write_own(mut s: State, file: u64, piece: u64) {
 /// Rows of text in the box for a result: as many as it has, if there's room.
 pub fn State.own_lines(s: State) -> u64 {
     let .Some(o) = s.own else { return 0 }
-    let most = std.num.max<u64>(((s.h - TOP_H - SOLVE_TOP_H - BAR_H - 48.0) * 0.5 / BOX_LINE).to_u64(), 5)
+    let most = std.num.max<u64>(((s.h - TOP_H - SOLVE_TOP_H - BAR_H - 48.0) * 0.45 / BOX_LINE).to_u64(), 5)
     std.num.clamp<u64>(o.text.rows(s.box_cols()).len() + 1, 5, most)
 }
 
@@ -406,6 +408,8 @@ pub fn State.keep_own(mut s: State) {
 
 /// Lays the panel's rows out again, at the same place.
 pub fn State.resolve_rows(mut s: State) {
+    if s.paned() { s.lay_panes(); return }
+    s.panes = .None
     let keep = s.solve_list.offset()
     let rows: Vec<Sow> = []
     let cols = s.code_cols()

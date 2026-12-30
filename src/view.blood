@@ -77,7 +77,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(.Char { ch: 'f' }, up, .Fetch)
             v.key(.Char { ch: 'p' }, up, .Push)
             if !s.typing { letters(s, mut v) }
-            v.row("sides", ui.Box { h: .Fill }) { mut v => log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_solve() { solve_side(s, mut v) } else { change_side(s, mut v) } }
+            v.row("sides", ui.Box { h: .Fill }) { mut v => if s.panes is .Some(p) && s.shows_solve() { merge_side(s, p, mut v); return }; log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_solve() { solve_side(s, mut v) } else { change_side(s, mut v) } }
             foot(s, mut v)
         }
     }
@@ -123,6 +123,9 @@ priv fn solve_keys(mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'w' }, none, .WriteHere)
     v.key(.Char { ch: 'o' }, none, .Bases)
     v.key(.Char { ch: 'n' }, none, .NextOpen)
+    v.key(.Char { ch: 'v' }, none, .Flat)
+    v.key(.Left, none, .TakeNth(0))
+    v.key(.Right, none, .TakeNth(1))
     for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }
     for k in [ui.KeyIn.Up, ui.KeyIn.Char { ch: 'k' }] { v.key(k, none, .Step { down: false }) }
     v.key(.Space, none, .Page { down: true })

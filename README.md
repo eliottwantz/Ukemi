@@ -16,7 +16,11 @@ touched it. The preview marks those changes and shows only what each one takes i
 The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
 the graph beside it.
 
-Resolve conflicts by what each side changed, not by comparing blocks of text. Where the sides changed different words,
+Resolve conflicts in three panes: one side, the result, and the other side, each a whole file with its line numbers.
+Ribbons join the lines that belong together, the words that changed are marked, and what `jj` merged by itself shows in
+blue. The panes scroll together, and a map beside them shows every conflict in the file.
+
+It goes by what each side changed since they parted, not by comparing blocks of text. Where the sides changed different words,
 Ukemi offers both in one, for a single conflict or for all of them. Otherwise take a side, several in the order you
 like, a whole file, or write the result: lines that can be settled already are. The result is shown right away, every
 choice can be taken back, and choices stay when the change is rewritten elsewhere. What you leave open stays in
@@ -55,6 +59,8 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `R` | Resolve the change's conflicts. These keys are for that panel only: |
 | `N`, `↑` `↓` | The next open conflict, the one before or after |
 | `1` `2` … | Take that side, after those you took already, or leave it out again |
+| `←` `→` | Take the left or the right side |
+| `V` | Three panes, or a list of the conflicts |
 | `C`, `W`, `0` | Combine both sides, write the result, reopen |
 | `O` | Show what the sides started from |
 | `⌘Z`, `⇧⌘Z` | Take a choice back, and do it again |
@@ -108,6 +114,8 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/cut.blood` | What's picked for a split, and the script that does it |
 | `src/merge.blood` | Combining two edits word by word, and what one side changed |
 | `src/mend.blood`, `src/solve.blood`, `src/solve_view.blood` | Reading and writing conflicts, what's chosen, and the panel |
+| `src/weave.blood` | Lining up both sides with the merged file, and whose change each line is |
+| `src/panes.blood`, `src/panes_view.blood` | The three panes: their rows, scrolling, ribbons and map |
 | `src/edit.blood`, `src/box_view.blood` | The text box for descriptions and results |
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
 | `src/times_view.blood` | The timeline |

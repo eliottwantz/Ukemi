@@ -6,7 +6,7 @@ priv const TAKEN_HEAD: u32 = 0x1A3D2D
 priv const SIDE_HEAD: u32 = 0x1C2027
 priv const AT: u32 = 0x1B2532
 
-priv fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+pub fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
     let st = ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(rgb(if on { 0x2A6B4C } else { 0x2B3038 })), hover_bg: .Some(rgb(if on { 0x327D59 } else { 0x343A44 })), color: .Some(rgb(TEXT)) }
     v.button_styled(key, label, v.style(st), move msg)
 }
@@ -127,9 +127,9 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: f32, mut v: ui.View<Msg>) {
 
 priv fn place_word(n: u64) -> str { match n { 1 => "1st", 2 => "2nd", 3 => "3rd", _ => "${n}th" } }
 /// `jj`'s words for a side, in plainer ones where there are any.
-priv fn role_said(role: str) -> str { match role { "rebase destination" => "what it was moved onto", "rebased revision" => "what was moved", _ => role.clone() } }
+pub fn role_said(role: str) -> str { match role { "rebase destination" => "what it was moved onto", "rebased revision" => "what was moved", _ => role.clone() } }
 
-priv fn short(name: str) -> str { if name.len() <= 28 { name.clone() } else { "${name[0..name.floor_char_boundary(26)].trim()}…" } }
+pub fn short(name: str) -> str { if name.len() <= 28 { name.clone() } else { "${name[0..name.floor_char_boundary(26)].trim()}…" } }
 
 pub fn solve_side(s: State, mut v: ui.View<Msg>) {
     v.col("solve", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
@@ -138,7 +138,9 @@ pub fn solve_side(s: State, mut v: ui.View<Msg>) {
         v.col("top", ui.Box { h: .Fixed(SOLVE_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
                 let name: str = if s.picked() is .Some(c) { named(c) } else { "" }
-                clipped(mut v, "t", "Conflicts in $name", w, 16.0, ui.FACE_SEMIBOLD, TEXT)
+                clipped(mut v, "t", "Conflicts in $name", w - 110.0, 16.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                if s.flat { act_button(mut v, "flat", "Three panes", false, .Flat) }
             }
             v.row("s", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
                 if s.torn_below() is .Some(i) {
@@ -194,7 +196,7 @@ pub fn solving(s: State, mut v: ui.View<Msg>) {
         say(mut v, "n", "$n of $of resolved", 12.5, ui.FACE_SEMIBOLD, TEXT)
         if n > 0 && n < of { say(mut v, "y", "The rest stays in conflict", 12.0, ui.FACE_REGULAR, MUTED) }
         v.space()
-        if s.own is .None && s.w > 1150.0 { say(mut v, "keys", if n == of { "↩ previews" } else { "N next  ·  1 2 take  ·  C combine  ·  W write  ·  O original" }, 11.5, ui.FACE_REGULAR, FAINT) }
+        if s.own is .None && s.w > 1150.0 { say(mut v, "keys", if n == of { "↩ previews" } else { if s.panes is .Some(_) { "N next open  ·  ← → take  ·  C combine  ·  W write  ·  V list" } else { "N next  ·  1 2 take  ·  C combine  ·  W write  ·  O original" } }, 11.5, ui.FACE_REGULAR, FAINT) }
         if s.own is .None && n < of { push(mut v, "next", "Next open", false, .NextOpen) }
         push(mut v, "no", "Cancel", false, .No)
         if n > 0 && s.own is .None { push(mut v, "try", "Preview", true, .SolveTry) }

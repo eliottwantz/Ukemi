@@ -80,6 +80,8 @@ pub enum Msg {
     /// Reads the conflicts of the change to solve them, or of another one after going there.
     Solve
     SolveAt(u64)
+    /// Takes a side after those that are taken, or leaves it out again.
+    TakeIn { file: u64, piece: u64, side: u64 }
     TakeSide { file: u64, piece: u64, side: u64, how: Take }
     TakeWhole { file: u64, side: u64 }
     /// Opens the box for the result of a conflict, or drops what was written.
@@ -97,6 +99,13 @@ pub enum Msg {
     MixAll
     WriteHere
     OpenHere
+    /// Shows the file in three panes, or all conflicts in a list.
+    Flat
+    /// Goes to a file, or to a place in the three panes: how far down, from 0 to 1.
+    SolveFile(u64)
+    PaneJump(f32)
+    /// The conflict the keys are for.
+    Focus { file: u64, piece: u64 }
     /// Shows what the sides started from, or the sides of a conflict that's solved.
     Bases
     Wide { file: u64, piece: u64 }
@@ -284,6 +293,9 @@ pub struct State {
     /// The conflicts you're solving, and the box for one of them.
     pub solve: Option<Solve> = .None
     pub own: Option<Own> = .None
+    /// The file that is shown in three panes, and whether you want a list instead.
+    pub panes: Option<Panes> = .None
+    pub flat: bool = false
     /// The change was rewritten, so its conflicts are being read again.
     pub reread: bool = false
     pub solve_rows: Vec<Sow> = []
@@ -649,6 +661,7 @@ priv fn State.end_solve(mut s: State) {
     if s.own is .Some(_) { s.typing = false }
     s.own = .None
     s.reread = false
+    s.panes = .None
     s.solve = .None
     s.solve_rows.clear()
 }
@@ -825,7 +838,7 @@ pub fn State.take(mut s: State, move a: Answer) {
                 s.solve = .Some(move next)
             }
             s.refit()
-            if !again { let _ = s.solve_list.scroll_to(0) }
+            if !again { let _ = s.solve_list.scroll_to(0); if s.panes is .Some(_) { s.center_clash() } }
             s.next()
         }
         .Plan { lines, why, on } => {
@@ -891,7 +904,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .GoHere => for i in 0..s.log.changes.len() { if s.log.changes[i].here { s.pick(i); return } }
         .WheelLog(dy) => { let _ = s.list.scroll_by(dy) }
         .WheelDiff(dy) => { let _ = s.diff_list.scroll_by(dy) }
-        .Page { down } => if s.shows_solve() { let by = s.solve_h() - HEAD_H - CODE_H * 2.0; let _ = s.solve_list.scroll_by(if down { by } else { -by }) } else if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else { let by = s.diff_h() - HEAD_H - CODE_H * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
+        .Page { down } => if s.panes is .Some(p) && s.shows_solve() { let by = s.panes_h() - CODE_H * 3.0; let to = p.at + (if down { by } else { -by }); s.scroll_panes(to) } else if s.shows_solve() { let by = s.solve_h() - HEAD_H - CODE_H * 2.0; let _ = s.solve_list.scroll_by(if down { by } else { -by }) } else if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else { let by = s.diff_h() - HEAD_H - CODE_H * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
         .Jump(file) => {
             let top: f32 = 0.0
             for i in 0..s.rows.len() {
@@ -1049,9 +1062,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.run(.Torn { id: move id }, .Planning, "Reading the conflicts…")
         }
         .SolveAt(i) => { s.pick(i); update(mut s, .Solve, mut cmds) }
+        .TakeIn { file, piece, side } => { s.focus_clash(file, piece); s.take_nth(if side == 0 { 0 } else { 1 }) }
         .TakeSide { file, piece, side, how } => s.take_side(file, piece, side, how)
         .TakeWhole { file, side } => s.take_whole(file, side)
-        .WriteOwn { file, piece } => { s.write_own(file, piece); if s.own is .Some(_) { cmds.focus(own_id()) } }
+        .WriteOwn { file, piece } => { s.write_own(file, piece); if s.own is .Some(_) { cmds.focus(s.own_id()) } }
         .DropOwn { file, piece } => s.choose(file, piece, .Open)
         .WheelOwn(dy) => s.wheel_own(dy)
         .NextOpen => s.next_open()
@@ -1066,7 +1080,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Runs(file) => s.flip_runs(file)
         .SolveBack => s.rechoose(true)
         .SolveAgain => s.rechoose(false)
-        .WheelSolve(dy) => { let _ = s.solve_list.scroll_by(dy) }
+        .WheelSolve(dy) => if s.panes is .Some(p) { let to = p.at + dy; s.scroll_panes(to) } else { let _ = s.solve_list.scroll_by(dy) }
+        .PaneJump(y) => if s.panes is .Some(p) { let to = p.total * y - s.panes_h() * 0.5; s.scroll_panes(to) }
+        .Flat => { s.flat = !s.flat; s.resolve_rows(); s.reveal_clash() }
+        .SolveFile(i) => s.go_file(i)
+        .Focus { file, piece } => s.focus_clash(file, piece)
         .SolveTry => {
             if !s.shows_solve() || !s.idle() || s.own is .Some(_) { return }
             let mend: Mend = if s.solve is .Some(v) { v.mend() } else { return }

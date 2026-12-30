@@ -8,6 +8,8 @@ namespace ukemi
 pub struct Side {
     /// The change it's from, and what that has to do with it: "rebase destination".
     pub name: str
+    /// Its commit, as far as `jj` says.
+    pub id: str = ""
     pub role: str = ""
     pub base: bool = false
     /// The file was deleted on this side.
@@ -33,6 +35,9 @@ pub struct Torn {
     pub plain: bool = true
     /// For each piece, both sides in one, if they changed different words.
     pub mixes: Vec<Option<str>> = []
+    /// The whole files of the two sides, and how they lie along each piece. Empty if that isn't known.
+    pub wholes: Vec<Vec<Line>> = []
+    pub parts: Vec<Vec<Weft>> = []
     /// Whether it's to be executable, if that's in conflict too.
     pub runs: Option<bool> = .None
     /// Why there's nothing to choose.
@@ -79,6 +84,8 @@ priv fn mark_len(b: Vec<u8>) -> u64 {
 
 const NO_END: str = " (no terminating newline)"
 
+priv fn is_hex(s: str) -> bool { for i in 0..s.len() { let c = s.byte(i); if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }; s.len() >= 4 }
+
 /// What a marker says about its side: `abcd 1234 "Title" (rebase destination)`.
 priv fn side_of(said: str) -> Side {
     let t = said.trim()
@@ -90,7 +97,11 @@ priv fn side_of(said: str) -> Side {
     }
     let first: Option<u64> = .None
     for i in 0..t.len() { if t.byte(i) == '"' { first = .Some(i); break } }
-    if first is .Some(i) { if t.ends_with("\"") && i + 1 < t.len() - 1 { return Side { name: t[i + 1..t.len() - 1].clone(), role: move role } } }
+    if first is .Some(i) { if t.ends_with("\"") && i + 1 < t.len() - 1 { 
+        let words = t[0..i].trim().split(" ")
+        let id = words[words.len() - 1].clone()
+        return Side { name: t[i + 1..t.len() - 1].clone(), id: if is_hex(id) { id } else { "" }, role: move role }
+    } }
     Side { name: move t, role: move role }
 }
 
@@ -211,6 +222,9 @@ priv fn show_sides(mut sides: Vec<Side>, lang: str) {
         if sides[i].base { continue }
         let o = if i > 0 && sides[i - 1].base { i - 1 } else { k }
         let edits = changed_lines(if o == k { first } else { sides[o].lines }, sides[i].lines)
+        // The same marks for when it's shown without what it took out.
+        let mine: Vec<Line> = [l.clone() for l in edits if !(l.kind is .Delete)]
+        if mine.len() == sides[i].lines.len() { sides[i].lines = move mine }
         sides[i].edits = move edits
     }
 }
@@ -281,6 +295,75 @@ pub fn Torn.solved(t: Torn, choices: Vec<Choice>) -> Option<Vec<u8>> {
 @derive(std.Json) struct TornPath { path: str }
 const STYLE: str = "--config=ui.conflict-marker-style=\"snapshot\""
 
+/// Files that are read in full on both sides too, which takes two more runs of `jj` for each.
+const WHOLE_MOST: u64 = 60
+
+/// Whether it has two sides everywhere, with what they started from between them.
+pub fn Torn.is_twofold(t: Torn) -> bool {
+    if !t.plain || !t.note.is_empty() || t.pieces.is_empty() { return false }
+    for p in t.pieces { if p is .Clash { sides, .. } { if sides.len() != 3 || sides[0].base || !sides[1].base || sides[2].base { return false } } }
+    true
+}
+
+/// Reads the files of both sides, and lays them along the merged one. Without them only the conflicts are known.
+priv fn lay_wholes(jj: Jj, at: str, mut t: Torn) needs { std.sys.Process } {
+    if !t.is_twofold() { return }
+    let ids: Vec<str> = []
+    for p in t.pieces { if p is .Clash { sides, .. } { if ids.is_empty() { ids = [sides[0].id.clone(), sides[2].id.clone()] } else if ids[0] != sides[0].id || ids[1] != sides[2].id { return } } }
+    let texts: Vec<str> = []
+    for id in ids {
+        if id.is_empty() { return }
+        match move run_raw(jj, at, ["file", "show", "--revision=commit_id($id)", "--ignore-working-copy", "root-file:${quoted(t.path)}"]) {
+            .Ok(b) => { if b.contains(0) { return }; texts.push(text_of(b)) }
+            .Err(_) => return
+        }
+    }
+    lay_texts(mut t, texts[0], texts[1])
+}
+pub fn lay_texts(mut t: Torn, a: str, b: str) {
+    let (left, right): (Vec<Vec<str>>, Vec<Vec<str>>) = ([], [])
+    for p in t.pieces {
+        match p {
+            .Same { bytes, .. } => { let l = text_of(bytes).lines(); left.push(l.clone()); right.push(move l) }
+            .Clash { sides, .. } => { left.push(text_of(sides[0].bytes).lines()); right.push(text_of(sides[2].bytes).lines()) }
+        }
+    }
+    let .Some(parts) = weave(left, right, [p is .Clash { .. } for p in t.pieces], a.lines(), b.lines()) else { return }
+    let lang = lang_of(t.path)
+    t.parts = parts.clone()
+    let wholes: Vec<Vec<Line>> = [lines_of(a, lang, .Context), lines_of(b, lang, .Context)]
+    // Marks on the words in what `jj` took by itself.
+    let out: Vec<Piece> = []
+    let was = std.mem.take(mut t.pieces)
+    let i: u64 = 0
+    for p in move was {
+        out.push(match move p {
+            .Same { bytes, lines } => {
+                let all = move lines
+                for w in parts[i] {
+                    if w.from == 0 { continue }
+                    let (own, other): (u64, u64) = if w.from == 2 { (1, 0) } else { (0, 1) }
+                    let (x, y) = if own == 0 { (w.a, w.b) } else { (w.b, w.a) }
+                    let edits = changed_lines([wholes[other][k].clone() for k in y.0..y.1], [all[k].clone() for k in w.m.0..w.m.1])
+                    let (m, o): (u64, u64) = (w.m.0, y.0)
+                    for l in edits {
+                        if l.kind is .Delete { wholes[other][o].marks = l.marks.clone(); o += 1; continue }
+                        if w.from != 3 { wholes[own][x.0 + m - w.m.0].marks = l.marks.clone() }
+                        all[m].marks = l.marks.clone()
+                        m += 1
+                        if l.kind is .Context { o += 1 }
+                    }
+                }
+                Piece.Same { bytes: move bytes, lines: move all }
+            }
+            other => move other
+        })
+        i += 1
+    }
+    t.pieces = move out
+    t.wholes = move wholes
+}
+
 /// Every file in conflict in a commit, or why they can't be read.
 pub fn run_torn(jj: Jj, at: str, id: str) -> Found needs { std.sys.Process } {
     let t = "self.conflicted_files().map(|f| json({\"path\" => stringify(f.path())}) ++ \"\\n\").join(\"\")"
@@ -314,6 +397,7 @@ pub fn run_torn(jj: Jj, at: str, id: str) -> Found needs { std.sys.Process } {
             f.runs = match run_jj(jj, at, ["file", "list", "--revision=$id", "--template=executable", "--ignore-working-copy", one]) { .Ok(r) => .Some(r.out.trim() == "true"), .Err(_) => .None }
         }
         if f.plain { show_torn(mut f) }
+        if f.plain && files.len() < WHOLE_MOST { lay_wholes(jj, at, mut f) }
         files.push(move f)
     }
     .Torn { id: id.clone(), files: move files, more }

@@ -1,0 +1,209 @@
+/// A file in conflict in three panes: the left side, the result, and the right side. They scroll together, each
+/// at its own pace, so that what belongs together is next to each other at the same height.
+namespace ukemi
+
+/// Where the text of a row comes from.
+@derive(Copy, Eq, Show) pub enum Cell {
+    /// The file of a side: 0 is the left one, 1 the right one.
+    Whole { side: u64, line: u64 }
+    Same { piece: u64, line: u64 }
+    Side { piece: u64, side: u64, line: u64 }
+    Made { piece: u64, line: u64 }
+    /// There's nothing here, in a conflict.
+    Hole { piece: u64 }
+    /// The box you write a result in.
+    Box { piece: u64 }
+}
+
+/// A row of a pane. `no` is its line number, or 0, and `top` says that it's the first of its block.
+pub struct Pow { pub cell: Cell, pub from: u64, pub to: u64, pub no: u64, pub block: u64, pub top: bool }
+
+/// What a block is: the same everywhere, taken by `jj` from a side (1 left, 2 right, 3 a bit of both), or a conflict.
+@derive(Copy, Eq, Show) pub enum Kin { Same, Auto(u64), Clash(u64) }
+
+/// Lines that belong together, and from where to where they are in each pane.
+pub struct Block { pub kin: Kin, pub y: Vec<(f32, f32)> }
+
+pub struct Panes {
+    pub file: u64
+    pub blocks: Vec<Block>
+    pub rows: Vec<Vec<Pow>>
+    /// Where each row starts, and at the end how high the pane is.
+    pub tops: Vec<Vec<f32>>
+    pub lists: Vec<ui.VList>
+    /// All blocks as high as they are in the highest pane, and how far that's scrolled.
+    pub total: f32 = 0.0
+    pub at: f32 = 0.0
+}
+
+/// Whether the conflict's file is shown in three panes.
+pub fn State.paned(s: State) -> bool {
+    if s.flat || s.w < 860.0 { return false }
+    let .Some(v) = s.solve else { return false }
+    if v.spot() is .Some(x) { v.files[x.0].is_twofold() } else { false }
+}
+/// Another file is shown than the one the keys are in.
+pub fn State.panes_stale(s: State) -> bool {
+    let .Some(p) = s.panes else { return s.paned() }
+    if !s.paned() { return true }
+    if s.clash() is .Some(x) { x.0 != p.file } else { true }
+}
+
+/// The row with the box for a result.
+pub fn Panes.box_row(p: Panes) -> u64 { for i in 0..p.rows[1].len() { if p.rows[1][i].cell is .Box { .. } { return i } }; 0 }
+
+/// Panes being laid out.
+priv struct Loom { rows: Vec<Vec<Pow>>, tops: Vec<Vec<f32>>, y: Vec<f32>, blocks: Vec<Block>, cols: u64, total: f32 }
+
+priv fn Loom.put(mut l: Loom, pane: u64, cell: Cell, text: str, no: u64, fresh: bool) {
+    // Most lines fit, and then there's nothing to work out.
+    let ends: Vec<(u64, u64)> = if text.len() <= l.cols { [(0u64, text.len())] } else { wrap_cols(text, 0, text.len(), l.cols) }
+    for i in 0..ends.len() { l.lay(pane, Pow { cell, from: ends[i].0, to: ends[i].1, no: if i == 0 { no } else { 0 }, block: l.blocks.len(), top: fresh && i == 0 }, CODE_H) }
+}
+priv fn Loom.lay(mut l: Loom, pane: u64, move r: Pow, h: f32) {
+    l.rows[pane].push(move r)
+    l.tops[pane].push(l.y[pane])
+    l.y[pane] += h
+}
+priv fn Loom.done(mut l: Loom, kin: Kin, from: Vec<f32>) {
+    let most: f32 = 0.0
+    for k in 0..3 { most = std.num.max<f32>(most, l.y[k] - from[k]) }
+    l.total += most
+    l.blocks.push(Block { kin, y: [(from[k], l.y[k]) for k in 0u64..3] })
+}
+
+/// Lays the panes out for the file that the keys are in, at the same place if it's the one that was shown.
+pub fn State.lay_panes(mut s: State) {
+    let .Some(v) = s.solve else { return }
+    let .Some(spot) = v.spot() else { return }
+    let f = spot.0
+    let t = v.files[f]
+    let l = Loom { rows: [[], [], []], tops: [[], [], []], y: [0.0, 0.0, 0.0], blocks: [], cols: std.num.max<u64>(((s.pane_w() - PANE_NUM_W - PANE_PAD - 4.0) / MONO_W).to_u64(), 12), total: 0.0 }
+    // The numbers of the lines that come next.
+    let (a, m, b): (u64, u64, u64) = (1, 1, 1)
+    let laid = t.parts.len() == t.pieces.len()
+    for i in 0..t.pieces.len() {
+        match t.pieces[i] {
+            .Same { lines, .. } => {
+                let parts: Vec<Weft> = if laid { t.parts[i].clone() } else { [Weft { from: 0, m: (0, lines.len()), a: (0, 0), b: (0, 0) }] }
+                for p in parts {
+                    let from = l.y.clone()
+                    if p.from == 0 {
+                        for j in p.m.0..p.m.1 {
+                            let first = j == p.m.0
+                            l.put(0, .Same { piece: i, line: j }, lines[j].text, a, first)
+                            l.put(1, .Same { piece: i, line: j }, lines[j].text, m, first)
+                            l.put(2, .Same { piece: i, line: j }, lines[j].text, b, first)
+                            a += 1
+                            m += 1
+                            b += 1
+                        }
+                        l.done(.Same, from)
+                        continue
+                    }
+                    for j in p.a.0..p.a.1 { l.put(0, .Whole { side: 0, line: j }, t.wholes[0][j].text, a, j == p.a.0); a += 1 }
+                    for j in p.m.0..p.m.1 { l.put(1, .Same { piece: i, line: j }, lines[j].text, m, j == p.m.0); m += 1 }
+                    for j in p.b.0..p.b.1 { l.put(2, .Whole { side: 1, line: j }, t.wholes[1][j].text, b, j == p.b.0); b += 1 }
+                    l.done(.Auto(p.from), from)
+                }
+            }
+            .Clash { sides, .. } => {
+                let from = l.y.clone()
+                for j in 0..sides[0].lines.len() { l.put(0, .Side { piece: i, side: 0, line: j }, sides[0].lines[j].text, a, j == 0); a += 1 }
+                for j in 0..sides[2].lines.len() { l.put(2, .Side { piece: i, side: 2, line: j }, sides[2].lines[j].text, b, j == 0); b += 1 }
+                let writes = if s.own is .Some(o) { o.file == f && o.piece == i } else { false }
+                if writes { l.lay(1, Pow { cell: .Box { piece: i }, from: 0, to: 0, no: 0, block: l.blocks.len(), top: true }, OWN_ROW_H + s.own_lines().to_f32() * BOX_LINE + BOX_PAD * 2.0 + 8.0) } else {
+                    let y = l.y[1]
+                    match v.choices[f][i] {
+                        // Until you choose, it's what both started from.
+                        .Open => for j in 0..sides[1].lines.len() { l.put(1, .Side { piece: i, side: 1, line: j }, sides[1].lines[j].text, 0, j == 0) }
+                        .Sides(w) => for k in w { for j in 0..sides[k].lines.len() { l.put(1, .Side { piece: i, side: k, line: j }, sides[k].lines[j].text, m, l.y[1] == y); m += 1 } }
+                        .Own { lines, .. } | .Mixed { lines, .. } => for j in 0..lines.len() { l.put(1, .Made { piece: i, line: j }, lines[j].text, m, j == 0); m += 1 }
+                    }
+                    // Its buttons need a row.
+                    if l.y[1] == y { l.lay(1, Pow { cell: .Hole { piece: i }, from: 0, to: 0, no: 0, block: l.blocks.len(), top: true }, CODE_H) }
+                }
+                l.done(.Clash(i), from)
+            }
+        }
+    }
+    let Loom { rows, tops, y, blocks, total, .. } = move l
+    let h = s.panes_h()
+    let lists: Vec<ui.VList> = []
+    let all = move tops
+    for k in 0..3 {
+        all[k].push(y[k])
+        lists.push(ui.VList.from(rows[k].len(), 0, [ui.engine.units(all[k][i + 1] - all[k][i]) for i in 0..rows[k].len()], Vec.filled(rows[k].len(), false), h, CODE_H * 4.0))
+    }
+    let was: Option<f32> = if s.panes is .Some(p) { if p.file == f { .Some(p.at) } else { .None } } else { .None }
+    s.panes = .Some(Panes { file: f, blocks: move blocks, rows: move rows, tops: move all, lists: move lists, total })
+    if was is .Some(at) { s.scroll_panes(at) } else { s.center_clash() }
+}
+
+/// Where a pane is when all panes together are at `y`.
+priv fn Panes.map(p: Panes, pane: u64, y: f32) -> f32 {
+    let top: f32 = 0.0
+    for b in p.blocks {
+        let h: f32 = 0.0
+        for k in 0..3 { h = std.num.max<f32>(h, b.y[k].1 - b.y[k].0) }
+        if y < top + h { return b.y[pane].0 + (b.y[pane].1 - b.y[pane].0) * (y - top) / h }
+        top += h
+    }
+    p.tops[pane][p.tops[pane].len() - 1]
+}
+
+/// Scrolls all panes. What's level in them is at the top of the window when it's at the start, at the bottom when
+/// it's at the end, and in between in between, so that every line of every pane comes by.
+pub fn State.scroll_panes(mut s: State, to: f32) {
+    let h = s.panes_h()
+    let .Some(p) = std.mem.take(mut s.panes) else { return }
+    let next = move p
+    let far = std.num.max<f32>(next.total - h, 0.0)
+    next.at = std.num.clamp<f32>(to, 0.0, far)
+    let level = if far > 0.0 { h * next.at / far } else { 0.0 }
+    for k in 0u64..3 {
+        let y = next.map(k, next.at + level) - level
+        let _ = next.lists[k].scroll_to(ui.engine.units(std.num.max<f32>(y, 0.0)))
+    }
+    s.panes = .Some(move next)
+}
+
+/// Scrolls to the conflict that the keys are for.
+pub fn State.center_clash(mut s: State) {
+    let .Some(p) = s.panes else { return }
+    let .Some(x) = s.clash() else { return }
+    let h = s.panes_h()
+    let top: f32 = 0.0
+    for b in p.blocks {
+        let tall: f32 = 0.0
+        for k in 0..3 { tall = std.num.max<f32>(tall, b.y[k].1 - b.y[k].0) }
+        if b.kin == Kin.Clash(x.1) {
+            // Of one that's higher than the window, the start.
+            let y = top + std.num.min<f32>(tall, h * 0.6) / 2.0
+            // Two lines above it stay in sight, if there are any.
+            s.scroll_panes(if p.total > h { std.num.min<f32>(y * (p.total - h) / p.total, std.num.max<f32>(top - CODE_H * 2.0, 0.0)) } else { 0.0 })
+            return
+        }
+        top += tall
+    }
+}
+
+/// The conflict you click is the one the keys are for.
+pub fn State.focus_clash(mut s: State, file: u64, piece: u64) {
+    let .Some(v) = std.mem.take(mut s.solve) else { return }
+    let next = move v
+    next.go(file, piece)
+    s.solve = .Some(move next)
+}
+/// Goes to a file: to its first open conflict, or else its first one.
+pub fn State.go_file(mut s: State, file: u64) {
+    let to: Option<(u64, u64)> = .None
+    if s.own is .Some(_) { return }
+    if s.solve is .Some(v) {
+        for x in v.spots() { if x.0 == file && to is .None { to = .Some(x) } }
+        for x in v.spots() { if x.0 == file && v.is_open(x.0, x.1) { to = .Some(x); break } }
+    }
+    let .Some(x) = to else { return }
+    s.focus_clash(x.0, x.1)
+    s.reveal_clash()
+}

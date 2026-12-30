@@ -1,0 +1,33 @@
+/// Laying files next to each other.
+namespace ukemi
+
+/// Every pair is of equal lines, in order, and as many as the longest there can be.
+test "pairs of lines are as many as possible" {
+    let seed: u64 = 7
+    for _round in 0..300 {
+        let (a, b): (Vec<str>, Vec<str>) = ([], [])
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        for _i in 0..(seed / 65536) % 14 { seed = (seed * 1103515245 + 12345) % 2147483648; a.push("${(seed / 65536) % 4}") }
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        for _i in 0..(seed / 65536) % 14 { seed = (seed * 1103515245 + 12345) % 2147483648; b.push("${(seed / 65536) % 4}") }
+        let got = line_pairs(a, b) ?? []
+        let (x, y): (u64, u64) = (0, 0)
+        for p in got { assert a[p.0] == b[p.1] && p.0 >= x && p.1 >= y; x = p.0 + 1; y = p.1 + 1 }
+        let w = b.len() + 1
+        let best: Vec<u64> = Vec.filled((a.len() + 1) * w, 0u64)
+        for i in 0..a.len() { for j in 0..b.len() { best[(i + 1) * w + j + 1] = if a[i] == b[j] { best[i * w + j] + 1 } else { std.num.max(best[i * w + j + 1], best[(i + 1) * w + j]) } } }
+        assert got.len() == best[a.len() * w + b.len()]
+    }
+}
+
+test "what jj took from one side by itself is told apart from what's the same" {
+    // The left side changed `b` and the right one took `d` out and added `z`.
+    let left: Vec<Vec<str>> = [["a", "B", "c", "e", "z"], ["L"], ["f"]]
+    let right: Vec<Vec<str>> = [["a", "B", "c", "e", "z"], ["R", "R2"], ["f"]]
+    let got = weave(left, right, [false, true, false], ["a", "B", "c", "d", "e", "L", "f"], ["a", "b", "c", "e", "z", "R", "R2", "f"]) ?? []
+    assert got.len() == 3
+    std.test.assert_eq("whose", std.text.join([std.text.join(["${p.from}:${p.m.0}-${p.m.1}" for p in g], " ") for g in got], " | "), "0:0-1 1:1-2 0:2-3 2:3-3 0:3-4 2:4-5 | 0:0-0 | 0:0-1")
+    assert got[0][3].a == (3u64, 4u64) && got[0][3].b == (3u64, 3u64) && got[1][0].a == (5u64, 6u64) && got[1][0].b == (5u64, 7u64) && got[2][0].b == (7u64, 8u64)
+    // A side whose file isn't what the conflict says isn't laid out.
+    assert weave(left, right, [false, true, false], ["a", "B"], ["a", "b", "c", "e", "z", "R", "R2", "f"]) is .None
+}

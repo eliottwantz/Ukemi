@@ -869,3 +869,74 @@ test "the keys go through the conflicts, take sides, combine them and take that 
     show(mut w, s)
     if s.solve is .Some(v) { assert v.mend().files[0].runs == .Some(true) } else { assert false }
 }
+
+/// The text of a pane's rows, with whose each block is.
+priv fn told_pane(s: State, k: u64) -> str {
+    let out: str = ""
+    let .Some(p) = s.panes else { return "none" }
+    let .Some(t) = s.solve else { return "none" }
+    for r in p.rows[k] {
+        out.push(match p.blocks[r.block].kin { .Same => "=", .Auto(from) => "$from", .Clash(_) => "!" })
+        if r.no > 0 { out.push("${r.no}") }
+        if cell_line(t, p.file, r.cell) is .Some(l) { out.push(" ${l.text[r.from..r.to]}") }
+        out.push("|")
+    }
+    out
+}
+
+test "three panes show both files and the result, and scroll so that a conflict is level in all of them" {
+    let l = log([("1", "a"), ("2", "b")])
+    l.changes[0].torn = true
+    let s = State {}
+    go(mut s, .Open("/r"))
+    let j0 = job(mut s)
+    s.take(Answer { seq: j0.seq, got: .Log(move l) })
+    s.outbox.clear()
+    s.diffing = ""
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    go(mut s, .Solve)
+    let j = job(mut s)
+    let clash = "<<<<<<< conflict 1 of 1\n+++++++ x 1 \"Left\"\nL1\nL2\n------- y 2 \"Base\"\nB\n+++++++ z 3 \"Right\"\nR\n>>>>>>> conflict 1 of 1 ends\n"
+    let many = std.text.join(["line $i" for i in 0..200], "\n")
+    let f = Torn { path: "a.txt", pieces: read_torn(std.bytes.of_str("top\nA\n$clash$many\n")) }
+    show_torn(mut f)
+    // `A` is what the left side made of `a`, and the right side took a line out that the left one still has.
+    lay_texts(mut f, "top\nA\nL1\nL2\nline 0\nold\n${many[7..]}\n", "top\na\nR\n$many\n")
+    assert f.parts.len() == 3
+    s.take(Answer { seq: j.seq, got: .Torn { id: "a", files: [move f], more: 0 } })
+    s.outbox.clear()
+    s.diffing = ""
+    assert s.paned() && s.panes is .Some(_)
+    assert told_pane(s, 0).starts_with("=1 top|12 A|!3 L1|!4 L2|=5 line 0|26 old|=7 line 1|")
+    assert told_pane(s, 1).starts_with("=1 top|12 A|! B|=3 line 0|=4 line 1|")
+    assert told_pane(s, 2).starts_with("=1 top|12 a|!3 R|=4 line 0|=5 line 1|")
+    show(mut w, s)
+    // The arrows take sides, in the order you press them.
+    w.input_with(mut s, .Key { key: .Right }, draw, on)
+    w.input_with(mut s, .Key { key: .Left }, draw, on)
+    assert told_pane(s, 1).starts_with("=1 top|12 A|!3 R|!4 L1|!5 L2|=6 line 0|") && solved(s) == (1, 1)
+    show(mut w, s)
+    // Every line comes by: at the end, all three panes are.
+    go(mut s, .WheelSolve(1.0e6))
+    if s.panes is .Some(p) { for k in 0u64..3 { let end = p.tops[k][p.rows[k].len()]; assert std.f32.abs(ui.engine.points(p.lists[k].offset()) + s.panes_h() - end) < 1.0 } } else { assert false }
+    show(mut w, s)
+    go(mut s, .PaneJump(0.0))
+    if s.panes is .Some(p) { assert p.at == 0.0 } else { assert false }
+    go(mut s, .NextOpen)
+    // The box is in the middle pane, and its caret is known to macOS.
+    go(mut s, .WriteHere)
+    show(mut w, s)
+    assert s.writes_own() && s.caret() is .Some(c) && c.0 > s.pane_w() && c.0 < s.pane_w() * 2.0 + GUT_W
+    go(mut s, .Write(.Insert("\nmine")))
+    go(mut s, .SaveText)
+    assert told_pane(s, 1).contains("!6 mine|=7 line 0|")
+    show(mut w, s)
+    // A list is one key away, and so is the way back.
+    w.input_with(mut s, .Key { key: .Char { ch: 'v' } }, draw, on)
+    assert s.panes is .None && !s.solve_rows.is_empty()
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'v' } }, draw, on)
+    assert s.panes is .Some(_) && solved(s) == (1, 1)
+}

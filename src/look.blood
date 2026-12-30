@@ -130,11 +130,27 @@ pub fn State.strip_h(s: State) -> f32 {
 /// Everything below the two sides.
 pub fn State.foot_h(s: State) -> f32 { BAR_H + s.strip_h() }
 
+/// The three panes: what's above them, what's between them, their line numbers, and the map of the file.
+pub const MERGE_TOP_H: f32 = 106.0
+pub const GUT_W: f32 = 54.0
+pub const PANE_NUM_W: f32 = 42.0
+pub const PANE_PAD: f32 = 10.0
+pub const MAP_W: f32 = 16.0
+pub const OWN_ROW_H: f32 = 32.0
+pub fn State.pane_w(s: State) -> f32 { (s.w - GUT_W * 2.0 - MAP_W) / 3.0 }
+pub fn State.panes_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - MERGE_TOP_H - s.foot_h(), 40.0) }
+
 /// Columns of text in the description's box.
-pub fn State.box_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - 36.0 - BOX_PAD * 2.0 - 4.0) / MONO_W).to_u64(), 20) }
+pub fn State.box_cols(s: State) -> u64 {
+    if s.panes is .Some(_) && s.writes_own() { return std.num.max<u64>(((s.pane_w() - PANE_PAD * 2.0 - BOX_PAD * 2.0 - 4.0) / MONO_W).to_u64(), 20) }
+    std.num.max<u64>(((s.diff_w() - 36.0 - BOX_PAD * 2.0 - 4.0) / MONO_W).to_u64(), 20) }
 pub fn box_id() -> ui.Id { ui.key("root").child("page").child("sides").child("change").child("about").child("box") }
 
-pub fn own_id() -> ui.Id { ui.key("root").child("page").child("sides").child("solve").child("own").child("box") }
+/// Where the box for a result is: above the list, or in the middle pane.
+pub fn State.own_id(s: State) -> ui.Id {
+    if s.panes is .Some(p) { return ui.key("root").child("page").child("sides").child("merge").child("panes").child("mid").child("list").index(p.box_row()).child("box") }
+    ui.key("root").child("page").child("sides").child("solve").child("own").child("box")
+}
 pub fn mark_field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("marks").child("top").child("f").child("name") }
 pub fn field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("log").child("filter").child("revset") }
 

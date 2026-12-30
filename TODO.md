@@ -15,7 +15,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] The note when the change you're splitting was rewritten elsewhere
 
 - [ ] Resolving conflicts with more than two sides, or in files with Windows line ends
-- [ ] The keys for conflicts, and ⌘↩ in the box for a result
+- [ ] The keys for conflicts, `←` `→` and `V` among them, and ⌘↩ in the box for a result
+- [ ] The three panes giving way to the list in a narrow window
 
 ## Never tried
 
@@ -38,6 +39,9 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 
 - A drag doesn't scroll the graph, so both changes must be in sight.
 - The timeline lists the last 1000 operations, and shows a moment only if your revset worked then.
+- The three panes need a text conflict with two sides and a window at least 860 points wide. Anything else gets the list.
+- Whole sides are read for the first 60 files in conflict. The panes of the others show no lines `jj` merged by itself.
+- In the panes, only the conflicts can be written to, not the lines between them.
 - Conflicts between links or folders have to be resolved in a terminal.
 - When only whether a file is executable is in conflict, that has to be settled with `jj file chmod`.
 - Edits that touch each other aren't combined, and neither are texts of which a side kept less than half.
