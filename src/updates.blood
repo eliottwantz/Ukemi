@@ -6,7 +6,7 @@ namespace ukemi
 pub const VERSION: str = "0.1.0"
 pub const PROJECT: str = "eliottwantz/Ukemi"
 /// The public half of the key that updates are signed with: `assets/update-key.pub`.
-pub const UPDATE_KEY: str = ""
+pub const UPDATE_KEY: str = "untrusted comment: minisign public key 1B7F317077D49A28\nRWQomtR3cDF/GyJn7EU+HN5hzcUYQDNthzkjjpApR9C3HeV1vyALiyEh\n"
 /// The Apple team that signs the app.
 pub const UPDATE_TEAM: str = "TU3N92HFXF"
 pub const BUNDLE_ID: str = "com.develiott.Ukemi"
