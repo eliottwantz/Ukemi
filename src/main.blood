@@ -128,6 +128,12 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         11 => .Some(([.Spaces(false), .GoHere, .Rifts(true)], "divergent"))
         12 => .Some(([.Settle(.Combine)], "settle"))
         13 => .Some(([.No, .Leave], "first"))
+        14 => .Some(([.LookForUpdate], "update-looks"))
+        15 => .Some(([.Updating(.Found { version: "9.0.0", notes: [updater.Note { version: "9.0.0", text: "- New" }], size: 10 })], "update-found"))
+        16 => .Some(([.PointClose(true), .ShowHint(1)], "update-hint"))
+        17 => .Some(([.PointClose(false), .Updating(.Getting { got: 6, all: 10 })], "update-gets"))
+        18 => .Some(([.Updating(.Ready { version: "9.0.0" })], "update-ready"))
+        19 => .Some(([.CantRestart("The new version didn't start, so this one is back in its place. Nothing of yours was changed.")], "update-fails"))
         _ => .None
     }
 }

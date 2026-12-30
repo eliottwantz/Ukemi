@@ -56,7 +56,11 @@ pub fn light_of(c: u32) -> u32 {
         RAISED => 0xE4E8ED
         HOVER => 0xF3F5F8
         PICKED => 0xD6E6F8
+        TOAST => 0xFFFFFF
         LINE => 0xDDE1E7
+        // The label of a button.
+        0x2D323B => 0xFFFFFF
+        0x474F5B => 0xC5CDD7
         TEXT => 0x1B2027
         MUTED => 0x505A66
         FAINT => 0x667080
