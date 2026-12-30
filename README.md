@@ -125,6 +125,8 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - Pushing one bookmark names it exactly, and tracks it if it's new. With several remotes you choose which one gets it first.
   A bookmark that was renamed or deleted stays on the
   remote until you push its deletion, so the list keeps it until then.
+- When a remote wants a password, a key has a passphrase or a server isn't known yet, `git` and `ssh` ask in a macOS
+  dialog. The answer goes straight to them. `core.askPass` or an `SSH_ASKPASS` of your own is used instead if you have one.
 - Fetch asks every remote, unless you set `git.fetch`. When one can't be reached, the others are fetched anyway.
 - A bookmark that moves backwards or sideways moves, and the bottom bar says so. `jj` 0.48 only warns too.
 - Restoring an earlier moment is `jj op restore --what=repo`: changes, bookmarks and your files go back, and what's known

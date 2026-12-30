@@ -1,0 +1,41 @@
+/// What's asked when a remote wants something, and what's said when it didn't get it.
+namespace ukemi
+
+test "questions of git and ssh are put in plain words, and secrets stay hidden" {
+    let host = asking("The authenticity of host 'github.com (140.82.114.3)' can't be established.\nED25519 key fingerprint is: SHA256:+DiY3wvv\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ", "")
+    assert host.reply == .Yes && host.text.contains("github.com (140.82.114.3)") && host.text.contains("ED25519 key is\nSHA256:+DiY3wvv\n")
+    let old = asking("The authenticity of host 'h (1.2.3.4)' can't be established.\nRSA key fingerprint is SHA256:abc.\nAre you sure?", "")
+    assert old.text.contains("RSA key is\nSHA256:abc\n")
+    let name = asking("Username for 'https://example.com': ", "")
+    assert name.reply == .Open && name.text.starts_with("example.com wants you to sign in.") && !name.text.contains("encrypted")
+    assert asking("Username for 'http://example.com': ", "").text.contains("isn't encrypted")
+    let pass = asking("Password for 'https://me@github.com': ", "")
+    assert pass.reply == .Hidden && pass.text.starts_with("Password for me on github.com:") && pass.text.contains("token")
+    assert !asking("Password for 'https://me@notgithub.com': ", "").text.contains("token")
+    std.test.assert_eq("key", asking("Enter passphrase for key '/Users/me/.ssh/id': ", "").text, "Passphrase for the SSH key /Users/me/.ssh/id:")
+    std.test.assert_eq("ssh", asking("me@example.com's password: ", "").text, "Password for me@example.com:")
+    assert asking("Enter PIN for ED25519-SK key /k: ", "").reply == .Hidden
+    assert asking("Allow use of key?", "confirm").reply == .Yes && asking("Confirm user presence", "none").reply == .Notice
+    // What's asked is an argument of its own, never part of the script.
+    let argv = asking_with(asking("\" & (do shell script \"x\") & \"", ""))
+    assert argv.len() == 7 && !argv[2].contains("shell script") && argv[5] == "hidden"
+}
+
+test "why signing in failed is said in plain words" {
+    std.test.assert_eq("no", sign_in_said("error: unable to read askpass response from '/x'\nfatal: could not read Username for 'http://127.0.0.1:8917': terminal prompts disabled\n"), "127.0.0.1:8917 needs you to sign in, and got no answer.")
+    std.test.assert_eq("wrong", reason("Error: Git process failed: External git program failed:\nfatal: Authentication failed for 'https://example.com/r.git/'\n"), "example.com didn't accept that name and password.")
+    assert sign_in_said("fatal: Authentication failed for 'https://github.com/a/b.git/'").contains("token")
+    let new = sign_in_said("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nThe fingerprint for the ED25519 key sent by the remote host is\nSHA256:abc.\nPlease contact your system administrator.\nHost key for example.com has changed and you have requested strict checking.\nHost key verification failed.\n")
+    assert new.contains("The key of example.com isn't the one") && new.contains("SHA256:abc\n") && new.contains("ssh-keygen -R example.com")
+    assert turned_down(sign_in_said("Host key verification failed.")) && !turned_down(new) && sign_in_said("fatal: unable to access").is_empty()
+}
+
+test "questions go through this program, unless you have your own" {
+    let jj = Jj { path: "jj", env: ["A=1"], tmp: "/tmp" }
+    jj.ask_through("/x/ukemi")
+    assert jj.env.contains("SSH_ASKPASS=/x/ukemi") && jj.env.contains("SSH_ASKPASS_REQUIRE=force") && jj.env.contains("UKEMI_ASKS=1")
+    assert jj.unasked().env.contains("SSH_ASKPASS=/usr/bin/false")
+    let own = Jj { path: "jj", env: ["SSH_ASKPASS=/mine"], tmp: "/tmp" }
+    own.ask_through("/x/ukemi")
+    assert own.env.len() == 1
+}

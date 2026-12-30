@@ -252,6 +252,8 @@ pub fn read_log(out: str) -> Vec<Change> fails { std.json.Bad } {
 
 /// What `jj` says went wrong, without its hints.
 pub fn reason(err: str) -> str {
+    let sign_in = sign_in_said(err)
+    if !sign_in.is_empty() { return move sign_in }
     let out: Vec<str> = []
     for l in err.lines() {
         let t = l.trim()
@@ -393,10 +395,13 @@ priv fn fetch(jj: Jj, at: str) -> Found needs { std.sys.Process } {
     if !(all is .Failed(_)) { return move all }
     let remotes = run_remotes(jj, at)
     if remotes.len() < 2 { return move all }
+    // After a no, the others are fetched without asking anything again.
+    let turned = if all is .Failed(e) { turned_down(e) } else { false }
+    let by = if turned { jj.unasked() } else { Jj { path: jj.path.clone(), env: jj.env.clone(), tmp: jj.tmp.clone() } }
     let good: Vec<str> = []
     let bad: Vec<str> = []
     for r in remotes {
-        match act(jj, at, ["git", "fetch", "--remote=${exact(r)}"], "") {
+        match act(by, at, ["git", "fetch", "--remote=${exact(r)}"], "") {
             .Failed(e) => bad.push("Couldn't fetch from $r: ${e.replace("\n", " ")}")
             _ => good.push(r.clone())
         }

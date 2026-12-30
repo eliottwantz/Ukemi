@@ -17,6 +17,17 @@ priv fn work(jj: ukemi.Jj, jobs: std.sync.Channel<ukemi.Job>, answers: std.sync.
     }
 }
 
+/// Shows the dialog that asks this. It writes the answer where `git` or `ssh` reads it, without it passing through here.
+priv fn ask(said: str) -> u8 needs { std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.argv_command(ukemi.asking_with(ukemi.asking(said, std.sys.Env.var("SSH_ASKPASS_PROMPT") ?? "")))
+    cmd.timeout_ns = 600_000_000_000
+    cmd.stdout = .Inherit
+    // Its only complaint is that you pressed Cancel.
+    cmd.stderr = .Null
+    let ok = try { std.sys.Process.run_status(cmd)?.status is .Code(0) } catch { std.sys.IoError { .. } => false }
+    if ok { 0 } else { 1 }
+}
+
 /// Asks which folder to open.
 priv fn choose() -> Option<str> needs { ui.desktop.Host } {
     let opts = ui.desktop.OpenFileOptions { title: .Some("Open a repository"), prompt: .Some("Open"), directory: .None, can_choose_files: false, can_choose_directories: true, allows_multiple: false, allowed_extensions: [] }
@@ -77,6 +88,8 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, ui.desktop.Host.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
+        // `git` or `ssh` has a question for you.
+        if std.sys.Env.var_non_empty(ukemi.ASKS) is .Some(_) && args.len() == 1 { return ask(args[0]) }
         let shots = if args.len() > 2 && args[0] == "--shots" { args[1].clone() } else { "" }
         let start: str = if !shots.is_empty() { args[2].clone() } else if args.len() > 0 { args[0].clone() } else { "" }
         let revset: str = if !shots.is_empty() && args.len() > 3 { args[3].clone() } else { "" }
@@ -86,6 +99,7 @@ pub fn main() -> u8 {
         let s = ukemi.State { now: now_s() }
         if !recent.is_empty() { s.recent = std.json.decode<Vec<str>>(std.sys.Fs.read_text(recent) ?? "[]") ?? [] }
         let jj = ukemi.Jj.at(ukemi.find_jj())
+        jj.ask_through(std.sys.Process.self_path() ?? "")
         let jobs = std.sync.Channel.unbounded<ukemi.Job>()
         let answers = std.sync.Channel.unbounded<ukemi.Answer>()
         scope {

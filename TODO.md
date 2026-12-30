@@ -14,11 +14,13 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 
 - [ ] VoiceOver. Only the accessibility tree and clicks sent through it were checked.
 - [ ] Choosing a valid repository in the Open panel. The panel opened, and a folder without one gave its error.
-- [ ] A remote that wants a password, or an SSH host that isn't known yet: there's no terminal to answer in
+- [ ] An SSH key with a passphrase, and a security key: their questions are tested only as text
 - [ ] More than three remotes that lack a bookmark, in a narrow window
 
 ## Known limits
 
+- A push asks a remote twice, for the preview and for the push itself. Without a keychain for `git` or an SSH agent, so do its questions.
+- After you say no to one remote's question, a fetch of several remotes doesn't ask anything for the others.
 - A preview takes as long as `jj` does: about 2 seconds with 200 changes to rewrite, and 40 with 5,800.
 - `jj` can't undo renaming a workspace. Going back in the timeline past that makes it lose track of the folder; the preview warns.
 - A drag doesn't scroll the graph, so both changes must be in sight.

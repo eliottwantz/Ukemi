@@ -1,0 +1,133 @@
+/// What `git` and `ssh` ask when a remote wants a password or isn't known yet, and what they say when that didn't work.
+///
+/// There's no terminal to answer in, so they run Ukemi's own program (as `SSH_ASKPASS`) with their question, and take
+/// what it writes for the answer. That one shows a dialog of macOS, so what you type goes straight to them: the window
+/// doesn't see it, and it's never in a file or in a command's arguments.
+namespace ukemi
+
+/// How to answer: with text in the open, text that's hidden, or a yes. A notice needs no answer.
+@derive(Copy, Eq, Show) pub enum Reply { Open, Hidden, Yes, Notice }
+pub struct Asking { pub text: str, pub reply: Reply, pub yes: str = "OK" }
+
+/// The text between the first two of these marks.
+priv fn within(s: str, from: str, to: str) -> str {
+    let a = s.find(from) ?? return ""
+    let start = a + from.len()
+    let b = s.find_from(to, start) ?? return ""
+    s[start..b].clone()
+}
+
+/// The user and the host in an address such as `https://me@example.com/team/repo`.
+priv fn who_where(url: str) -> (str, str) {
+    let from = if url.contains("://") { (url.find("://") ?? 0) + 3 } else { 0 }
+    let host = url[from..url.find_from("/", from) ?? url.len()].clone()
+    let at = host.find("@") ?? return ("", host.clone())
+    let user = host[0..at].clone()
+    let place = host[at + 1..].clone()
+    (move user, move place)
+}
+/// The fingerprint of a server's key. Some versions of `ssh` end it with a full stop.
+priv fn print_of(s: str) -> str {
+    let p = within(s, "SHA256:", "\n").trim()
+    if p.ends_with(".") { p[0..p.len() - 1].clone() } else { p.clone() }
+}
+priv fn is_github(host: str) -> bool { host == "github.com" || host.ends_with(".github.com") }
+
+/// The question in plain words. `kind` is what `ssh` gives in `SSH_ASKPASS_PROMPT`.
+pub fn asking(said: str, kind: str) -> Asking {
+    let t = said.trim()
+    if kind == "none" { return Asking { text: t.clone(), reply: .Notice } }
+    if t.contains("authenticity of host") {
+        let host = within(t, "'", "'")
+        let print = print_of(t)
+        let sort = within(t, "\n", " key fingerprint")
+        return Asking { text: "This Mac hasn't connected to $host before, so it can't tell whether it's really that server.\n\nIts $sort key is\nSHA256:$print\n\nOnly go on if that's the key it should have. This Mac then remembers it.", reply: .Yes, yes: "Trust and connect" }
+    }
+    let url = within(t, "for '", "'")
+    if !url.is_empty() && (t.starts_with("Username for ") || t.starts_with("Password for ")) {
+        let (user, host) = who_where(url)
+        let bare = url.starts_with("http://") && !host.starts_with("127.0.0.1") && !host.starts_with("localhost")
+        let more: str = if bare { "\n\nThis connection isn't encrypted, so others on the network can read what you enter." } else { "" }
+        if t.starts_with("Username ") { return Asking { text: "$host wants you to sign in.$more\n\nUsername:", reply: .Open } }
+        if is_github(host) { more.push("\n\nGitHub takes a personal access token here, and not your password.") }
+        return Asking { text: "Password for ${if user.is_empty() { "" } else { "$user on " }}$host:$more", reply: .Hidden }
+    }
+    if t.starts_with("Enter passphrase for ") {
+        let key = within(t, "'", "'")
+        if !key.is_empty() { return Asking { text: "Passphrase for the SSH key $key:", reply: .Hidden } }
+    }
+    if t.ends_with("'s password:") { return Asking { text: "Password for ${t[0..t.len() - "'s password:".len()]}:", reply: .Hidden } }
+    if kind == "confirm" { return Asking { text: t.clone(), reply: .Yes, yes: "Allow" } }
+    // Whatever else it is may be a secret.
+    Asking { text: t.clone(), reply: .Hidden }
+}
+
+/// Nobody waits for an answer forever: `jj` is stopped after ten minutes.
+priv const DIALOG: str = "on run argv
+set {what, how, goes} to argv
+if how is \"notice\" then
+display notification what with title \"Ukemi\"
+return
+end if
+activate
+if how is \"yes\" then
+display dialog what with title \"Ukemi\" buttons {\"Cancel\", goes} default button 1 cancel button 1 with icon caution giving up after 300
+if gave up of result then error number -128
+return \"yes\"
+end if
+if how is \"hidden\" then
+set got to display dialog what with title \"Ukemi\" default answer \"\" buttons {\"Cancel\", goes} default button 2 cancel button 1 giving up after 300 with hidden answer
+else
+set got to display dialog what with title \"Ukemi\" default answer \"\" buttons {\"Cancel\", goes} default button 2 cancel button 1 giving up after 300
+end if
+if gave up of got then error number -128
+return text returned of got
+end run"
+
+/// The program that shows the dialog and writes the answer. Cancel makes it fail, which `git` and `ssh` take for a no.
+pub fn asking_with(a: Asking) -> Vec<str> {
+    let how: str = match a.reply { .Open => "open", .Hidden => "hidden", .Yes => "yes", .Notice => "notice" }
+    ["/usr/bin/osascript", "-e", DIALOG.clone(), "--", a.text.clone(), move how, a.yes.clone()]
+}
+
+/// Has `git` and `ssh` ask through this program, unless you have one of your own. `git` tries `core.askPass` first.
+pub fn Jj.ask_through(mut jj: Jj, program: str) {
+    let forced = false
+    for e in jj.env { if e.starts_with("SSH_ASKPASS=") && e.len() > 12 { return }; if e.starts_with("SSH_ASKPASS_REQUIRE=") { forced = true } }
+    if program.is_empty() { return }
+    jj.env.push("SSH_ASKPASS=$program")
+    // Even when Ukemi was started from a terminal, that's not where you're looking.
+    if !forced { jj.env.push("SSH_ASKPASS_REQUIRE=force") }
+    jj.env.push("$ASKS=1")
+}
+pub const ASKS: str = "UKEMI_ASKS"
+
+/// The same `jj`, but every question gets a no.
+pub fn Jj.unasked(jj: Jj) -> Jj {
+    let env: Vec<str> = [if e.starts_with("SSH_ASKPASS=") { "SSH_ASKPASS=/usr/bin/false" } else { e.clone() } for e in jj.env]
+    Jj { path: jj.path.clone(), env: move env, tmp: jj.tmp.clone() }
+}
+
+/// Whether what went wrong may be that you said no. Asking the same again wouldn't be kind.
+pub fn turned_down(e: str) -> bool { e.contains("needs you to sign in") || e.contains("wasn't accepted") || e.contains("Permission denied (") }
+
+/// What `git` and `ssh` say about signing in, in plain words. Empty when it's about something else.
+pub fn sign_in_said(err: str) -> str {
+    if err.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        let host = within(err, "Host key for ", " has changed")
+        let print = print_of(err)
+        return "The key of $host isn't the one this Mac knows, so nothing was sent or fetched.\nEither its owner changed it, or someone sits in between. Its key is now SHA256:$print\nIf its owner confirms that, run “ssh-keygen -R $host” in a terminal. Ukemi then asks about the new key."
+    }
+    if err.contains("Host key verification failed") { return "The server's key wasn't accepted, so nothing was sent or fetched." }
+    let turned = within(err, "Authentication failed for '", "'")
+    if !turned.is_empty() {
+        let host = who_where(turned).1
+        let more = if is_github(host) { "\nGitHub takes a personal access token instead of your password. “gh auth login” in a terminal sets one up." } else { "" }
+        return "$host didn't accept that name and password.$more"
+    }
+    for w in ["Username", "Password"] {
+        let url = within(err, "could not read $w for '", "'")
+        if !url.is_empty() { return "${who_where(url).1} needs you to sign in, and got no answer." }
+    }
+    ""
+}
