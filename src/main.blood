@@ -66,7 +66,10 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         8 => .Some(([.Beside, .Ages(false), .WheelLog(2000.0), .WheelDiff(100000.0)], "ends"))
         9 => .Some(([.Filter], "filtered"))
         10 => .Some(([.Spaces(true)], "spaces"))
-        11 => .Some(([.Leave], "first"))
+        // Only a repository whose working copy is divergent has anything there.
+        11 => .Some(([.Spaces(false), .GoHere, .Rifts(true)], "divergent"))
+        12 => .Some(([.Settle(.Combine)], "settle"))
+        13 => .Some(([.No, .Leave], "first"))
         _ => .None
     }
 }

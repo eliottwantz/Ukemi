@@ -83,7 +83,7 @@ pub fn State.cut_trouble(s: State) -> str {
 /// Whether what's picked in the graph can be split.
 pub fn State.can_cut(s: State) -> bool {
     // What's shown must be the change itself.
-    if !s.can_write() || s.shows_ages() { return false }
+    if !s.can_write() || s.shows_ages() || s.shows_rifts() { return false }
     // The markers of a conflict aren't lines of the file.
     let ok = if s.picked() is .Some(c) { !c.torn && !c.empty } else { false }
     if s.diff() is .Some(d) { ok && !d.cut && s.draft() is .None } else { false }

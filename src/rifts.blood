@@ -1,0 +1,368 @@
+/// Divergent changes: one change with several versions that are all in the repository. Comparing them, and settling
+/// which one it is.
+namespace ukemi
+
+/// One of the versions, with everything it was before.
+pub struct Rift { pub c: Change, pub ages: Vec<Age> = [], pub above: u64 = 0 }
+
+@derive(Copy, Eq, Show) pub enum Settling {
+    /// This version stays, and what's on top of the others goes onto it.
+    Keep
+    /// The same, and it takes in what another one did since the two parted.
+    Combine
+    /// This version gets an ID of its own, so both stay.
+    Apart
+}
+pub struct Settle {
+    pub how: Settling
+    pub change: str
+    pub keep: str
+    /// The versions that go, as commits. For `Apart` they stay.
+    pub drop: Vec<str>
+    /// The version both came from, if it's known, and what to call the result. Those are for `Combine`.
+    pub base: str = ""
+    pub say: str = ""
+}
+
+/// The version that both were made from: the last one they share. It's one of the two if that one is older.
+pub fn shared_age(a: Vec<Age>, b: Vec<Age>) -> str {
+    for x in a { for y in b { if x.id == y.id { return x.id.clone() } } }
+    ""
+}
+
+/// The versions of a change that are in the repository, whether or not the graph lists them.
+pub fn run_rifts(jj: Jj, at: str, change: str, key: str) -> Found needs { std.sys.Process } {
+    let bad = "Couldn't read the versions of this change"
+    let o = match move run_jj(jj, at, ["log", "--no-graph", "--revision=change_id($change)", "--template=${log_template("all()")}", "--ignore-working-copy"]) { .Ok(o) => move o, .Err(e) => return .Rifts { key: key.clone(), rifts: [], why: move e } }
+    let all = try { read_log(o.out)? } catch { std.json.Bad { .. } => return .Rifts { key: key.clone(), rifts: [], why: move bad } }
+    let kin: Vec<Relative> = match move run_kin(jj, at, change) { .Ok(k) => move k, .Err(_) => [] }
+    let out: Vec<Rift> = []
+    for c in all {
+        let ages: Vec<Age> = if run_ages(jj, at, c.id) is .Ages { ages, .. } { ages.clone() } else { [] }
+        out.push(Rift { ages: move ages, above: over_it(kin, [c.id.clone()]).len() - 1, c: c.clone() })
+    }
+    .Rifts { key: key.clone(), rifts: move out, why: "" }
+}
+
+/// A version, or something on top of one.
+@derive(std.Json) pub struct Relative {
+    pub id: str
+    pub change: str = ""
+    pub text: str = ""
+    pub parents: Vec<str> = []
+    pub marks: Vec<str> = []
+    pub spaces: Vec<str> = []
+    pub here: bool = false
+    pub fixed: bool = false
+    pub empty: bool = false
+}
+
+/// Every version and what's on top of them, with children before their parents.
+priv fn run_kin(jj: Jj, at: str, change: str) -> Result<Vec<Relative>, str> needs { std.sys.Process } {
+    let fields: Vec<(str, str)> = [
+        ("id", "commit_id"), ("change", "change_id"), ("text", "description"), ("parents", "parents.map(|p| p.commit_id())")
+        ("marks", "local_bookmarks.map(|b| b.name())"), ("spaces", "working_copies.map(|w| stringify(w.name()))")
+        ("here", "current_working_copy"), ("fixed", "immutable"), ("empty", "empty")
+    ]
+    let t = "json({${std.text.join([ "${quoted(f.0)} => ${f.1}" for f in fields], ", ")}}) ++ \"\\n\""
+    let o = match move run_jj(jj, at, ["log", "--no-graph", "--revision=change_id($change)::", "--template=$t", "--ignore-working-copy"]) { .Ok(o) => move o, .Err(e) => return .Err(move e) }
+    let out: Vec<Relative> = []
+    for l in o.out.lines() { if l.starts_with("{") { out.push(try { std.json.decode<Relative>(l.clone())? } catch { std.json.Bad { .. } => return .Err("Couldn't read what jj wrote") }) } }
+    .Ok(move out)
+}
+
+/// These commits and everything on top of them.
+priv fn over_it(kin: Vec<Relative>, of: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for id in of { out.insert(id.clone()) }
+    let i = kin.len()
+    while i > 0 { i -= 1; for p in kin[i].parents { if out.contains(p) { out.insert(kin[i].id.clone()); break } } }
+    out
+}
+
+/// Names a commit that's still in the repository. `jj` would bring back one that isn't.
+priv fn alive(id: str) -> str { "exactly(commit_id($id) & ::visible_heads(), 1)" }
+
+/// How an operation says that it's one step of several. `jj` keeps the arguments of each, and doesn't mind a setting
+/// that it doesn't know.
+const GROUP: str = "ukemi.group="
+/// What the arguments of an operation say about that: which steps belong together, or nothing.
+pub fn group_of(args: str) -> str {
+    let from = (args.find(GROUP) ?? return "") + GROUP.len()
+    let rest = args[from..]
+    if !rest.starts_with("\"") { return "" }
+    let end = rest.find_from("\"", 1) ?? return ""
+    rest[1..end].clone()
+}
+/// What the steps do together.
+pub fn group_said(g: str) -> str { if g.starts_with("keep:") { "keep one version" } else if g.starts_with("combine:") { "combine two versions" } else if g.starts_with("apart:") { "give a version its own ID" } else { "" } }
+
+/// What `jj` has to run, one after the other. Commits are named by what they are now, so each step leaves alone those
+/// that a later one names.
+priv fn steps_for(jj: Jj, at: str, s: Settle, on: str) -> Result<Vec<Vec<str>>, str> needs { std.sys.Process, std.sys.Fs } {
+    let kin = match move run_kin(jj, at, s.change) { .Ok(k) => move k, .Err(e) => return .Err(move e) }
+    let row: Map<str, u64> = Map.new()
+    for i in 0..kin.len() { row.insert(kin[i].id.clone(), i) }
+    let out: Vec<Vec<str>> = []
+    let gone = "The versions of this change aren't what they were"
+    let k = row.get(s.keep) ?? return .Err(move gone)
+    for d in s.drop { let i = row.get(d) ?? return .Err(move gone); if s.how != Settling.Apart && kin[i].fixed { return .Err("The other version can't be rewritten, so it can't go") } }
+    let mine = over_it(kin, [s.keep.clone()])
+    if s.how == Settling.Apart {
+        // What's on top of it comes along, where that has versions elsewhere too.
+        let all: Vec<str> = []
+        for c in kin { if mine.contains(c.id) && !c.fixed { for o in kin { if o.change == c.change && !mine.contains(o.id) { all.push(alive(c.id)); break } } } }
+        if kin[k].fixed || all.is_empty() { return .Err("This version can't be rewritten") }
+        out.push(["metaedit", "--update-change-id"])
+        for r in all { out[0].push(r.clone()) }
+    } else {
+        let theirs = over_it(kin, s.drop)
+        if theirs.contains(s.keep) { return .Err("This version is on top of the other one. Give one of them its own ID instead.") }
+        for d in s.drop { if mine.contains(d) { return .Err("The other version is on top of this one. Give one of them its own ID instead.") } }
+        // What goes, and what stays in its place.
+        let to: Map<str, str> = Map.new()
+        for d in s.drop { to.insert(d.clone(), s.keep.clone()) }
+        let i = kin.len()
+        while i > 0 {
+            i -= 1
+            let c = kin[i]
+            if to.contains(c.id) || !theirs.contains(c.id) || c.fixed { continue }
+            // It's only a copy if everything under it goes too, and the version it has here did the same.
+            let copy = true
+            for p in c.parents { if theirs.contains(p) && !to.contains(p) { copy = false } }
+            let twin: Vec<u64> = [j for j in 0..kin.len() if kin[j].change == c.change && mine.contains(kin[j].id)]
+            if !copy || twin.len() != 1 || kin[twin[0]].text != c.text { continue }
+            let t = kin[twin[0]].id.clone()
+            let same: bool = (kin[twin[0]].empty && c.empty) || (if run_jj(jj, at, ["interdiff", "--summary", "--from=$t", "--to=${c.id}", "--ignore-working-copy"]) is .Ok(o) { o.out.trim().is_empty() } else { false })
+            if same { to.insert(c.id.clone(), move t) }
+        }
+        let base = "exactly(description(substring:${quoted("ukemi-base-${s.keep}")}), 1)"
+        let part = "exactly(description(substring:${quoted("ukemi-part-${s.keep}")}), 1)"
+        if s.how == Settling.Combine {
+            if kin[k].fixed || s.drop.len() != 1 { return .Err("This version can't be rewritten") }
+            let from = s.drop[0].clone()
+            let named = "--config=templates.duplicate_description=${quoted(quoted("ukemi-${if s.base.is_empty() { "part" } else { "base" }}-${s.keep}"))}"
+            if s.base.is_empty() { out.push(["duplicate", from.clone(), "--onto=parents(${alive(from)})", move named]) } else {
+                // What the other one did since they parted: its files, on top of the version both came from, which is first
+                // put where the other one is. Moving over the whole of it instead would merge what they share with
+                // itself, and that can lose it.
+                out.push(["duplicate", s.base.clone(), "--onto=parents(${alive(from)})", move named])
+                out.push(["new", "--no-edit", "--message=ukemi-part-${s.keep}", base.clone()])
+                out.push(["restore", "--from=${alive(from)}", "--into=$part"])
+            }
+        }
+        // Signing could ask you for a key, for commits nobody keeps.
+        for a in mut out { a.push("--config=signing.behavior=\"drop\"") }
+        // What's left on top of them moves over. The highest goes first, so that the others keep their names.
+        for c in kin {
+            if to.contains(c.id) { continue }
+            let moves = false
+            let onto: Vec<str> = []
+            for p in c.parents { let q: str = if to.get_cloned(p) is .Some(t) { moves = true; t.clone() } else { p.clone() }; if !onto.contains(q) { onto.push(move q) } }
+            if !moves { continue }
+            let args: Vec<str> = ["rebase", "--source=${alive(c.id)}"]
+            for p in onto { args.push("--onto=$p") }
+            out.push(move args)
+        }
+        let spaces = run_spaces(jj, at)
+        for c in kin {
+            let t: str = to.get_cloned(c.id) ?? continue
+            if !c.marks.is_empty() {
+                let args: Vec<str> = ["bookmark", "move"]
+                for m in c.marks { args.push(exact(m)) }
+                args.push("--to=${alive(t)}")
+                args.push("--allow-backwards")
+                out.push(move args)
+            }
+            let go: Vec<str> = if kin[row.get(t) ?? k].fixed { ["new", alive(t)] } else { ["edit", alive(t)] }
+            if c.here { out.push(go.clone()) }
+            // Other workspaces keep their files, and what isn't recorded in them, until they're brought up to date.
+            for w in spaces { if w.id == c.id && !w.gone && !w.root.is_empty() && !(c.here && w.root == at) { let args = go.clone(); args.push("--repository=${w.root}"); args.push("--ignore-working-copy"); out.push(move args) } }
+        }
+        let all: Vec<str> = ["abandon"]
+        // One that was empty goes away by itself when you leave it.
+        for c in kin { if to.contains(c.id) { all.push("commit_id(${c.id}) & ::visible_heads()") } }
+        out.push(move all)
+        if s.how == Settling.Combine {
+            out.push(["squash", "--from=$part", "--into=${alive(s.keep)}", "--message=${s.say}"])
+            if !s.base.is_empty() { out.push(["abandon", move base]) }
+        }
+    }
+    let kind: str = match s.how { .Keep => "keep", .Combine => "combine", .Apart => "apart" }
+    for a in mut out { a.push("--config=$GROUP\"$kind:${on[0..std.num.min(on.len(), 16)]}\"") }
+    .Ok(move out)
+}
+
+/// Settles a change, or works out what that comes to if `on` is empty. It takes several operations, which one undo
+/// takes back together. If one of them doesn't work, those before it are taken back.
+pub fn run_settle(jj: Jj, at: str, s: Settle, revset: str, on: str) -> Found needs { std.sys.Process, std.sys.Fs } {
+    let now = match move settled(jj, at) { .Ok(o) => move o, .Err(e) => return .Failed(move e) }
+    if !on.is_empty() && now != on { return .Moved }
+    let steps = match move steps_for(jj, at, s, now) { .Ok(x) => move x, .Err(e) => return .Failed(move e) }
+    if on.is_empty() { return attempt_all(jj, at, steps, revset, now) }
+    for i in 0..steps.len() {
+        if act(jj, at, steps[i], "") is .Failed(e) {
+            for _k in 0..i { let _ = act(jj, at, ["undo", "--allow-cross-workspace"], "") }
+            return .Failed(e.clone())
+        }
+    }
+    .Did("")
+}
+
+/// How many times `jj undo` has to run to take back what was done last.
+pub fn undo_steps(ops: Vec<Op>) -> u64 {
+    if !unmakes(ops).is_empty() { return 2 }
+    let (id, g): (str, str) = if next_undo(ops) is .Some(o) { (o.id.clone(), o.group.clone()) } else { return 0 }
+    if g.is_empty() { return 1 }
+    let (n, on): (u64, bool) = (0, false)
+    for o in ops { if o.id == id { on = true }; if on { if o.group != g { break }; n += 1 } }
+    n
+}
+
+/// How many times `jj redo` has to run to bring back what was last taken back.
+pub fn redo_steps(ops: Vec<Op>) -> u64 {
+    let end: u64 = 0
+    while end < ops.len() && (ops[end].text.starts_with("undo: ") || ops[end].text.starts_with("redo: ")) { end += 1 }
+    // What the undos went back to, without those that a redo took back.
+    let went: Vec<str> = []
+    while end > 0 { end -= 1; if ops[end].text.starts_with("undo: ") { went.push(went_to(ops[end].text) ?? "") } else { let _ = went.pop() ?? "" } }
+    if went.len() < 2 { return 1 }
+    let _ = went.pop() ?? ""
+    let g: str = ""
+    let n: u64 = 1
+    while went.len() > 0 {
+        let id = went.pop() ?? ""
+        let found = false
+        for o in ops { if o.id == id {
+            if n == 1 { if o.text.starts_with(ADDED_SPACE) { return 2 }; g = o.group.clone() }
+            found = !g.is_empty() && o.group == g
+            break
+        } }
+        if !found { break }
+        n += 1
+    }
+    n
+}
+
+/// The versions are shown.
+pub fn State.shows_rifts(s: State) -> bool { s.rifting && s.dropped is .None && !s.shows_marks() && !s.shows_spaces() && !s.shows_times() && !s.shows_solve() && s.draft() is .None }
+
+/// The version you're at, and the one it's compared with.
+pub fn State.two_rifts(s: State) -> Option<(view Rift, view Rift)> {
+    if s.rifts.len() < 2 || s.rift_at >= s.rifts.len() || s.rift_to >= s.rifts.len() || s.rift_at == s.rift_to { return .None }
+    .Some((s.rifts[s.rift_at], s.rifts[s.rift_to]))
+}
+
+/// What the diff is of while versions are compared: what this one has that the other doesn't, or all it did.
+pub fn State.rift_diff(s: State, c: Change) -> str {
+    let .Some((me, other)) = s.two_rifts() else { return "" }
+    if me.c.change != c.change { return "" }
+    if s.rift_whole { me.c.id.clone() } else { "${other.c.id}..${me.c.id}" }
+}
+
+/// Asks for the versions of what's picked, unless they're here. One that isn't divergent anymore has nothing to settle.
+pub fn State.want_rifts(mut s: State) {
+    if !s.shows_rifts() { return }
+    let (id, change, split): (str, str, bool) = if s.picked() is .Some(c) { (c.id.clone(), c.change.clone(), c.split) } else { return }
+    if !split { s.end_rifts(); return }
+    let key = "$change ${if s.log.ops.len() > 0 { s.log.ops[0].id } else { "" }}"
+    if key == s.rift_key {
+        // You picked another version in the graph.
+        if id != s.rift_seen { s.rift_seen = id.clone(); s.at_rift(id) }
+        return
+    }
+    if !s.rift_job.is_empty() { return }
+    if !s.rift_key.starts_with(change) { s.rifts.clear() }
+    s.rift_job = key.clone()
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Rifts { change: move change, key: move key } })
+}
+
+priv fn State.at_rift(mut s: State, id: str) {
+    for i in 0..s.rifts.len() { if s.rifts[i].c.id == id { if s.rift_to == i { s.rift_to = s.rift_at }; s.rift_at = i } }
+    if s.rift_to == s.rift_at || s.rift_to >= s.rifts.len() { s.rift_to = if s.rift_at == 0 { 1 } else { 0 } }
+}
+
+pub fn State.take_rifts(mut s: State, key: str, move rifts: Vec<Rift>, why: str) {
+    if key != s.rift_job { return }
+    s.rift_job = ""
+    let was: str = if s.two_rifts() is .Some(t) { t.0.c.id.clone() } else { "" }
+    s.rifts = move rifts
+    s.rift_key = key.clone()
+    s.rift_error = why.clone()
+    s.rift_at = 0
+    s.rift_to = 1
+    s.rift_seen = if s.picked() is .Some(c) { c.id.clone() } else { "" }
+    let to = s.rift_seen.clone()
+    s.at_rift(if was.is_empty() { to } else { was })
+    s.reshow()
+    s.reflow(false)
+}
+
+pub fn State.end_rifts(mut s: State) {
+    s.rifting = false
+    s.rifts.clear()
+    s.rift_key = ""
+    s.rift_seen = ""
+    s.rift_job = ""
+    s.rift_error = ""
+    s.rift_at = 0
+    s.rift_to = 1
+    s.rift_whole = false
+}
+
+/// Goes to a version, here and in the graph if it's listed there.
+pub fn State.go_rift(mut s: State, i: u64) {
+    if !s.shows_rifts() || i >= s.rifts.len() { return }
+    let id = s.rifts[i].c.id.clone()
+    s.at_rift(id)
+    for k in 0..s.log.changes.len() { if s.log.changes[k].id == id { s.rift_seen = id.clone(); s.pick(k); return } }
+    s.reshow()
+}
+
+/// Why the version you're at can't be settled this way, or nothing.
+pub fn State.settle_trouble(s: State, how: Settling) -> str {
+    let .Some((me, other)) = s.two_rifts() else { return "There's nothing to settle" }
+    match how {
+        .Keep => { for i in 0..s.rifts.len() { if i != s.rift_at && s.rifts[i].c.fixed { return "Another version can't be rewritten, so only that one can stay" } } }
+        .Combine => {
+            if me.c.fixed || other.c.fixed { return "One of them can't be rewritten" }
+            let base = shared_age(me.ages, other.ages)
+            if base == me.c.id || base == other.c.id { return "One of them was made from the other, so it has all there is" }
+        }
+        .Apart => if me.c.fixed { return "This version can't be rewritten" }
+    }
+    ""
+}
+
+/// How the two came to be, in a line.
+pub fn State.rifts_said(s: State) -> str {
+    let .Some((me, other)) = s.two_rifts() else { return "" }
+    let base = shared_age(me.ages, other.ages)
+    if base == me.c.id { return "The other version was made from this one" }
+    if base == other.c.id { return "This version was made from the other one" }
+    if base.is_empty() { return "They have no earlier version in common here" }
+    for a in me.ages { if a.id == base { return "They parted ${ago(s.now, a.at)}" } }
+    ""
+}
+
+/// The description of both together: the one that was written since they parted, or both if each was.
+pub fn both_texts(mine: str, other: str, base: Option<str>) -> str {
+    let (a, b) = (mine.trim(), other.trim())
+    if base is .Some(t) { if b == t.trim() { return a }; if a == t.trim() { return b } }
+    both(a, b)
+}
+
+/// Previews settling the change around the version you're at.
+pub fn State.settle_it(mut s: State, how: Settling) {
+    if !s.idle() || !s.shows_rifts() || !s.settle_trouble(how).is_empty() { return }
+    let (from, plan): (Change, Settle) = if s.two_rifts() is .Some(t) {
+        let (me, other) = t
+        let base = shared_age(me.ages, other.ages)
+        let text: Option<str> = .None
+        for a in me.ages { if a.id == base { text = .Some(a.text.clone()) } }
+        let drop: Vec<str> = if how == Settling.Combine { [other.c.id.clone()] } else { [r.c.id.clone() for r in s.rifts if r.c.id != me.c.id] }
+        (me.c.clone(), Settle { how, change: me.c.change.clone(), keep: me.c.id.clone(), drop: move drop, say: both_texts(me.c.text, other.c.text, text), base: move base })
+    } else { return }
+    s.dropped = .Some(Move { from: from.clone(), onto: move from, how: .Settle, rift: .Some(move plan) })
+    s.try_move()
+}

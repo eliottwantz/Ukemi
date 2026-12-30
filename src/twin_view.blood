@@ -126,11 +126,11 @@ priv fn twin_heads(s: State, f: File, mut v: ui.View<Msg>) {
     v.row("heads", ui.Box { h: .Fixed(TWIN_HEAD_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
         v.row("a", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(PANE_PAD, 0.0) }) { mut v =>
             if s.cuts() { v.on_click(.CutFile(s.twin_file())); pick_mark(mut v, s.file_much(s.twin_file())) }
-            say(mut v, "w", if s.shows_ages() { "Older" } else { "Before" }, 11.5, ui.FACE_REGULAR, FAINT)
+            say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "Other version" } else if s.shows_ages() { "Older" } else { "Before" }, 11.5, ui.FACE_REGULAR, FAINT)
             if f.fate is .Added { say(mut v, "p", "Not there yet", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", if f.was.is_empty() { shown_path(f.path) } else { f.was }, w - 110.0, 12.5, ui.FACE_SEMIBOLD, TEXT) }
         }
         v.row("b", ui.Box { w: .Fixed(w + GUT_W + MAP_W), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: GUT_W + PANE_PAD, right: 14.0 } }) { mut v =>
-            say(mut v, "w", if s.shows_ages() { "Newer" } else { "After" }, 11.5, ui.FACE_REGULAR, FAINT)
+            say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "This version" } else if s.shows_ages() { "Newer" } else { "After" }, 11.5, ui.FACE_REGULAR, FAINT)
             if f.fate is .Deleted { say(mut v, "p", "Deleted", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", shown_path(f.path), w - 230.0, 12.5, ui.FACE_SEMIBOLD, TEXT) }
             counts(mut v, f.adds, f.dels)
             v.space()

@@ -67,6 +67,8 @@ priv fn change_row(s: State, i: u64, mut v: ui.View<Msg>) {
                 let names: Vec<(str, u32)> = []
                 if over { names.push(("Drop here", ACCENT)) }
                 if s.takes_in(c.id) { names.push(("takes lines in", GREEN)) } else if s.is_new(c.id) { names.push(if s.in_past() { if s.is_made(c.change) { ("gone now", AMBER) } else { ("different now", ACCENT) } } else if s.is_made(c.change) { ("new", GREEN) } else { ("rewritten", ACCENT) }) }
+                // The other versions of the divergent change you're at.
+                if c.split && !on { if s.picked() is .Some(p) { if p.change == c.change { names.push(("same change", RED)) } } }
                 for n in c.spaces { if c.spaces.len() > 1 || !c.here { names.push(("$n@", GREEN)) } }
                 for m in mine_first(c.marks) { names.push((m.clone(), mark_color(m))) }
                 for t in c.tags { names.push((t.clone(), AMBER)) }

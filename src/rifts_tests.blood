@@ -1,0 +1,424 @@
+/// Divergent changes: against the real `jj`, and in the window.
+namespace ukemi
+
+/// "fix" with "top" on it, twice. In the first one, which has the bookmark "feat", "fix" ends in E. In the other one,
+/// where the working copy is, it has another line in n.txt. Both have B and "new", from before they parted.
+priv fn torn_apart(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Fs.make_dir_all(at)?
+    let _ = jj(at, ["git", "init"])?
+    let set: Vec<(str, str)> = [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()"), ("snapshot.auto-update-stale", "false")]
+    for x in set { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+    std.sys.write_text("$at/f.txt", "a\nb\nc\nd\ne\nf\n")?
+    let _ = jj(at, ["commit", "-m", "base"])?
+    std.sys.write_text("$at/f.txt", "a\nB\nc\nd\ne\nf\n")?
+    std.sys.write_text("$at/n.txt", "new\n")?
+    let _ = jj(at, ["commit", "-m", "fix"])?
+    std.sys.write_text("$at/t.txt", "top\n")?
+    let _ = jj(at, ["commit", "-m", "top"])?
+    let op = jj(at, ["op", "log", "--no-graph", "--limit=1", "-T", "id"])?
+    // One edits the change, and the other one didn't know of that.
+    write_in(at, "fix", "n.txt", "new\\nmore", "")?
+    write_in(at, "fix", "f.txt", "a\\nB\\nc\\nd\\nE\\nf", op)?
+    let _ = jj(at, ["bookmark", "create", "feat", "-r", version(at, "E")?])?
+}
+/// Gives a change's file other lines, as of an operation if there is one.
+priv fn write_in(at: str, title: str, path: str, text: str, op: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let args: Vec<str> = ["diffedit", "-r", "description(exact:${quoted_nl(title)})", "--tool=t", "--config=merge-tools.t.program=\"/bin/sh\"", "--config=merge-tools.t.edit-args=[\"-c\", ${quoted("printf '$text\\n' > \"$$1/$path\"")}, \"sh\", \"$$right\"]", "--config=ui.diff-instructions=false"]
+    if !op.is_empty() { args.push("--at-operation=$op") }
+    let _ = jj(at, args)?
+}
+/// The version of "fix" that has this in one of its files.
+priv fn version(at: str, what: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } { jj(at, ["log", "--no-graph", "-r", "description(exact:\"fix\\n\") & diff_lines(exact:${quoted(what)})", "-T", "commit_id"])? }
+
+/// Opens the versions of the picked change, at the one with this commit, and gives back a state that's ready to settle.
+priv fn rifted(at: str, id: str) -> State needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    let s = State {}
+    s.take(Answer { seq: 0, got: .Log(log_of(at, "")) })
+    for i in 0..s.log.changes.len() { if s.log.changes[i].id == id { s.at = i } }
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .Rifts(true))
+    assert s.outbox.len() == 1 && s.outbox[0].what is .Rifts { .. }
+    let j = s.outbox[0].clone()
+    s.outbox.clear()
+    s.take(Answer { seq: j.seq, got: doing(at, j.what) })
+    s.outbox.clear()
+    s.diffing = ""
+    s
+}
+/// Runs what waits, with the graph that comes after it.
+priv fn follow(mut s: State, at: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    let j = job(mut s)
+    let got = doing(at, j.what)
+    if got is .Failed(e) { std.test.assert_eq("failed", e, "") }
+    s.take(Answer { seq: j.seq, got: move got })
+    for k in s.outbox.clone() { if k.what is .Log { .. } { s.outbox.clear(); s.take(Answer { seq: k.seq, got: doing(at, k.what) }) } }
+    s.outbox.clear()
+    s.diffing = ""
+}
+priv fn sum_of(s: State) -> str { if s.dropped is .Some(m) { m.sum().0 } else { "no preview" } }
+priv fn splits(l: Log) -> u64 { let n: u64 = 0; for c in l.changes { if c.split { n += 1 } }; n }
+priv fn count_of(l: Log, t: str) -> u64 { let n: u64 = 0; for c in l.changes { if c.title() == t { n += 1 } }; n }
+/// Everything that can be seen of a repository, to tell whether it's the same again.
+priv fn all_of(l: Log) -> str { std.text.join([ "${c.id} ${std.text.join(c.marks, ",")} ${c.here}" for c in l.changes], "\n") }
+
+test "one version is kept, what's on top of the other one moves over, and one undo takes that back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/r"
+        torn_apart(at)?
+        let _ = jj(at, ["abandon", "empty() & description(exact:\"\") ~ @ ~ root()"])?
+        // Something that only the other side has.
+        std.sys.write_text("$at/mine.txt", "mine\n")?
+        let _ = jj(at, ["describe", "-m", "mine"])?
+        // And a merge of both sides, whose other parent stays.
+        let left = version(at, "E")?
+        let _ = jj(at, ["new", "--no-edit", "-m", "both", "@", "description(exact:\"base\\n\")"])?
+        let before = log_of(at, "")
+        assert splits(before) == 4 && count_of(before, "top") == 2
+        let s = rifted(at, left)
+        assert s.rifts.len() == 2 && s.rifts[s.rift_at].c.id == left && s.rifts[s.rift_at].above == 1
+        let why = s.settle_trouble(.Keep)
+        std.test.assert_eq("trouble", why, "")
+        assert s.rifts_said().starts_with("They parted")
+        // Only what's different, from the other one to this one.
+        assert s.drawn.ends_with("..$left")
+        let files: Vec<File> = if doing(at, .Diff { id: s.drawn.clone(), op: "" }) is .Diff { files, .. } { files.clone() } else { [] }
+        std.test.assert_eq("files", std.text.join([ "${f.path} +${f.adds} -${f.dels}" for f in files], ", "), "f.txt +1 -1, n.txt +0 -1")
+
+        go(mut s, .Settle(.Keep))
+        follow(mut s, at)
+        // "top" is the same on both sides, so there's one of it too.
+        std.test.assert_eq("sum", sum_of(s), "2 changes with one version again  ·  no new conflicts")
+        assert all_of(log_of(at, "")) == all_of(before)
+        go(mut s, .Yes)
+        follow(mut s, at)
+        assert s.dropped is .None && !s.rifting && s.asks is .None
+        let now = log_of(at, "")
+        assert splits(now) == 0 && count_of(now, "fix") == 1 && titled(now, "fix").id == left && titled(now, "fix").marks == ["feat"]
+        assert titled(now, "mine").here && titled(now, "mine").parents == [titled(now, "top").id]
+        assert titled(now, "both").parents == [titled(now, "mine").id, titled(now, "base").id]
+        assert file_at(at, "mine", "f.txt") == "a\nB\nc\nd\nE\nf" && file_at(at, "mine", "n.txt") == "new" && file_at(at, "mine", "mine.txt") == "mine" && std.sys.Fs.read_text("$at/f.txt")? == "a\nB\nc\nd\nE\nf\n"
+        std.test.assert_eq("called", last(now), "keep one version")
+
+        go(mut s, .Undo)
+        follow(mut s, at)
+        assert all_of(log_of(at, "")) == all_of(before) && can_redo(s.log.ops)
+        go(mut s, .Redo)
+        follow(mut s, at)
+        assert all_of(log_of(at, "")) == all_of(now)
+        // Then again, and further back than that.
+        go(mut s, .Undo)
+        follow(mut s, at)
+        assert all_of(log_of(at, "")) == all_of(before) && undo_steps(s.log.ops) == 1
+    }
+}
+
+test "both versions are combined, without losing what they share or bringing it into conflict" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/r"
+        torn_apart(at)?
+        let left = version(at, "E")?
+        // They're not on the same change anymore, and only one was described again.
+        let _ = jj(at, ["new", "--no-edit", "-m", "aside", "description(exact:\"base\\n\")"])?
+        let _ = jj(at, ["rebase", "-s", version(at, "more")?, "-o", "description(exact:\"aside\\n\")"])?
+        let _ = jj(at, ["describe", "-m", "fix, told better", version(at, "more")?])?
+        let before = log_of(at, "")
+        let s = rifted(at, left)
+        go(mut s, .Settle(.Combine))
+        assert s.dropped is .Some(m) && m.rift is .Some(r) && r.say == "fix, told better" && !r.base.is_empty()
+        follow(mut s, at)
+        std.test.assert_eq("sum", sum_of(s), "3 changes with one version again  ·  no new conflicts")
+        go(mut s, .Yes)
+        follow(mut s, at)
+        let now = log_of(at, "")
+        let c = titled(now, "fix, told better")
+        assert splits(now) == 0 && count_of(now, "fix") == 0 && count_of(now, "top") == 1 && !c.torn && c.marks == ["feat"] && c.parents == [titled(now, "base").id]
+        std.test.assert_eq("f", file_at(at, "fix, told better", "f.txt"), "a\nB\nc\nd\nE\nf")
+        std.test.assert_eq("n", file_at(at, "fix, told better", "n.txt"), "new\nmore")
+        // Nothing that was only made on the way is left.
+        assert jj(at, ["log", "--no-graph", "-r", "description(substring:\"ukemi-\")", "-T", "commit_id"])?.is_empty()
+        go(mut s, .Undo)
+        follow(mut s, at)
+        assert all_of(log_of(at, "")) == all_of(before)
+        // Something else happens after the preview, so it isn't done.
+        let r = rifted(at, left)
+        go(mut r, .Settle(.Combine))
+        let j = job(mut r)
+        let on = if doing(at, j.what) is .Tried { on, .. } { on.clone() } else { "" }
+        let _ = jj(at, ["new", "--no-edit", "-m", "else", "description(exact:\"base\\n\")"])?
+        let plan: Settle = if j.what is .Settle { settle, .. } { settle.clone() } else { assert false; return }
+        assert doing(at, .Settle { settle: move plan, revset: "", on: move on }) is .Moved
+    }
+}
+
+test "a refused signature halfway leaves everything as it was, and versions that disagree end in a conflict" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/r"
+        torn_apart(at)?
+        let left = version(at, "E")?
+        let before = log_of(at, "")
+        for x in [("signing.behavior", "own"), ("signing.backend", "ssh"), ("signing.key", "none"), ("signing.backends.ssh.program", "/usr/bin/false")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+        let s = rifted(at, left)
+        go(mut s, .Settle(.Combine))
+        // The preview signs nothing.
+        follow(mut s, at)
+        assert sum_of(s).ends_with("no new conflicts")
+        go(mut s, .Yes)
+        let j = job(mut s)
+        assert doing(at, j.what) is .Failed(_)
+        let after = log_of(at, "")
+        assert all_of(after) == all_of(before) && after.ops[0].text.starts_with("undo: ")
+
+        let _ = jj(at, ["config", "set", "--repo", "signing.behavior", "drop"])?
+        let right = version(at, "more")?
+        let args: Vec<str> = ["diffedit", "-r", move right, "--tool=t", "--config=merge-tools.t.program=\"/bin/sh\"", "--config=merge-tools.t.edit-args=[\"-c\", \"printf 'a\\\\nB\\\\nc\\\\nd\\\\nX\\\\nf\\\\n' > $$1/f.txt\", \"sh\", \"$$right\"]", "--config=ui.diff-instructions=false"]
+        let _ = jj(at, args)?
+        let c = rifted(at, left)
+        go(mut c, .Settle(.Combine))
+        follow(mut c, at)
+        assert sum_of(c).contains("new conflict")
+        go(mut c, .Yes)
+        follow(mut c, at)
+        let now = titled(log_of(at, ""), "fix")
+        assert now.torn && !now.split
+        // It has the two lines that disagree, and what they agree on isn't part of it.
+        let v = conflicts(at, now.id)
+        assert v.files.len() == 1 && v.files[0].path == "f.txt" && file_at(at, "fix", "n.txt") == "new\nmore"
+    }
+}
+
+test "a version gets an ID of its own with what's on top of it, and both stay" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/r"
+        torn_apart(at)?
+        let (left, right) = (version(at, "E")?, version(at, "more")?)
+        let before = log_of(at, "")
+        let s = rifted(at, right)
+        go(mut s, .Settle(.Apart))
+        follow(mut s, at)
+        std.test.assert_eq("sum", sum_of(s), "3 changes not divergent anymore  ·  no new conflicts")
+        go(mut s, .Yes)
+        follow(mut s, at)
+        let now = log_of(at, "")
+        assert splits(now) == 0 && count_of(now, "fix") == 2 && count_of(now, "top") == 2 && now.changes.len() == before.changes.len()
+        // You're still at it, under its new ID.
+        assert s.picked() is .Some(p) && p.title() == "fix" && p.id != left && p.change != titled(before, "fix").change
+        for c in now.changes { if c.id == left { for o in before.changes { if o.id == left { assert c.change == o.change } } } }
+        std.test.assert_eq("called", last(now), "give a version its own ID")
+        go(mut s, .Undo)
+        follow(mut s, at)
+        assert all_of(log_of(at, "")) == all_of(before)
+
+        // One on top of the other can only be settled that way.
+        let _ = jj(at, ["rebase", "-s", right.clone(), "-o", left.clone()])?
+        let up = version(at, "more")?
+        let u = rifted(at, up)
+        for how in [Settling.Keep, Settling.Combine] {
+            go(mut u, .Settle(how))
+            let j = job(mut u)
+            assert doing(at, j.what) is .Failed(e) && e.contains("on top of the other one")
+            u.take(Answer { seq: j.seq, got: doing(at, j.what) })
+            go(mut u, .No)
+            u.outbox.clear()
+            u.diffing = ""
+            u.doing = .Nothing
+        }
+        go(mut u, .Settle(.Apart))
+        assert doing(at, job(mut u).what) is .Tried { .. }
+    }
+}
+
+test "a version from a remote has no past here, and one that's immutable can only be kept" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, far, other) = ("${t.path()}/r", "${t.path()}/far.git", "${t.path()}/other")
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        let git = std.sys.command("git")
+        for a in ["init", "--bare", "--quiet", far.clone()] { std.sys.arg(mut git, a) }
+        let _ = std.sys.Process.run(git)?
+        let _ = jj(at, ["git", "remote", "add", "origin", far.clone()])?
+        let _ = jj(at, ["bookmark", "create", "l", "-r", "description(exact:\"left\\n\")"])?
+        let _ = jj(at, ["git", "push", "--bookmark=l", "--allow-new"]) ?? jj(at, ["git", "push", "--bookmark=l"])?
+        // Someone else works on it too.
+        let _ = jj(t.path(), ["git", "clone", far.clone(), other.clone()])?
+        for x in [("user.name", "Other"), ("user.email", "o@example.com"), ("signing.behavior", "drop")] { let _ = jj(other, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+        let _ = jj(other, ["bookmark", "track", "l@origin"]) ?? ""
+        let _ = jj(other, ["edit", "--ignore-immutable", "l"])?
+        std.sys.write_text("$other/theirs.txt", "theirs\n")?
+        let _ = jj(other, ["bookmark", "create", "x", "-r", "@"])?
+        let _ = jj(other, ["git", "push", "--bookmark=x"])?
+        let _ = jj(at, ["new", "--no-edit", "base"])?
+        let _ = jj(at, ["edit", "l"])?
+        std.sys.write_text("$at/ours.txt", "ours\n")?
+        let _ = jj(at, ["git", "fetch"])?
+        let theirs = jj(at, ["log", "--no-graph", "-r", "x@origin", "-T", "commit_id"])?
+        let ours = jj(at, ["log", "--no-graph", "-r", "@", "-T", "commit_id"])?
+        // It belongs to a bookmark that isn't tracked.
+        let s = rifted(at, ours)
+        assert s.rifts.len() == 2 && s.rifts[s.rift_to].c.fixed
+        assert !s.settle_trouble(.Keep).is_empty() && !s.settle_trouble(.Combine).is_empty() && s.settle_trouble(.Apart).is_empty()
+        let k = rifted(at, theirs)
+        go(mut k, .Settle(.Keep))
+        follow(mut k, at)
+        std.test.assert_eq("sum", sum_of(k), "1 change with one version again  ·  no new conflicts")
+        // A working copy can't be on it, so there's a new change on top.
+        let tried = k.log.clone()
+        for c in tried.changes { if c.here { assert c.empty && c.parents == [theirs.clone()] } }
+        go(mut k, .No)
+        // Once it's tracked, it's one like any other.
+        let _ = jj(at, ["bookmark", "track", "x@origin"]) ?? jj(at, ["bookmark", "track", "x", "--remote=origin"])?
+        let b = rifted(at, ours)
+        std.test.assert_eq("past", b.rifts_said(), "They have no earlier version in common here")
+        go(mut b, .Settle(.Combine))
+        follow(mut b, at)
+        go(mut b, .Yes)
+        follow(mut b, at)
+        let c = titled(log_of(at, ""), "left")
+        assert !c.split && !c.torn && c.here
+        assert file_at(at, "left", "ours.txt") == "ours" && file_at(at, "left", "theirs.txt") == "theirs" && file_at(at, "left", "a.txt") == "one\nTWO"
+    }
+}
+
+test "another workspace goes to the version that's kept, and what isn't recorded there isn't lost" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, side) = ("${t.path()}/r", "${t.path()}/side")
+        torn_apart(at)?
+        let (left, right) = (version(at, "E")?, version(at, "more")?)
+        let _ = jj(at, ["workspace", "add", "--name=side", "-r", right.clone(), side.clone()])?
+        let _ = jj(side, ["edit", right.clone()])?
+        let before = log_of(at, "")
+        std.sys.write_text("$side/later.txt", "later\n")?
+        let s = rifted(at, left)
+        go(mut s, .Settle(.Keep))
+        follow(mut s, at)
+        go(mut s, .Yes)
+        follow(mut s, at)
+        let now = log_of(at, "")
+        assert titled(now, "fix").id == left && titled(now, "fix").spaces == ["side"]
+        assert std.sys.Fs.read_text("$side/later.txt")? == "later\n" && log_of(side, "").stale
+        let _ = jj(side, ["workspace", "update-stale"])?
+        assert jj(at, ["log", "--no-graph", "-r", "files(\"later.txt\")", "-T", "\"x\""])? == "x"
+        let _ = before
+    }
+}
+
+test "steps are undone and redone together, whatever came before or after them" {
+    let op: fn(str, str, str) -> Op = { id, text, g => Op { id: id.clone(), text: text.clone(), group: g.clone() } }
+    let undo: fn(str, str) -> Op = { id, to => Op { id: id.clone(), text: "undo: restore to operation $to" } }
+    let ops: Vec<Op> = [op("4", "abandon", "keep:x"), op("3", "edit", "keep:x"), op("2", "rebase", "keep:x"), op("1", "describe", ""), op("0", "new", "keep:y")]
+    assert undo_steps(ops) == 3 && ops[0].said() == "keep one version" && ops[0].step_said() == "abandon"
+    ops.insert(0, undo("5", "3"))?
+    ops.insert(0, undo("6", "2"))?
+    // Only two of three were taken back.
+    assert undo_steps(ops) == 1
+    ops.insert(0, undo("7", "1"))?
+    assert undo_steps(ops) == 1 && redo_steps(ops) == 3
+    ops.insert(0, undo("8", "0"))?
+    assert undo_steps(ops) == 1 && redo_steps(ops) == 1
+    // After one redo, those three are next again.
+    ops.insert(0, Op { id: "9", text: "redo: restore to operation 7" })?
+    assert redo_steps(ops) == 3 && can_redo(ops)
+    std.test.assert_eq("group", group_of("args: jj abandon '--config=ukemi.group=\"keep:ab12\"' x"), "keep:ab12")
+    assert group_of("args: jj abandon x").is_empty() && group_of("ukemi.group=\"half").is_empty()
+    // The words that were written since they parted win.
+    assert both_texts("new", "old\n", .Some("old")) == "new" && both_texts("old", "new", .Some("old\n")) == "new" && both_texts("a", "b", .Some("c")) == "a\n\nb" && both_texts("a", "b", .None) == "a\n\nb"
+}
+
+test "undo stops where two operations were joined, and says where to go" {
+    let s = opened([("1", "a")])
+    s.log.ops = [Op { id: "1", text: "reconcile divergent operations" }, Op { id: "0", text: "new" }]
+    s.outbox.clear()
+    go(mut s, .Undo)
+    assert s.outbox.is_empty() && s.strip_lines()[1].contains("timeline")
+}
+
+test "the versions of a divergent change are picked, compared and settled in the window" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    // There's nothing to settle about this one.
+    w.input_with(mut s, .Key { key: .Char { ch: 'x' } }, draw, on)
+    assert !s.rifting
+    for i in [0u64, 2] { s.log.changes[i].split = true; s.log.changes[i].change = "cx" }
+    s.outbox.clear()
+    s.diffing = ""
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'x' } }, draw, on)
+    assert s.shows_rifts() && !s.can_cut() && s.is_busy()
+    show(mut w, s)
+    let key = s.rift_job.clone()
+    let (a, b): (Change, Change) = (s.log.changes[0].clone(), s.log.changes[2].clone())
+    let third = Change { id: "z", change: "cx", head: "c", rest: "x", text: "Elsewhere", split: true, marks: ["m", "n"], spaces: ["far"] }
+    let past = an_age("p", "new empty commit", [])
+    let rifts: Vec<Rift> = [Rift { c: move a, ages: [an_age("a", "describe commit x", ["p"]), past.clone()], above: 2 }, Rift { c: move b, ages: [an_age("c", "snapshot", ["p"]), move past] }, Rift { c: move third, ages: [Age { id: "z", op: "x", space: "far" }] }]
+    // An answer to an older question doesn't count.
+    s.take(Answer { seq: 0, got: .Rifts { key: "old", rifts: [], why: "" } })
+    assert s.rift_job == key
+    s.outbox.clear()
+    s.take(Answer { seq: 0, got: .Rifts { key: key.clone(), rifts: rifts.clone(), why: "" } })
+    assert s.drawn == "c..a" && s.rift_at == 0 && s.rift_to == 1
+    show(mut w, s)
+    // Down goes to the next one, and the graph follows.
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.rift_at == 1 && s.at == 2 && s.drawn == "a..c"
+    // The graph doesn't have this one.
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.rift_at == 2 && s.at == 2 && s.drawn.ends_with("..z")
+    show(mut w, s)
+    go(mut s, .RiftTo(0))
+    assert s.drawn == "a..z"
+    go(mut s, .RiftWhole(true))
+    assert s.drawn == "z"
+    go(mut s, .RiftWhole(false))
+    // A click in the graph goes to its version here.
+    go(mut s, .Pick(0))
+    assert s.rift_at == 0 && s.rift_to == 2 && s.drawn == "z..a"
+    show(mut w, s)
+    // Side by side, and back.
+    s.outbox.clear()
+    s.take(Answer { seq: 0, got: a_diff("z..a") })
+    s.diffing = ""
+    s.diffs.push(Diff { id: "z..a", files: read_diff("diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1,1 +1,1 @@\n-a\n+b\n"), cut: false })
+    go(mut s, .Beside)
+    show(mut w, s)
+    assert s.shows_twin()
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert !s.shows_twin() && s.shows_rifts()
+    show(mut w, s)
+
+    // Keeping one drops both others. A click on its button previews that.
+    s.outbox.clear()
+    click(mut w, mut s, s.split + EDGE_W + 70.0, TOP_H + 36.0 + RIFT_H * 3.0 + 20.0)
+    let j = job(mut s)
+    assert j.what is .Settle { settle, on, .. } && settle.how == Settling.Keep && settle.keep == "a" && settle.drop == ["c", "z"] && on.is_empty()
+    show(mut w, s)
+    s.take(Answer { seq: j.seq, got: .Failed("No") })
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.dropped is .None && s.shows_rifts()
+    // One that can't be rewritten is the only one that can stay.
+    s.rifts[1].c.fixed = true
+    assert !s.settle_trouble(.Keep).is_empty() && s.settle_trouble(.Combine).is_empty()
+    go(mut s, .RiftTo(1))
+    assert !s.settle_trouble(.Combine).is_empty()
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert !s.rifting && s.drawn == "a"
+    // Going to a change that isn't divergent closes it.
+    go(mut s, .Rifts(true))
+    go(mut s, .Pick(1))
+    assert !s.rifting && s.drawn == "b"
+}

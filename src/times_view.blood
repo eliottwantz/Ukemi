@@ -63,7 +63,10 @@ priv fn time_row(s: State, o: Op, i: u64, at: u64, mut v: ui.View<Msg>) {
         // What came after the moment you're at isn't so yet.
         let later = i < at
         v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(rgb(if on { ACCENT } else if later { LINE } else { FAINT })), corners: .Capsule }) })
-        clipped(mut v, "t", o.said(), s.diff_w() - 190.0, 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if later { FAINT } else if o.snapshot { MUTED } else { TEXT })
+        // The steps of one thing: the last of them says what it was, and those before it stand to the right.
+        let step = i > 0 && !o.group.is_empty() && s.ops()[i - 1].group == o.group
+        if step { v.spacer("in", .Fixed(14.0), .Fill) }
+        clipped(mut v, "t", if step { o.step_said() } else { o.said() }, s.diff_w() - 190.0, 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if later { FAINT } else if o.snapshot || step { MUTED } else { TEXT })
         if i == 0 { chip(mut v, "now", "Now", GREEN) }
         v.space()
         if !o.root { say(mut v, "ago", ago(s.now, o.at), 11.5, ui.FACE_REGULAR, FAINT) }

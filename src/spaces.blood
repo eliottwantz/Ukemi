@@ -90,11 +90,15 @@ priv fn State.space_log(s: State) -> view Log { if s.previews() { s.real } else 
 
 pub fn State.is_space(s: State, name: str) -> bool { if s.space() is .Some(w) { w.bare() == name } else { false } }
 
-/// Takes back the last operation, or the two that made a workspace.
+/// Takes back what was done last: an operation, or all the steps it took.
 pub fn State.undo(mut s: State, move args: Vec<str>, on: str) {
     let made = unmakes(s.log.ops)
-    if made.is_empty() { s.act(move args, on, "Undoing…"); return }
-    s.run(.Send { first: args.clone(), args: move args, on: on.clone() }, .Acting, "Undoing…")
+    let n = undo_steps(s.log.ops)
+    if n < 2 { s.act(move args, on, "Undoing…"); return }
+    // One of several steps can have been in another workspace.
+    if made.is_empty() && args.len() == 1 { args.push("--allow-cross-workspace") }
+    s.run(.Steps { steps: Vec.filled(n, args), on: on.clone() }, .Acting, "Undoing…")
+    if made.is_empty() { return }
     for w in s.log.spaces { if w.bare() == made && !w.gone { s.to_say = "Its folder is still there: ${w.root}" } }
 }
 

@@ -45,6 +45,11 @@ folder next to the repository's, and opens, renames, forgets or removes them. Be
 recorded, and Ukemi names the files that `jj` doesn't have, since those can't come back. A workspace that went stale is
 brought up to date with a button.
 
+A change can end up with several versions at once: edited in two workspaces, here and by someone else, or in two terminals.
+`jj` calls it divergent and leaves it to you. *Settle…* lists the versions, how each came to be and what's different between
+them. Keep one, combine two, or make one a change of its own. What's on top moves along, with a preview first, and one
+undo takes it all back.
+
 The timeline lists every operation. Pick one and the graph shows the repository as it was then, with what's different
 now marked. Look around in it, and restore it if that's where you want to be.
 
@@ -77,6 +82,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `S` | Split the change: pick what goes to a new one. `Return` in its description previews it, `Esc` stops. |
 | `V` | Files side by side, or back to one column. There, `↑` `↓` go to edits, `←` `→` to files, and `Esc` goes back. |
 | `H` | Versions of the change. There, `↓` / `↑` go to older and newer ones, and `Esc` closes them. |
+| `X` | Settle a divergent change. There, `↓` / `↑` go to its other versions, and `Esc` closes them. |
 | `[` / `]` | An older or a newer version, side by side too |
 | `⌘F` | Find in the diff. `⌘G` / `⇧⌘G` go to the next hit and the one before. |
 | `⌘C` | Copy what's selected. A double click selects a word, a third one the line, and a `⇧` click makes the selection longer. |
@@ -132,6 +138,13 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - Removing a workspace is `jj workspace remove`. Forgetting one leaves its folder alone.
 - When a workspace is updated while it has edits that weren't recorded, `jj` keeps those as another version of the same
   change. Ukemi says so when it happens.
+- Settling a divergent change takes several `jj` commands. Each carries a setting that `jj` ignores, `ukemi.group`, so that Undo
+  and Redo treat them as one, here only: `jj undo` in a terminal takes back one step. If one fails, those before it are undone.
+- Combining two versions is a three-way merge from the version both came from, so what they share stays and doesn't conflict.
+  Without such a version here, as when the other one came from a remote, it starts from their parents.
+- Changes on top that are the same on both sides become one. Others move over. Bookmarks and workspaces go to the version that
+  stays; other workspaces are stale until they're updated.
+- `jj` can't undo joining two operations that ran at the same time. The timeline can go back to before that.
 
 ## Work on it
 
@@ -155,6 +168,7 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
 | `src/ages.blood`, `src/ages_view.blood` | Versions of a change |
 | `src/spaces.blood`, `src/spaces_view.blood` | Workspaces, and the list of them |
+| `src/rifts.blood`, `src/rifts_view.blood` | Settling divergent changes, and steps that are undone together |
 | `src/times_view.blood` | The timeline |
 | `src/state.blood` | The state, and what each message does to it |
 | `src/*_view.blood`, `src/view.blood`, `src/look.blood` | Drawing |

@@ -21,6 +21,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] Copying what's selected, and selecting text in the panes for conflicts
 - [ ] Double and triple clicks on text
 - [ ] Renaming and forgetting a workspace
+- [ ] A divergent change with three versions, with one from a remote, and one that another workspace is on
+- [ ] The `X` key, and going through versions with the arrows
 - [ ] ⌘G and ⇧⌘G, and the keys for versions
 - [ ] The three panes giving way to the list in a narrow window
 
@@ -52,6 +54,9 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - The list doesn't say which other workspaces are stale or have edits that aren't recorded. Opening one does.
 - With `snapshot.auto-update-stale` on, `jj` updates a stale workspace by itself, and Ukemi can't say that it did.
 - A change shows its last 500 versions.
+- Settling is undone as one thing only here: in a terminal it's several operations.
+- One Undo can't go back past two operations that ran at the same time. The timeline can.
+- A version that's on top of another version of the same change can only get its own ID.
 - An image that changed is only said to be binary.
 - A file whose whole diff is over 32 MB shows only what's around its edits side by side.
 - The three panes need a text conflict with two sides and a window at least 860 points wide. Anything else gets the list.

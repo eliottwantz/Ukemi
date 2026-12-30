@@ -30,6 +30,13 @@ pub fn Move.sum(m: Move) -> (str, u32) {
         if m.torn > 0 { bits.push("${plural(m.torn, "new conflict")}") }
         return (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else if m.left { AMBER } else { GREEN })
     }
+    if m.rift is .Some(r) {
+        if m.settled > 0 { bits.push(if r.how == Settling.Apart { "${plural(m.settled, "change")} not divergent anymore" } else { "${plural(m.settled, "change")} with one version again" }) }
+        if m.rifts > 0 { bits.push("${plural(m.rifts, "change")} still divergent") }
+        if m.mended > 0 { bits.push("${plural(m.mended, "conflict")} solved") }
+        bits.push(if m.torn > 0 { "${plural(m.torn, "new conflict")}" } else { "no new conflicts" })
+        return (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else if m.rifts > 0 { AMBER } else { GREEN })
+    }
     if m.how == How.Absorb {
         bits.push("Into ${plural(m.into, "change")}")
         bits.push(if m.left { "the rest stays where it is" } else { "nothing is left over" })
@@ -83,6 +90,11 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
                 return
             }
             if m.how == How.Solve { say(mut v, "to", "with conflicts resolved", 12.5, ui.FACE_REGULAR, MUTED); return }
+            if m.rift is .Some(r) {
+                let text: str = match r.how { .Keep => "keeps this version, and ${if r.drop.len() == 1 { "the other one goes" } else { "the others go" }}", .Combine => "with what each of the two versions changed", .Apart => "gets an ID of its own, so both versions stay" }
+                say(mut v, "to", text, 12.5, ui.FACE_REGULAR, MUTED)
+                return
+            }
             if m.old is .Some(a) { say(mut v, "to", "with its files as they were ${ago(s.now, a.at)}", 12.5, ui.FACE_REGULAR, MUTED); return }
             if m.how == How.Absorb { say(mut v, "to", "absorbed into the changes that last touched its lines", 12.5, ui.FACE_REGULAR, MUTED); return }
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)

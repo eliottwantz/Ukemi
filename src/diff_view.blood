@@ -194,6 +194,7 @@ priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
             return
         }
         if s.can_write() { push(mut v, "describe", "Describe", false, .Describe) }
+        if c.split { push(mut v, "rifts", "Settle…", true, .Rifts(true)) }
         push(mut v, "new", "New on top", false, .New)
         if s.can_write() {
             if c.torn { push(mut v, "solve", "Resolve…", true, .Solve) }
@@ -234,7 +235,7 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
 pub fn change_side(s: State, mut v: ui.View<Msg>) {
     v.col("change", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
         let .Some(c) = s.picked() else { return }
-        if s.shows_ages() { ages_top(s, c, mut v) } else { about(s, c, mut v) }
+        if s.shows_rifts() { rifts_top(s, c, mut v) } else if s.shows_ages() { ages_top(s, c, mut v) } else { about(s, c, mut v) }
         let .Some(d) = s.diff() else {
             v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                 if s.diff_error.is_empty() { say(mut v, "t", "Loading the diff…", 13.0, ui.FACE_REGULAR, FAINT); return }

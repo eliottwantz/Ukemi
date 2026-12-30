@@ -1,0 +1,73 @@
+/// Draws the versions of a divergent change, above what's different between two of them.
+namespace ukemi
+
+priv fn rift_row(s: State, r: Rift, i: u64, mut v: ui.View<Msg>) {
+    let on = i == s.rift_at
+    let st = v.style(ui.Style { bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(HOVER)) } })
+    v.row_ix(i, ui.Box { h: .Fixed(RIFT_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+        v.on_click(.RiftAt(i))
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(rgb(if on { ACCENT } else if i == s.rift_to { AMBER } else { FAINT })), corners: .Capsule }) })
+        v.col("t", ui.Box { w: .Hug, justify: .Center, gap: 2.0 }) { mut v =>
+            let room = std.num.max<f32>(s.diff_w() - 330.0, 90.0)
+            v.row("a", ui.Box { w: .Hug, h: .Fixed(17.0), align: .Center, gap: 6.0 }) { mut v =>
+                let title = r.c.title()
+                clipped(mut v, "d", if title.is_empty() { "(no description)" } else { title }, room, 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if title.is_empty() { FAINT } else { TEXT })
+            }
+            v.row("b", ui.Box { w: .Hug, h: .Fixed(14.0), align: .Center }) { mut v =>
+                let bits: Vec<str> = []
+                if r.ages.len() > 0 {
+                    let a = r.ages[0]
+                    bits.push(if a.space.is_empty() || s.is_space(a.space) { age_said(r.ages, 0) } else { "${age_said(r.ages, 0)} in ${a.space}" })
+                    bits.push(ago(s.now, a.at))
+                }
+                bits.push(r.c.id[0..std.num.min(r.c.id.len(), 8)].clone())
+                if r.above > 0 { bits.push("${plural(r.above, "change")} on top") }
+                clipped(mut v, "w", std.text.join(bits, "  ·  "), room, 11.0, ui.FACE_REGULAR, FAINT)
+            }
+        }
+        v.space()
+        if r.c.here { chip(mut v, "here", "Working copy", GREEN) } else if r.c.spaces.len() > 0 { chip(mut v, "space", "${r.c.spaces[0]}@", GREEN) }
+        if r.c.marks.len() > 0 { let m = mine_first(r.c.marks); chip(mut v, "mark", if m.len() == 1 { m[0].clone() } else { "${m[0]} +${m.len() - 1}" }, VIOLET) }
+        if r.c.fixed { chip(mut v, "fixed", "Immutable", MUTED) }
+        if r.c.torn { chip(mut v, "torn", "Conflict", RED) }
+        if s.rifts.len() > 2 && !on { tiny(mut v, "to", if i == s.rift_to { "✓ Compared" } else { "Compare" }, i == s.rift_to, .RiftTo(i)) }
+    }
+}
+
+priv fn look_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, whole: bool) {
+    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: .Some(rgb(if on { PICKED } else { RAISED })), color: .Some(rgb(if on { TEXT } else { MUTED })) }
+    v.button_styled(key, label, v.style(st), .RiftWhole(whole))
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+/// What's above the diff while a divergent change is settled.
+pub fn rifts_top(s: State, c: Change, mut v: ui.View<Msg>) {
+    v.col("rifts", ui.Box { h: .Fixed(s.about_h()) }) { mut v =>
+        v.row("h", ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            clipped(mut v, "t", if s.rifts.is_empty() { "Versions of ${named(c)}" } else { "${s.rifts.len()} versions of ${named(c)}" }, std.num.max<f32>(s.diff_w() - 340.0, 90.0), 16.0, ui.FACE_SEMIBOLD, TEXT)
+            v.space()
+            say(mut v, "s", s.rifts_said(), 11.5, ui.FACE_REGULAR, FAINT)
+            push(mut v, "x", "Close", false, .Rifts(false))
+        }
+        if s.rifts.len() < 2 {
+            let why = if !s.rift_error.is_empty() { s.rift_error.clone() } else if s.rift_job.is_empty() { "There's only one version left" } else { "Reading the versions…" }
+            v.row("none", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => clipped(mut v, "t", why, s.diff_w() - 36.0, 12.5, ui.FACE_REGULAR, if s.rift_error.is_empty() { FAINT } else { RED }) }
+            return
+        }
+        v.scroll("rows", ui.Box { h: .Fixed(s.rifts_h()) }) { mut v => for i in 0..s.rifts.len() { rift_row(s, s.rifts[i], i, mut v) } }
+        v.row("do", ui.Box { h: .Fixed(40.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            let keep = s.settle_trouble(.Keep)
+            if keep.is_empty() { push(mut v, "keep", if s.rifts.len() == 2 { "Keep this one…" } else { "Keep only this one…" }, true, .Settle(.Keep)) }
+            if s.settle_trouble(.Combine).is_empty() { push(mut v, "both", "Combine the two…", false, .Settle(.Combine)) }
+            if s.settle_trouble(.Apart).is_empty() { push(mut v, "apart", "Make it a change of its own…", false, .Settle(.Apart)) }
+            if !keep.is_empty() { clipped(mut v, "why", keep, s.diff_w() - 260.0, 12.0, ui.FACE_REGULAR, MUTED) }
+        }
+        v.row("with", ui.Box { h: .Fixed(32.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            look_button(mut v, "new", "What's different", !s.rift_whole, false)
+            look_button(mut v, "all", "All of its edits", s.rift_whole, true)
+            v.space()
+            let same = if s.diff() is .Some(d) { d.files.is_empty() && !s.rift_whole } else { false }
+            say(mut v, "s", if s.rift_whole { "Everything this version does" } else if same { "Both have the same edits and description" } else { "From the other version to this one" }, 12.0, ui.FACE_REGULAR, if same { GREEN } else { MUTED })
+        }
+    }
+}

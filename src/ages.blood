@@ -11,6 +11,8 @@ namespace ukemi
     pub op: str = ""
     pub snapshot: bool = false
     pub at: str = "0"
+    /// The workspace that was in.
+    pub space: str = ""
     /// What it was before. That's several after a squash.
     pub from: Vec<str> = []
     /// Bookmarks on remotes that are still at this version.
@@ -35,7 +37,7 @@ pub fn age_template() -> str {
     let fields: Vec<(str, str)> = [
         ("id", "commit.commit_id()"), ("change", "commit.change_id()"), ("text", "commit.description()")
         ("parents", "commit.parents().map(|p| p.commit_id())")
-        ("op", "operation.description()"), ("snapshot", "operation.snapshot()"), ("at", "operation.time().end().format(\"%s\")")
+        ("op", "operation.description()"), ("snapshot", "operation.snapshot()"), ("at", "operation.time().end().format(\"%s\")"), ("space", "operation.workspace_name()")
         ("from", "predecessors.map(|c| c.commit_id())"), ("far", "commit.remote_bookmarks().filter(|b| b.remote() != \"git\").map(|b| stringify(b))")
         ("adds", "self.inter_diff().stat().total_added()"), ("dels", "self.inter_diff().stat().total_removed()"), ("files", "self.inter_diff().stat().files().len()")
     ]
@@ -47,6 +49,7 @@ pub fn run_ages(jj: Jj, at: str, id: str) -> Found needs { std.sys.Process } {
     let o = match move run_jj(jj, at, ["evolog", "--revisions=$id", "--no-graph", "--limit=$AGES", "--template=${age_template()}", "--ignore-working-copy"]) { .Ok(o) => move o, .Err(e) => return .BadAges { id: id.clone(), why: move e } }
     let out: Vec<Age> = []
     for l in o.out.lines() { if l.starts_with("{") { out.push(try { std.json.decode<Age>(l.clone())? } catch { std.json.Bad { .. } => return .BadAges { id: id.clone(), why: "Couldn't read the versions of this change" } }) } }
+    for a in mut out { if a.space.ends_with("@") { let name = a.space[0..a.space.len() - 1].clone(); a.space = bare_name(name) } }
     .Ages { id: id.clone(), ages: move out }
 }
 
@@ -78,7 +81,7 @@ pub fn age_news(ages: Vec<Age>, i: u64) -> (bool, bool) {
 }
 
 /// The list of versions is shown.
-pub fn State.shows_ages(s: State) -> bool { s.aging && s.dropped is .None && !s.shows_marks() && !s.shows_times() && !s.shows_solve() && s.draft() is .None }
+pub fn State.shows_ages(s: State) -> bool { s.aging && !s.shows_rifts() && s.dropped is .None && !s.shows_marks() && !s.shows_times() && !s.shows_solve() && s.draft() is .None }
 
 /// The two versions that are compared, older first. The first version of all has nothing before it.
 pub fn State.compared(s: State) -> (Option<str>, str) {

@@ -88,6 +88,9 @@ pub struct Log {
     pub at: str = "0"
     /// The workspace it was done in, if any.
     pub space: str = ""
+    /// The arguments it ran with, and which steps it was one of, as `group_of` reads it from those.
+    pub args: str = ""
+    pub group: str = ""
 }
 /// How many of them are listed. Reading a thousand takes a few hundredths of a second.
 pub const OPS: u64 = 1000
@@ -104,21 +107,13 @@ pub fn next_undo(ops: Vec<Op>) -> Option<view Op> {
 
 /// `jj` makes a workspace in two operations: this is the start of what the second one is called, and of the first.
 const MADE_SPACE: str = "create initial working-copy commit in workspace "
-const ADDED_SPACE: str = "add workspace '"
+pub const ADDED_SPACE: str = "add workspace '"
 
 /// The workspace that the next undo takes back the making of. That takes two of them.
 pub fn unmakes(ops: Vec<Op>) -> str {
     let id: str = if next_undo(ops) is .Some(o) { if !o.text.starts_with(MADE_SPACE) { return "" }; o.id.clone() } else { return "" }
     for i in 0..ops.len() { if ops[i].id == id { return if i + 1 < ops.len() && ops[i + 1].text.starts_with(ADDED_SPACE) { ops[i].text[MADE_SPACE.len()..].clone() } else { "" } } }
     ""
-}
-
-/// Whether one redo would bring back only half of a new workspace.
-pub fn remakes(ops: Vec<Op>) -> bool {
-    if ops.len() < 2 || !ops[0].text.starts_with("undo: ") || !ops[1].text.starts_with("undo: ") { return false }
-    let to = went_to(ops[1].text) ?? return false
-    for o in ops { if o.id == to { return o.text.starts_with(ADDED_SPACE) } }
-    false
 }
 
 /// Whether there's an undo to take back.
@@ -131,13 +126,15 @@ priv fn redo_left(ops: Vec<Op>) -> bool {
     undos > redos
 }
 
-priv fn went_to(text: str) -> Option<str> {
+pub fn went_to(text: str) -> Option<str> {
     for p in ["undo: restore to operation ", "redo: restore to operation "] { if text.starts_with(p) { return .Some(text[p.len()..].clone()) } }
     .None
 }
 
-/// An operation in few words: ids are cut to eight characters.
-pub fn Op.said(o: Op) -> str {
+/// An operation in few words. Several steps of one thing are called what they do together.
+pub fn Op.said(o: Op) -> str { let g = group_said(o.group); if g.is_empty() { o.step_said() } else { g } }
+/// The same for that operation alone: ids are cut to eight characters.
+pub fn Op.step_said(o: Op) -> str {
     if o.root { return "the beginning" }
     if o.snapshot { return "edited files" }
     if o.text.starts_with("undo: ") { return "undo" }
@@ -180,8 +177,12 @@ pub enum What {
     Plan { args: Vec<str>, first: Vec<str> }
     /// What would be lost with the folder of a workspace.
     Leave { name: str, root: str }
-    /// Runs `first` and then `args`, if `on` is still the last operation.
-    Send { first: Vec<str>, args: Vec<str>, on: str }
+    /// Runs one after the other, if `on` is still the last operation.
+    Steps { steps: Vec<Vec<str>>, on: str }
+    /// The versions of a divergent change. `key` comes back with them.
+    Rifts { change: str, key: str }
+    /// What settling a divergent change comes to, or doing it if `on` isn't empty.
+    Settle { settle: Settle, revset: str, on: str }
 }
 
 pub enum Found {
@@ -193,6 +194,7 @@ pub enum Found {
     Whole { id: str, path: str, file: Option<File> }
     Ages { id: str, ages: Vec<Age> }
     BadAges { id: str, why: str }
+    Rifts { key: str, rifts: Vec<Rift>, why: str }
     /// What `jj` said about it.
     Did(str)
     /// Something else happened in the repository first, so nothing was done.
@@ -351,28 +353,36 @@ priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs 
 
 /// The last operations. None of them if they can't be read: then there's no undo, and the graph still shows.
 pub fn run_ops(jj: Jj, at: str, most: u64) -> Vec<Op> needs { std.sys.Process } {
-    let t = "json({\"id\" => id, \"text\" => description, \"snapshot\" => snapshot, \"root\" => root, \"space\" => workspace_name, \"at\" => time.end().format(\"%s\")}) ++ \"\\n\""
+    let t = "json({\"id\" => id, \"text\" => description, \"snapshot\" => snapshot, \"root\" => root, \"space\" => workspace_name, \"at\" => time.end().format(\"%s\"), \"args\" => attributes}) ++ \"\\n\""
     let .Ok(o) = run_jj(jj, at, ["op", "log", "--no-graph", "--limit=$most", "--template=$t", "--ignore-working-copy"]) else { return [] }
     let out: Vec<Op> = []
     for l in o.out.lines() { if l.starts_with("{") { 
         let o = try { std.json.decode<Op>(l.clone())? } catch { std.json.Bad { .. } => return [] }
         // It's written as in a revset: `name@`, in quotes if it has to be.
         if o.space.ends_with("@") { let name = o.space[0..o.space.len() - 1].clone(); o.space = bare_name(name) }
+        o.group = group_of(std.mem.take(mut o.args))
         out.push(move o)
     } }
     out
 }
 
 /// The last operation, once your latest edits are recorded.
-priv fn settle(jj: Jj, at: str) -> Result<str, str> needs { std.sys.Process } {
+pub fn settled(jj: Jj, at: str) -> Result<str, str> needs { std.sys.Process } {
     if run_jj(jj, at, ["util", "snapshot"]) is .Err(e) { return .Err(e.clone()) }
     let ops = run_ops(jj, at, 1)
     if ops.is_empty() { .Err("Couldn't read jj's operation log") } else { .Ok(ops[0].id.clone()) }
 }
 
 pub fn act(jj: Jj, at: str, args: Vec<str>, on: str) -> Found needs { std.sys.Process } {
-    if !on.is_empty() { match settle(jj, at) { .Ok(now) => if now != on { return .Moved }, .Err(e) => return .Failed(e.clone()) } }
+    if !on.is_empty() { match settled(jj, at) { .Ok(now) => if now != on { return .Moved }, .Err(e) => return .Failed(e.clone()) } }
     match run_jj(jj, at, args) { .Ok(o) => .Did(o.err.trim()), .Err(e) => .Failed(plainer(e)) }
+}
+
+/// It stops at the first one that doesn't work, and says what the last one did.
+priv fn run_steps(jj: Jj, at: str, steps: Vec<Vec<str>>, on: str) -> Found needs { std.sys.Process } {
+    let got: Found = .Did("")
+    for i in 0..steps.len() { got = act(jj, at, steps[i], if i == 0 { on } else { "" }); if !(got is .Did(_)) { break } }
+    got
 }
 
 /// One remote that can't be reached makes `jj` fetch none of them, so then each is asked by itself.
@@ -400,7 +410,7 @@ priv fn fetch(jj: Jj, at: str) -> Found needs { std.sys.Process } {
 /// and its operation log stay as they are. Applying it runs the command again rather than integrating this one,
 /// because `jj op integrate` adds operations of its own, and then one undo isn't enough.
 pub fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process, std.sys.Fs } {
-    let on = match settle(jj, at) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
+    let on = match settled(jj, at) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
     let absorbs = args.len() > 0 && args[0] == "absorb"
     let restores = args.len() > 1 && args[0] == "op"
     let all = args.clone()
@@ -414,6 +424,19 @@ pub fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { st
 const NOTHING: str = "That changes nothing"
 const SAME: str = "That's how the repository is now"
 const NO_HOME: str = "Nothing here can be absorbed: these lines don't belong to one earlier change that you can rewrite"
+
+/// The same for several commands, each on what the one before it came to.
+pub fn attempt_all(jj: Jj, at: str, steps: Vec<Vec<str>>, revset: str, on: str) -> Found needs { std.sys.Process, std.sys.Fs } {
+    let op = on.clone()
+    for args in steps {
+        let all = args.clone()
+        all.push("--at-operation=$op")
+        // A step may have nothing to do.
+        match move aside(jj, at, all) { .Ok(o) => op = o.0.clone(), .Err(e) => if e != NOTHING { return .Failed(move e) } }
+    }
+    if op == on { return .Failed(NOTHING.clone()) }
+    match move run_log(jj, at, revset, op) { .Ok(l) => .Tried { log: move l, op: move op, on: on.clone() }, .Err(e) => .Failed(move e) }
+}
 
 /// The commits that `jj absorb` says it moved lines to.
 pub fn read_into(said: str) -> Vec<str> {
@@ -443,7 +466,7 @@ priv fn plainer(e: str) -> str { if e.contains("expected 1 revisions (got 0)") {
 priv fn plan(jj: Jj, at: str, args: Vec<str>, first: Vec<str>) -> Found needs { std.sys.Process } {
     let all: Vec<str> = ["git", "push", "--dry-run"]
     if !first.is_empty() {
-        if settle(jj, at) is .Err(e) { return .Failed(e.clone()) }
+        if settled(jj, at) is .Err(e) { return .Failed(e.clone()) }
         match aside(jj, at, first) { .Ok(o) => all.push("--at-operation=${o.0}"), .Err(e) => return .Failed(e.clone()) }
     }
     for a in args { all.push(a.clone()) }
@@ -504,7 +527,9 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.
         .Torn { id } => run_torn(jj, job.at, id)
         .Mend { mend, revset, on } => run_mend(jj, job.at, mend, revset, on)
         .Plan { args, first } => plan(jj, job.at, args, first)
-        .Send { first, args, on } => match move act(jj, job.at, first, on) { .Did(_) => act(jj, job.at, args, ""), other => move other }
+        .Steps { steps, on } => run_steps(jj, job.at, steps, on)
+        .Rifts { change, key } => run_rifts(jj, job.at, change, key)
+        .Settle { settle, revset, on } => run_settle(jj, job.at, settle, revset, on)
     }
     Answer { seq: job.seq, got: move got }
 }
