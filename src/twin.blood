@@ -20,7 +20,8 @@ pub struct Twin {
 
 /// The change that's picked is shown side by side.
 pub fn State.shows_twin(s: State) -> bool {
-    if !s.beside || s.dropped is .Some(_) || s.shows_marks() || s.shows_times() || s.shows_solve() || s.draft() is .Some(_) { return false }
+    // A preview starts with the graph, since that's what it's of.
+    if !s.beside || (s.dropped is .Some(_) && !(s.twin_try && s.previews())) || s.shows_marks() || s.shows_times() || s.shows_solve() || s.draft() is .Some(_) { return false }
     if s.diff() is .Some(d) { !d.files.is_empty() } else { s.diff_error.is_empty() && !s.drawn.is_empty() }
 }
 
@@ -59,16 +60,8 @@ pub fn lay_twin(lines: Vec<Line>, whole: bool, cols: u64, h: f32) -> Panes {
             continue
         }
         if lines[i].counts() {
-            let side: u64 = 0
-            let tops = [true, true]
-            while i < lines.len() && (lines[i].counts() || lines[i].kind is .Meta) {
-                // That a line has no end is said on the side it's on.
-                if lines[i].kind is .Delete { side = 0 } else if lines[i].kind is .Add { side = 1 }
-                l.put(side, .Line(i), lines[i].text, if side == 0 { lines[i].old } else { lines[i].new }, tops[side])
-                tops[side] = false
-                i += 1
-            }
-            l.done(.Edit(n), from)
+            while i < lines.len() && (lines[i].counts() || lines[i].kind is .Meta) { i += 1 }
+            l.lay_edit(lines, start, i, n)
             n += 1
             continue
         }
@@ -80,6 +73,77 @@ pub fn lay_twin(lines: Vec<Line>, whole: bool, cols: u64, h: f32) -> Panes {
         l.done(.Same, from)
     }
     (move l).end(0, h)
+}
+
+/// What a line of an edit is like, for lines that belong together.
+priv fn tint_of(l: Line) -> Tint { if l.twin is .Some(_) { .Moved } else if l.soft { .Soft } else { .Plain } }
+
+/// Lays out an edit, the lines `from..to`. Lines that became others are next to them, and what only came or went
+/// has a block of its own, so that you see where in the edit it is.
+priv fn Loom.lay_edit(mut l: Loom, lines: Vec<Line>, from: u64, to: u64, n: u64) {
+    // That a line has no end is said on the side it's on, right below it.
+    let (old, new): (Vec<u64>, Vec<u64>) = ([], [])
+    let side: u64 = 0
+    for i in from..to {
+        if lines[i].kind is .Delete { side = 0 } else if lines[i].kind is .Add { side = 1 }
+        if side == 0 { old.push(i) } else { new.push(i) }
+    }
+    let (x, y): (u64, u64) = (0, 0)
+    while x < old.len() || y < new.len() {
+        let at = l.y.clone()
+        // Up to the next line that became another one, what's on each side has nothing to do with it.
+        let (p, q) = (x, y)
+        while p < old.len() && lines[old[p]].with is .None { p += 1 }
+        while q < new.len() && lines[new[q]].with is .None { q += 1 }
+        if p > x || q > y {
+            let moved = false
+            for k in x..p { if lines[old[k]].twin is .Some(_) { moved = true } }
+            for k in y..q { if lines[new[k]].twin is .Some(_) { moved = true } }
+            if !moved {
+                for k in x..p { l.put(0, .Line(old[k]), lines[old[k]].text, lines[old[k]].old, k == x) }
+                for k in y..q { l.put(1, .Line(new[k]), lines[new[k]].text, lines[new[k]].new, k == y) }
+                l.finish(.Edit(n), .Plain, at)
+            } else {
+                // What moved isn't what became of the lines next to it.
+                l.lay_runs(lines, old, x, p, 0, n)
+                l.lay_runs(lines, new, y, q, 1, n)
+            }
+            x = p
+            y = q
+            continue
+        }
+        // Pairs that are alike stay together.
+        let tint = if x < old.len() { tint_of(lines[old[x]]) } else { Tint.Plain }
+        let (a, b) = (x, y)
+        while x < old.len() && y < new.len() && lines[old[x]].with is .Some(_) && lines[new[y]].with is .Some(_) && tint_of(lines[old[x]]) == tint {
+            l.put(0, .Line(old[x]), lines[old[x]].text, lines[old[x]].old, x == a)
+            l.put(1, .Line(new[y]), lines[new[y]].text, lines[new[y]].new, y == b)
+            x += 1
+            y += 1
+            while x < old.len() && lines[old[x]].kind is .Meta { l.put(0, .Line(old[x]), lines[old[x]].text, 0, false); x += 1 }
+            while y < new.len() && lines[new[y]].kind is .Meta { l.put(1, .Line(new[y]), lines[new[y]].text, 0, false); y += 1 }
+        }
+        l.finish(.Edit(n), tint, at)
+        // Pairs are in the same order on both sides, so this only guards against a diff that isn't.
+        if x == a && y == b { x = old.len(); y = new.len() }
+    }
+}
+/// Lines of one side, with a block for each stretch that moved or didn't.
+priv fn Loom.lay_runs(mut l: Loom, lines: Vec<Line>, on: Vec<u64>, from: u64, to: u64, side: u64, n: u64) {
+    let i = from
+    while i < to {
+        let at = l.y.clone()
+        let (start, tint) = (i, tint_of(lines[on[i]]))
+        while i < to && (i == start || lines[on[i]].kind is .Meta || (tint_of(lines[on[i]]) == tint && (tint == Tint.Plain || !breaks_move(lines, on[i])))) { l.put(side, .Line(on[i]), lines[on[i]].text, if side == 0 { lines[on[i]].old } else { lines[on[i]].new }, i == start); i += 1 }
+        l.finish(.Edit(n), tint, at)
+    }
+}
+/// A line that moved from somewhere else than the one above it.
+priv fn breaks_move(lines: Vec<Line>, i: u64) -> bool {
+    if i == 0 { return true }
+    let a = lines[i - 1].twin ?? return true
+    let b = lines[i].twin ?? return true
+    a.0 != b.0 || a.1 + 1 != b.1
 }
 
 priv fn Twin.block_of(t: Twin, edit: u64) -> Option<u64> { for i in 0..t.panes.blocks.len() { if t.panes.blocks[i].kin == Kin.Edit(edit) { return .Some(i) } }; .None }
@@ -102,15 +166,17 @@ pub fn State.lay_twin_out(mut s: State) {
         next.panes = lay_twin(next.lines, next.whole, s.twin_cols(), h)
         next.panes.scroll(at, h)
         s.twin = .Some(move next)
+        s.go_twin_line()
         return
     }
+    s.sel = .None
     if bare { s.set_twin(move some, false); return }
     // Another file of the same change stays in sight until this one is here.
     if s.twin is .Some(t) { if t.change != s.picked_change() { s.twin = .None } }
     if !s.wholing.is_empty() { return }
     let id = s.drawn.clone()
     s.wholing = "$id $path"
-    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Whole { id: move id, path: move path, was: move was } })
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Whole { id: move id, path: move path, was: move was, op: s.shown_op() } })
 }
 
 /// Rows of one height, at the same place.
@@ -139,27 +205,70 @@ pub fn State.take_whole_file(mut s: State, id: str, path: str, move file: Option
 
 priv fn State.set_twin(mut s: State, move lines: Vec<Line>, whole: bool) {
     let h = s.twin_h()
-    let spots: Vec<Option<u64>> = if s.diff() is .Some(d) { spots_of(lines, d.files[s.twin_file()].lines) } else { [] }
-    let panes = lay_twin(lines, whole, s.twin_cols(), h)
+    let all = move lines
+    let spots: Vec<Option<u64>> = if s.diff() is .Some(d) { spots_of(all, d.files[s.twin_file()].lines) } else { [] }
+    // What moved is known from the diff of all files.
+    if s.diff() is .Some(d) { let f = d.files[s.twin_file()]; for i in 0..all.len() { all[i].twin = if spots[i] is .Some(k) { f.lines[k].twin } else { .None } } }
+    let panes = lay_twin(all, whole, s.twin_cols(), h)
     let edits: u64 = 0
-    for b in panes.blocks { if b.kin is .Edit(_) { edits += 1 } }
+    for b in panes.blocks { if b.kin is .Edit(n) { edits = n + 1 } }
     // A change that was rewritten is shown where you were in it.
     let change = s.picked_change()
     let kept: Option<(u64, f32)> = if s.twin is .Some(t) { if t.change == change && t.path == s.twin_path { .Some((t.at, t.panes.at)) } else { .None } } else { .None }
     let last = std.mem.replace(mut s.twin_last, false)
-    let t = Twin { id: s.drawn.clone(), change: move change, path: s.twin_path.clone(), lines: move lines, whole, spots: move spots, edits, panes: move panes }
+    let t = Twin { id: s.drawn.clone(), change: move change, path: s.twin_path.clone(), lines: move all, whole, spots: move spots, edits, panes: move panes }
     if kept is .Some(k) { t.at = std.num.min(k.0, if edits > 0 { edits - 1 } else { 0 }); t.panes.scroll(k.1, h) } else {
         t.at = if last && edits > 0 { edits - 1 } else { 0 }
         if t.block_of(t.at) is .Some(b) { t.panes.center(b, h) }
     }
     s.twin = .Some(move t)
+    s.sel = .None
+    s.seek_again()
+    s.go_twin_line()
+}
+
+/// The operation that what's shown is from, or nothing for now.
+pub fn State.shown_op(s: State) -> str { if s.dropped is .Some(m) { m.op.clone() } else { "" } }
+
+/// Goes to the line that was asked for, once its file is here. It's named by its place in the diff.
+priv fn State.go_twin_line(mut s: State) {
+    let to = s.twin_to ?? return
+    let i: Option<u64> = .None
+    if s.twin is .Some(t) { for k in 0..t.spots.len() { if t.spots[k] == .Some(to) { i = .Some(k) } } }
+    s.twin_to = .None
+    if i is .Some(k) { s.show_twin_line(k, 0) }
+}
+
+/// Scrolls to a line of the file, and makes its edit the one the keys are at.
+pub fn State.show_twin_line(mut s: State, line: u64, byte: u64) {
+    let h = s.twin_h()
+    let .Some(t) = std.mem.take(mut s.twin) else { return }
+    let next = move t
+    let pane: u64 = if next.lines[line].kind is .Delete { 0 } else { 1 }
+    for r in 0..next.panes.rows[pane].len() {
+        let row = next.panes.rows[pane][r]
+        if row.cell != Cell.Line(line) || (byte >= row.to && row.to > row.from) { continue }
+        if next.panes.blocks[row.block].kin is .Edit(n) { next.at = n }
+        next.panes.show_row(pane, r, h)
+        break
+    }
+    s.twin = .Some(move next)
+}
+
+/// The first line that's in sight on the right side.
+pub fn State.twin_line_in_sight(s: State) -> u64 {
+    let .Some(t) = s.twin else { return 0 }
+    let off = ui.engine.points(t.panes.lists[1].offset())
+    for r in 0..t.panes.rows[1].len() { if t.panes.tops[1][r] >= off { if t.panes.rows[1][r].cell is .Line(i) { return i } } }
+    0
 }
 
 /// Opens a file of the change side by side, or goes to it.
 pub fn State.open_twin(mut s: State, file: u64, last: bool) {
-    if s.dropped is .Some(_) || s.draft() is .Some(_) { return }
+    if (s.dropped is .Some(_) && !s.previews()) || s.draft() is .Some(_) { return }
     let path: str = if s.diff() is .Some(d) { if file >= d.files.len() { return }; d.files[file].path.clone() } else { return }
     s.beside = true
+    s.twin_try = s.dropped is .Some(_)
     s.marking = false
     s.timing = false
     s.twin_path = move path
@@ -205,8 +314,10 @@ pub fn State.step_edit(mut s: State, down: bool) {
         for i in 0..p.blocks.len() {
             let end = top + p.blocks[i].tall()
             if p.blocks[i].kin is .Edit(n) {
+                // An edit is named by its first block.
+                let first = i == 0 || p.blocks[i - 1].kin != p.blocks[i].kin
                 if n == t.at && end > p.at && top < p.at + h { seen = true }
-                if down { if n == t.at + 1 { next = .Some((n, i)) }; if near is .None && top > level { near = .Some((n, i)) } } else { if n + 1 == t.at { next = .Some((n, i)) }; if end < level { near = .Some((n, i)) } }
+                if first { if down { if n == t.at + 1 { next = .Some((n, i)) }; if near is .None && top > level { near = .Some((n, i)) } } else { if n + 1 == t.at { next = .Some((n, i)) }; if end < level { near = .Some((n, i)) } } }
             }
             top = end
         }
@@ -231,8 +342,7 @@ pub fn State.scroll_twin(mut s: State, to: f32) {
 /// The lines of an edit, by their places in the diff.
 priv fn Twin.edit_spots(t: Twin, edit: u64) -> Vec<u64> {
     let out: Vec<u64> = []
-    let .Some(b) = t.block_of(edit) else { return out }
-    for rows in t.panes.rows { for r in rows { if r.block == b && r.from == 0 { if r.cell is .Line(i) { if t.spots[i] is .Some(x) { out.push(x) } } } } }
+    for rows in t.panes.rows { for r in rows { if t.panes.blocks[r.block].kin == Kin.Edit(edit) && r.from == 0 { if r.cell is .Line(i) { if t.lines[i].counts() { if t.spots[i] is .Some(x) { out.push(x) } } } } } }
     out
 }
 /// How much of an edit is picked to split off.

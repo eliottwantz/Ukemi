@@ -16,7 +16,7 @@ priv fn is_blank(s: str) -> bool { s.trim().is_empty() }
 
 /// Which of `a` is which of `b`, by their longest common sequence, or `.None` if that's too much work.
 /// `heavy` counts longer ones for more, so that words matter more than signs.
-priv fn paired(a: Vec<str>, b: Vec<str>, heavy: bool) -> Option<Vec<(u64, u64)>> {
+pub fn paired(a: Vec<str>, b: Vec<str>, heavy: bool) -> Option<Vec<(u64, u64)>> {
     let head: u64 = 0
     while head < a.len() && head < b.len() && a[head] == b[head] { head += 1 }
     let tail: u64 = 0

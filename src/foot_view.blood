@@ -83,6 +83,7 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
                 return
             }
             if m.how == How.Solve { say(mut v, "to", "with conflicts resolved", 12.5, ui.FACE_REGULAR, MUTED); return }
+            if m.old is .Some(a) { say(mut v, "to", "with its files as they were ${ago(s.now, a.at)}", 12.5, ui.FACE_REGULAR, MUTED); return }
             if m.how == How.Absorb { say(mut v, "to", "absorbed into the changes that last touched its lines", 12.5, ui.FACE_REGULAR, MUTED); return }
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)

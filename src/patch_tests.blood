@@ -31,3 +31,39 @@ test "wrap_cols keeps every byte and counts wide characters twice" {
     assert wrap_cols("日本語", 0, 9, 4) == [(0, 6), (6, 9)]
     assert wrap_cols("", 0, 0, 4) == [(0, 0)]
 }
+
+priv fn read_one(body: str) -> Vec<Line> { read_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,9 +1,9 @@\n$body")[0].lines.clone() }
+
+test "a block that's only indented stays the same block, and what's around it is new" {
+    let ls = read_one("-three();\n-four(a);\n-five();\n+if x {\n+    three();\n+    four(b);\n+    five();\n+}\n")
+    assert ls[1].with == .Some(5) && ls[1].soft && ls[5].soft && ls[5].with == .Some(1)
+    // One of its lines changed for real too.
+    assert ls[2].with == .Some(6) && !ls[2].soft && ls[2].text[ls[2].marks[0].0..ls[2].marks[0].1] == "a"
+    assert ls[4].with is .None && ls[8].with is .None && ls[3].with == .Some(7)
+    // Lines with nothing in common are no pair, unless there's only one of each.
+    let un = read_one("-alpha beta\n-gamma delta\n+one two\n+three four\n+five six\n")
+    for l in un { assert l.with is .None }
+    assert read_one("-alpha\n+zzz\n")[1].with == .Some(2)
+    // A file whose last line had no end.
+    let end = read_one("-let a = 1\n\\ No newline at end of file\n+let a = 2\n")
+    assert end[1].with == .Some(3) && end[1].marks.len() == 1
+}
+
+test "code that moved is found, also in another file and at another indent, and a lone brace isn't" {
+    let block: str = "fn moved_one() {\n    let total = sum(all)\n    total * 2\n}\n"
+    let (gone, come): (str, str) = ("", "")
+    for l in block.lines() { gone.push("-$l\n"); come.push("+    $l\n") }
+    let fs = read_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,6 +1,2 @@\n x\n$gone y\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1,1 +1,5 @@\n z\n$come")
+    for k in 0u64..4 { assert fs[0].lines[2 + k].twin == .Some((1, 2 + k)) && fs[1].lines[2 + k].twin == .Some((0, 2 + k)) }
+    let small = read_diff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n-}\n-x\n k\n+}\n+x\n")
+    for l in small[0].lines { assert l.twin is .None }
+}
+
+test "a part of a line is copied as it's written, with its tabs" {
+    let l = read_one("+\ta\tb é\n")[1].clone()
+    assert l.text == "    a   b é"
+    std.test.assert_eq("all", l.source(0, l.text.len()), "\ta\tb é")
+    std.test.assert_eq("part", l.source(4, 9), "a\tb")
+    std.test.assert_eq("in a tab", l.source(2, 5), "\ta")
+    assert read_one("+plain text\n")[1].source(6, 10) == "text"
+}

@@ -1,0 +1,122 @@
+/// Versions of a change: against the real `jj`, and in the window.
+namespace ukemi
+
+priv fn ages_of(at: str, id: str) -> Vec<Age> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } { if doing(at, .Ages { id: id.clone() }) is .Ages { ages, .. } { ages.clone() } else { [] } }
+priv fn how(ages: Vec<Age>) -> str { std.text.join([age_said(ages, i) for i in 0..ages.len()], ", ") }
+
+test "the versions of a change say how they came to be, and any two are compared without what changed below" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        sample(at)?
+        let _ = jj(at, ["new", "description(exact:\"left\\n\")"])?
+        std.sys.write_text("$at/c.txt", "one\n")?
+        let _ = jj(at, ["describe", "-m", "work"])?
+        std.sys.write_text("$at/c.txt", "one\ntwo\n")?
+        let _ = jj(at, ["describe", "-m", "work, better"])?
+        // The change below gets another file, and this one follows.
+        let _ = jj(at, ["new"])?
+        std.sys.write_text("$at/below.txt", "x\n")?
+        let _ = jj(at, ["squash", "--into", "description(exact:\"left\\n\")"])?
+        let _ = jj(at, ["new", "description(exact:\"work, better\\n\")", "-m", "more"])?
+        std.sys.write_text("$at/d.txt", "d\n")?
+        let _ = jj(at, ["squash", "--into", "description(exact:\"work, better\\n\")", "--use-destination-message"])?
+        let l = log_of(at, "")
+        let c = titled(l, "work, better")
+        let ages = ages_of(at, c.id)
+        assert ages[0].id == c.id && ages[0].change == c.change
+        std.test.assert_eq("how", how([a.clone() for a in ages if a.change == c.change]), "Squashed, Rebased, since one below it changed, Described, Edited files, Described, Edited files, Created")
+        // A squash brings the other change along, and its own version before is the one it's compared with.
+        assert ages.len() > 7 && ages[0].from.len() == 2 && prior(ages, 0) is .Some(p) && p == ages[0].from[0]
+        let first = ages[ages.len() - 1].clone()
+        assert prior(ages, ages.len() - 1) is .None && first.files == 0
+        // From the first edit until now: what this change did, its description, and nothing from below.
+        let mine: Vec<str> = [a.id.clone() for a in ages if a.change == c.change]
+        let old = mine[5].clone()
+        let files: Vec<File> = if doing(at, .Diff { id: "$old..${c.id}", op: "" }) is .Diff { files, .. } { files.clone() } else { [] }
+        std.test.assert_eq("files", std.text.join([shown_path(f.path) for f in files], " "), "Description c.txt d.txt")
+        assert files[1].adds == 1 && files[1].dels == 0
+        // The same, with all of a file.
+        let whole: Option<File> = if doing(at, .Whole { id: "$old..${c.id}", path: "c.txt", was: "", op: "" }) is .Whole { file, .. } { file.clone() } else { .None }
+        assert whole is .Some(f) && f.lines.len() == 3 && f.adds == 1
+        assert doing(at, .Ages { id: "nope" }) is .BadAges { .. }
+        // The files of an earlier version come back, and one undo takes that back.
+        let from = c.clone()
+        let back = Move { from: from.clone(), onto: move from, how: .Old, old: .Some(ages[0].clone()) }
+        std.sys.write_text("$at/c.txt", "other\n")?
+        let _ = jj(at, ["squash", "--into", "description(exact:\"work, better\\n\")", "--use-destination-message"])?
+        assert file_at(at, "work, better", "c.txt") == "other"
+        assert doing(at, .Try { args: move_args(back), revset: "" }) is .Tried { .. } && file_at(at, "work, better", "c.txt") == "other"
+        assert doing(at, .Act { args: move_args(back), on: "" }) is .Did(_)
+        assert file_at(at, "work, better", "c.txt") == "one\ntwo" && last(log_of(at, "")).starts_with("restore")
+    }
+}
+
+priv fn an_age(id: str, op: str, from: Vec<str>) -> Age { Age { id: id.clone(), change: "ca", op: op.clone(), from: from.clone(), parents: ["p"], at: "1" } }
+priv fn asked(s: State) -> str { if s.outbox.len() == 0 { "" } else { match s.outbox[s.outbox.len() - 1].what { .Diff { id, .. } => id.clone(), .Ages { id } => "ages $id", _ => "other" } } }
+
+test "versions are gone through with the arrows, compared, and shown side by side" {
+    let s = shown_with(REWORKED)
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    paint(mut w, s)
+    keyed(mut w, mut s, .Char { ch: 'h' })
+    assert s.shows_ages() && asked(s) == "ages a" && !s.can_cut()
+    paint(mut w, s)
+    let all: Vec<Age> = [an_age("a", "describe commit x", ["b"]), an_age("b", "snapshot", ["c"]), an_age("c", "rebase commit x", ["d"]), an_age("d", "new empty commit", [])]
+    all[1].snapshot = true
+    all[2].far = ["me@origin"]
+    s.outbox.clear()
+    s.take(Answer { seq: 0, got: .Ages { id: "a", ages: all.clone() } })
+    paint(mut w, s)
+    // At first, what the last step did.
+    assert asked(s) == "b..a" && s.compared_said().starts_with("Described")
+    s.take(Answer { seq: 0, got: .Diff { id: "b..a", files: read_diff(REWORKED), cut: false } })
+    keyed(mut w, mut s, .Down)
+    assert s.age_at == 1 && asked(s) == "c..b" && !s.can_cut()
+    s.take(Answer { seq: 0, got: .Diff { id: "c..b", files: read_diff(REWORKED), cut: false } })
+    send(mut s, .AgeBase(.Now))
+    assert s.drawn == "b..a" && s.diff() is .Some(_)
+    // Any other one, whichever is older.
+    send(mut s, .AgeBase(.Pinned("c")))
+    assert s.compared() == (.Some("c"), "b")
+    send(mut s, .AgeAt(3))
+    assert s.compared() == (.Some("d"), "c") && s.pushed_age() == .Some(2)
+    s.outbox.clear()
+    s.diffing = ""
+    send(mut s, .AgeBase(.Before))
+    // The first version has nothing before it, so it's shown as it was.
+    assert s.compared() == (.None, "d") && s.drawn == "d"
+    s.diffing = ""
+    // The keys for versions work side by side too.
+    send(mut s, .AgeAt(1))
+    send(mut s, .Beside)
+    paint(mut w, s)
+    assert s.shows_twin()
+    keyed(mut w, mut s, .Char { ch: ']' })
+    assert s.age_at == 0 && s.drawn == "b..a" && s.shows_twin()
+    keyed(mut w, mut s, .Escape)
+    assert !s.shows_twin() && s.shows_ages()
+    // A rewrite elsewhere brings a new version, and you stay where you are.
+    send(mut s, .AgeAt(1))
+    let c = Change { id: "a2", change: "ca", head: "c", rest: "a", text: "One" }
+    s.outbox.clear()
+    s.diffing = ""
+    send(mut s, .Refresh)
+    s.take(Answer { seq: s.seq, got: .Log(Log { root: "/r", revset: "all()", knots: lay_graph([c.links()]), changes: [move c] }) })
+    assert s.age_job == "a2" && s.drawn == "c..b"
+    all.insert(0, an_age("a2", "snapshot", ["a"]))?
+    s.take(Answer { seq: 0, got: .Ages { id: "a2", ages: all.clone() } })
+    assert s.age_at == 2 && s.drawn == "c..b" && s.can_go_back()
+    paint(mut w, s)
+    // Its files can come back, after a preview.
+    s.outbox.clear()
+    send(mut s, .AgeBack)
+    assert s.dropped is .Some(m) && m.how == How.Old && !s.shows_ages() && std.text.join(move_args(m), " ").starts_with("restore --from=b --into=")
+    paint(mut w, s)
+    send(mut s, .No)
+    keyed(mut w, mut s, .Char { ch: 'h' })
+    keyed(mut w, mut s, .Escape)
+    assert !s.aging && s.drawn == "a2"
+}

@@ -8,6 +8,10 @@ pub const USED: Hue = Hue { ground: 0x1B4032, edge: 0x4CB583, mark: 0x2A7254 }
 priv const IDLE: Hue = Hue { ground: 0x23282F, edge: 0x48515D, mark: 0x39414C }
 pub const AUTO: Hue = Hue { ground: 0x203552, edge: 0x5C93CE, mark: 0x325480 }
 
+/// Code that's somewhere else too, and lines of which only the spaces changed.
+pub const MOVED: Hue = Hue { ground: 0x2A2346, edge: 0x8F78D6, mark: 0x4A3D7A }
+pub const SOFT: Hue = Hue { ground: 0x1C2128, edge: 0x3A4450, mark: 0x1C2128 }
+
 /// The hue of a block in a pane, where the result is 1. `.None` if it's the same everywhere.
 priv fn hue(t: Solve, file: u64, kin: Kin, pane: u64) -> Option<Hue> {
     match kin {
@@ -63,7 +67,12 @@ pub fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) 
     v.button_styled(key, label, v.style(st), move msg)
 }
 
-priv fn number(mut v: ui.View<Msg>, no: u64, strong: bool) {
+priv fn number(mut v: ui.View<Msg>, no: u64, strong: bool, kin: Kin, file: u64) {
+    // The text beside it is there to be selected. This is what's pressed through accessibility.
+    if kin is .Clash(piece) { v.row("n", ui.Box { w: .Fixed(PANE_NUM_W - 10.0), h: .Fixed(CODE_H) }) { mut v => v.on_click(.Focus { file, piece }); number_text(mut v, no, strong) }; return }
+    number_text(mut v, no, strong)
+}
+priv fn number_text(mut v: ui.View<Msg>, no: u64, strong: bool) {
     let st = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(if strong { MUTED } else { 0x4C5560 })) })
     v.text_box("no", if no > 0 { "$no" } else { "" }, .Fixed(PANE_NUM_W - 10.0), .Fixed(CODE_H), st)
 }
@@ -91,15 +100,14 @@ priv fn pane_row(s: State, t: Solve, p: Panes, pane: u64, r: u64, cw: f32, mut v
     let ground = if look is .Some(h) { h.ground } else { BG }
     let base = if row.cell is .Side { side, .. } { pane == 1 && side == 1 && (if kin is .Clash(piece) { t.is_open(p.file, piece) } else { false }) } else { false }
     v.row_ix(r, ui.Box { h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(ground)), clip_children: true }) }) { mut v =>
-        if kin is .Clash(piece) { v.on_click(.Focus { file: p.file, piece }) }
-        if pane > 0 { v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(if at && pane == 1 { ACCENT } else { ground })) }) }); number(mut v, row.no, look is .Some(_)); v.spacer("g", .Fixed(7.0), .Fill) } else { v.spacer("g", .Fixed(PANE_PAD), .Fill) }
+        if pane > 0 { v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(if at && pane == 1 { ACCENT } else { ground })) }) }); number(mut v, row.no, look is .Some(_), kin, p.file); v.spacer("g", .Fixed(7.0), .Fill) } else { v.spacer("g", .Fixed(PANE_PAD), .Fill) }
         let acts = pane == 1 && row.top && kin is .Clash(_)
         let room = w - PANE_NUM_W - PANE_PAD
         v.row("t", ui.Box { w: .Fixed(room), h: .Fixed(CODE_H), align: .Center, gap: if acts { 5.0 } else { 0.0 }, style: v.style(ui.Style { clip_children: true, opacity: if base && !acts { 0.55 } else { 1.0 } }) }) { mut v =>
             if acts { clash_acts(s, t, p, r, cw, mut v); return }
-            if cell_line(t, p.file, row.cell) is .Some(l) { code_text(l, row.from, row.to, cw, if look is .Some(h) { h.mark } else { ground }, mut v) }
+            if cell_line(t, p.file, row.cell) is .Some(l) { code_text(l, row.from, row.to, cw, if look is .Some(h) { h.mark } else { ground }, s.overs(.Merge, pane, r), mut v) }
         }
-        if pane == 0 { number(mut v, row.no, look is .Some(_)) }
+        if pane == 0 { number(mut v, row.no, look is .Some(_), kin, p.file) }
     }
 }
 
@@ -111,7 +119,7 @@ priv fn clash_acts(s: State, t: Solve, p: Panes, r: u64, cw: f32, mut v: ui.View
     let open = t.is_open(file, piece)
     if cell_line(t, file, row.cell) is .Some(l) {
         let mark = if hue(t, file, .Clash(piece), 1) is .Some(h) { h.mark } else { BG }
-        v.row("code", ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { clip_children: true, opacity: if open { 0.55 } else { 1.0 } }) }) { mut v => code_text(l, row.from, row.to, cw, mark, mut v) }
+        v.row("code", ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { clip_children: true, opacity: if open { 0.55 } else { 1.0 } }) }) { mut v => code_text(l, row.from, row.to, cw, mark, s.overs(.Merge, 1, r), mut v) }
     } else { v.row("none", ui.Box { h: .Fixed(CODE_H), align: .Center }) { mut v => say(mut v, "t", if open { "Nothing here before" } else if t.files[file].solved(t.choices[file]) is .None { "The file is deleted" } else { "Nothing" }, 11.0, ui.FACE_REGULAR, FAINT) } }
     if s.own is .Some(_) { return }
     if open && t.mix(file, piece) is .Some(_) { tiny(mut v, "mix", "Combine", true, .Mix { file, piece }) }
@@ -284,6 +292,7 @@ pub fn merge_side(s: State, p: Panes, mut v: ui.View<Msg>) {
             pane(s, t, p, 2, "right", cw, mut v)
             chart(p, s.panes_h(), clash_inks(t, p), mut v)
         }
+        v.on_input_masked(TEXT_INPUT) { move ev => if select_input(s, .Merge, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
         v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelSolve(dy)) } else { .Pass } }
     }
 }

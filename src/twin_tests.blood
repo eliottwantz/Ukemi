@@ -126,3 +126,148 @@ test "a change opens side by side, goes from edit to edit and file to file, and 
     keyed(mut w, mut s, .Escape)
     assert !s.beside && s.twin is .None
 }
+
+priv const REWORKED: str = "diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,9 +1,8 @@
+ fn run() {
+-    three();
+-    four();
++    if ready {
++        three();
++        four();
++    }
+ }
+-fn helper(a: int) {
+-    let total = sum(a)
+-    total * 2
+-}
+ end
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1,1 +1,5 @@
+ top
++fn helper(a: int) {
++    let total = sum(a)
++    total * 2
++}
+"
+
+/// A change with this diff, picked and drawn.
+priv fn shown_with(diff: str) -> State {
+    let s = State {}
+    send(mut s, .Open("/r"))
+    let c = Change { id: "a", change: "ca", head: "c", rest: "a", text: "One" }
+    s.take(Answer { seq: s.outbox[0].seq, got: .Log(Log { root: "/r", revset: "all()", knots: lay_graph([c.links()]), changes: [move c] }) })
+    s.take(Answer { seq: s.seq, got: .Diff { id: "a", files: read_diff(diff), cut: false } })
+    s.outbox.clear()
+    s
+}
+priv fn point(mut w: ui.Scene<Msg>, mut s: State, at: Vec<(f32, f32)>) {
+    // Down at the first place, over the others, and up at the last.
+    for i in 0..at.len() + 1 {
+        let (x, y) = at[std.num.min(i, at.len() - 1)]
+        if i == 0 { w.input_with(mut s, .Move { x, y }, draw) { mut s, move m, move cmds => update(mut s, move m, mut cmds); cmds } }
+        w.input_with(mut s, if i == 0 { .Down { x, y } } else if i == at.len() { .Up { x, y } } else { .Move { x, y } }, draw) { mut s, move m, move cmds => update(mut s, move m, mut cmds); cmds }
+        paint(mut w, s)
+    }
+}
+
+test "ribbons join the lines that became one another, and what moved leads to where it is" {
+    let fs = read_diff(REWORKED)
+    let p = lay_twin(fs[0].lines, false, 80, 300.0)
+    let kinds: Vec<str> = []
+    for b in p.blocks { if b.kin is .Edit(n) { kinds.push("$n:${((b.y[0].1 - b.y[0].0) / CODE_H).to_u64()}>${((b.y[1].1 - b.y[1].0) / CODE_H).to_u64()}${match b.tint { .Plain => "", .Soft => " soft", .Moved => " moved" }}") } }
+    // An `if` around two lines: its first line, the lines that only moved to the side, and its brace.
+    std.test.assert_eq("blocks", std.text.join(kinds, ", "), "0:0>1, 0:2>2 soft, 0:0>1, 1:4>0 moved")
+    let s = shown_with(REWORKED)
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    paint(mut w, s)
+    keyed(mut w, mut s, .Char { ch: 'v' })
+    s.take(Answer { seq: 0, got: .Whole { id: "a", path: "a.rs", file: .None } })
+    paint(mut w, s)
+    // All of its blocks are one edit for the keys, and for picking.
+    assert s.twin is .Some(t) && t.edits == 2
+    keyed(mut w, mut s, .Down)
+    assert s.twin is .Some(t) && t.at == 1
+    send(mut s, .Cut)
+    send(mut s, .CutEdit(0))
+    assert s.cut_count().0 == 6
+    if s.twin is .Some(t) { assert s.edit_much(t, 0) == Much.All }
+    send(mut s, .CutDrop)
+    // The line in the other file, once that's here.
+    if s.diff() is .Some(d) { let to = moved_said(d, 0, d.files[0].lines[9]); assert to is .Some(m) && m.0 == 1 && m.2 == "to b.rs:2"; assert starts_move(d, 0, 9) && !starts_move(d, 0, 10) } else { assert false }
+    s.outbox.clear()
+    send(mut s, .GoLine { file: 1, line: 2 })
+    assert s.twin_path == "b.rs" && s.outbox.len() == 1
+    s.take(Answer { seq: 0, got: .Whole { id: "a", path: "b.rs", file: .None } })
+    assert s.twin is .Some(t) && t.path == "b.rs" && s.twin_to is .None
+}
+
+test "text is selected with the mouse and copied as the code it is" {
+    let s = shown_with(REWORKED)
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    paint(mut w, s)
+    let y_of = 0.0f32
+    let first: u64 = 0
+    for i in 0..s.rows.len() { if s.rows[i] is .Code { file: 0, line: 1, .. } { first = i; break }; y_of += s.heights[i] }
+    let (x, y) = (s.split + EDGE_W + NUM_W * 2.0 - 6.0 + SIGN_W, TOP_H + s.about_h() + y_of + CODE_H * 0.5)
+    // From the first line over what's gone to the third new one: only the new file's lines.
+    point(mut w, mut s, [(x + 1.0, y), (x + 60.0, y + CODE_H * 3.0), (x + 500.0, y + CODE_H * 4.0)])
+    assert s.sel is .Some(z) && !z.live && z.a.0 == first
+    std.test.assert_eq("new", s.selected_text(), "fn run() {\n    if ready {\n        three();")
+    // One that starts on a line that's gone is of the old file.
+    point(mut w, mut s, [(x + 1.0, y + CODE_H), (x + 500.0, y + CODE_H * 7.0)])
+    std.test.assert_eq("old", s.selected_text(), "    three();\n    four();\n}")
+    // A click selects nothing, and letters are still shortcuts after it.
+    point(mut w, mut s, [(x + 1.0, y)])
+    assert s.sel is .None
+    send(mut s, .SelDown { area: .Flat, pane: 0, row: first, col: 4, clicks: 2, more: false })
+    assert s.selected_text() == "run"
+    send(mut s, .SelDown { area: .Flat, pane: 0, row: first, col: 4, clicks: 3, more: false })
+    assert s.selected_text() == "fn run() {"
+    send(mut s, .SelUp)
+    keyed(mut w, mut s, .Char { ch: 'v' })
+    assert s.sel is .None && s.beside
+    s.take(Answer { seq: 0, got: .Whole { id: "a", path: "a.rs", file: .None } })
+    paint(mut w, s)
+    // Side by side, a selection stays in its pane. The heading is the first row.
+    let top = TOP_H + TWIN_TOP_H + TWIN_HEAD_H + CODE_H * 1.5
+    let right = s.twin_side() + s.twin_w() + GUT_W + TWIN_DOT_W + PANE_NUM_W - 10.0 + PANE_PAD
+    point(mut w, mut s, [(right + 1.0, top), (right - 400.0, top + CODE_H * 2.0)])
+    std.test.assert_eq("right", s.selected_text(), "fn run() {\n    if ready {\n")
+    keyed(mut w, mut s, .Escape)
+    assert !s.beside && s.sel is .None
+}
+
+test "text is found in the diff, and Return goes from one to the next" {
+    let s = shown_with(REWORKED)
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    paint(mut w, s)
+    assert hits_in("Total total", "total") == [(0, 5), (6, 11)] && hits_in("Total total", "Total") == [(0, 5)] && hits_in("aaa", "") .is_empty()
+    w.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } }, draw) { mut s, move m, move cmds => update(mut s, move m, mut cmds); cmds }
+    paint(mut w, s)
+    w.input_with(mut s, .Commit { text: "total" }, draw) { mut s, move m, move cmds => update(mut s, move m, mut cmds); cmds }
+    paint(mut w, s)
+    // Twice where it was, and twice where it moved to.
+    assert s.seek_field.value == "total" && s.seek.hits.len() == 4 && s.seek.at == 0
+    keyed(mut w, mut s, .Enter)
+    keyed(mut w, mut s, .Enter)
+    assert s.seek.at == 2 && s.seek.hits[2].file == 1
+    send(mut s, .StepHit { down: false })
+    send(mut s, .StepHit { down: true })
+    send(mut s, .StepHit { down: true })
+    send(mut s, .StepHit { down: true })
+    assert s.seek.at == 0
+    // Side by side it's about the file that's shown.
+    send(mut s, .Beside)
+    s.take(Answer { seq: 0, got: .Whole { id: "a", path: s.twin_path.clone(), file: .None } })
+    assert s.seek.hits.len() == 2
+    keyed(mut w, mut s, .Escape)
+    assert s.seek_field.value.is_empty() && s.seek.hits.is_empty() && s.beside
+}

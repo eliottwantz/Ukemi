@@ -12,7 +12,7 @@ pub fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg:
 }
 
 priv fn text_row(r: u64, l: Line, from: u64, to: u64, cw: f32, bg: u32, mark: u32, edge: Option<u32>, mut v: ui.View<Msg>) {
-    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(bg)), clip_children: true }) }) { mut v => stripe(mut v, edge); code_text(l, from, to, cw, mark, mut v) }
+    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(bg)), clip_children: true }) }) { mut v => stripe(mut v, edge); code_text(l, from, to, cw, mark, [], mut v) }
 }
 
 /// The line along everything that's part of a conflict. Lines that all sides share have none.

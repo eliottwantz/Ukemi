@@ -1,0 +1,296 @@
+/// Text in a diff or in the panes of a conflict: selecting it to copy, and finding it.
+namespace ukemi
+
+/// Where rows of code are shown: the diff in one column, side by side, or in three panes.
+@derive(Copy, Eq, Show) pub enum Area { Flat, Twin, Merge }
+
+/// Text that's selected, from where it started to where the pointer went: each a row and a byte of its line.
+@derive(Copy, Eq, Show) pub struct Sel {
+    pub area: Area
+    pub pane: u64
+    pub a: (u64, u64)
+    pub b: (u64, u64)
+    /// The mouse button is still down.
+    pub live: bool = false
+    /// How many rows there were. With another number, they aren't the same ones.
+    pub of: u64 = 0
+}
+
+/// Something that was found: which file of the diff, which line, and which bytes of it.
+@derive(Copy, Eq, Show) pub struct Hit { pub file: u64, pub line: u64, pub from: u64, pub to: u64 }
+
+/// More than these aren't counted.
+pub const HITS_MAX: u64 = 10_000
+
+/// The part of a line that a row shows, if it shows one.
+pub fn State.row_line(s: State, area: Area, pane: u64, row: u64) -> Option<view Line> {
+    match area {
+        .Flat => { let .Some(d) = s.diff() else { return .None }; if row < s.rows.len() { if s.rows[row] is .Code { file, line, .. } { return .Some(d.files[file].lines[line]) } }; .None }
+        .Twin => { let .Some(t) = s.twin else { return .None }; if row < t.panes.rows[pane].len() { if t.panes.rows[pane][row].cell is .Line(i) { return .Some(t.lines[i]) } }; .None }
+        .Merge => { let .Some(p) = s.panes else { return .None }; if row >= p.rows[pane].len() { return .None }; let (file, c) = (p.file, p.rows[pane][row].cell); s.pane_line(file, c) }
+    }
+}
+/// The line of a row in the three panes. What a view is of has to be named here, so it can't be `cell_line`.
+priv fn State.pane_line(s: State, file: u64, c: Cell) -> Option<view Line> {
+    let .Some(t) = s.solve else { return .None }
+    match c {
+        .Whole { side, line } => .Some(t.files[file].wholes[side][line])
+        .Same { piece, line } => if t.files[file].pieces[piece] is .Same { lines, .. } { .Some(lines[line]) } else { .None }
+        .Side { piece, side, line } => if t.files[file].pieces[piece] is .Clash { sides, .. } { .Some(sides[side].lines[line]) } else { .None }
+        .Made { piece, line } => match t.choices[file][piece] { .Own { lines, .. } | .Mixed { lines, .. } => .Some(lines[line]), _ => .None }
+        _ => .None
+    }
+}
+priv fn State.row_span(s: State, area: Area, pane: u64, row: u64) -> (u64, u64) {
+    match area {
+        .Flat => if s.rows[row] is .Code { from, to, .. } { (from, to) } else { (0, 0) }
+        .Twin => if s.twin is .Some(t) { (t.panes.rows[pane][row].from, t.panes.rows[pane][row].to) } else { (0, 0) }
+        .Merge => if s.panes is .Some(p) { (p.rows[pane][row].from, p.rows[pane][row].to) } else { (0, 0) }
+    }
+}
+priv fn State.row_count(s: State, area: Area, pane: u64) -> u64 {
+    match area {
+        .Flat => s.rows.len()
+        .Twin => if s.twin is .Some(t) { t.panes.rows[pane].len() } else { 0 }
+        .Merge => if s.panes is .Some(p) { p.rows[pane].len() } else { 0 }
+    }
+}
+
+/// The row of a pane at this height in it.
+priv fn row_down(tops: Vec<f32>, y: f32) -> u64 {
+    // The first row that starts below it comes after the one it's in.
+    let (lo, hi): (u64, u64) = (0, tops.len())
+    while lo < hi { let mid = (lo + hi) / 2; if tops[mid] <= y { lo = mid + 1 } else { hi = mid } }
+    if lo > 0 { lo - 1 } else { 0 }
+}
+
+/// Where a point of an area is: its pane, its row, and the column of its text. `stay` keeps it in that pane,
+/// for a pointer that's dragged out of it.
+pub fn State.spot_at(s: State, area: Area, x: f32, y: f32, cw: f32, stay: Option<u64>) -> Option<(u64, u64, u64)> {
+    let (pane, left, tops, off): (u64, f32, Vec<f32>, f32) = match area {
+        .Flat => {
+            let tops: Vec<f32> = []
+            let top: f32 = 0.0
+            for h in s.heights { tops.push(top); top += h }
+            (0, NUM_W * 2.0 - 6.0 + SIGN_W, move tops, ui.engine.points(s.diff_list.offset()))
+        }
+        .Twin => {
+            let .Some(t) = s.twin else { return .None }
+            let k: u64 = stay ?? (if x > s.twin_w() + GUT_W { 1 } else if x < s.twin_w() { 0 } else { return .None })
+            let left = if k == 0 { PANE_PAD } else { s.twin_w() + GUT_W + TWIN_DOT_W + PANE_NUM_W - 10.0 + PANE_PAD }
+            (k, left, t.panes.tops[k].clone(), ui.engine.points(t.panes.lists[k].offset()))
+        }
+        .Merge => {
+            let .Some(p) = s.panes else { return .None }
+            let k: u64 = stay ?? { let k = std.num.min<u64>((x / (s.pane_w() + GUT_W)).to_u64(), 2); if x > k.to_f32() * (s.pane_w() + GUT_W) + s.pane_w() { return .None }; k }
+            let left = k.to_f32() * (s.pane_w() + GUT_W) + (if k == 0 { PANE_PAD } else { PANE_NUM_W })
+            (k, left, p.tops[k].clone(), ui.engine.points(p.lists[k].offset()))
+        }
+    }
+    let n = s.row_count(area, pane)
+    if n == 0 || (stay is .None && x < left - 4.0) { return .None }
+    let row = std.num.min(row_down(tops, std.num.max<f32>(y + off, 0.0)), n - 1)
+    .Some((pane, row, (std.num.max<f32>(x - left, 0.0) / cw + 0.5).to_u64()))
+}
+
+/// The byte of a row's text at a column.
+priv fn State.byte_at(s: State, area: Area, pane: u64, row: u64, col: u64) -> u64 {
+    let .Some(l) = s.row_line(area, pane, row) else { return 0 }
+    let (at, to) = s.row_span(area, pane, row)
+    let n: u64 = 0
+    while at < to && n < col { let d = std.text.decode_char(l.text, at); n += char_cols(d.c); at += d.len }
+    at
+}
+
+/// The button went down on text: it selects from here, a word with two clicks and a line with three.
+pub fn State.sel_down(mut s: State, area: Area, pane: u64, row: u64, col: u64, clicks: u64, more: bool) {
+    let of = s.row_count(area, pane)
+    let at = (row, s.byte_at(area, pane, row, col))
+    if more { if s.sel is .Some(x) { if x.area == area && x.pane == pane && x.of == of { s.sel = .Some(Sel { b: at, live: true, ..x }); return } } }
+    s.sel = .None
+    let .Some(l) = s.row_line(area, pane, row) else { return }
+    if l.kind is .Hunk || l.kind is .Meta { return }
+    let (a, b) = (at, at)
+    if clicks == 2 {
+        for w in words_of(l.text, 0, l.text.len()) { if w.0 <= at.1 && at.1 < w.1 { a = (row, w.0); b = (row, w.1) } }
+        // A word can go on in the next row.
+        let end = s.row_span(area, pane, row).1
+        if b.1 > end { b = (row, end) }
+    } else if clicks > 2 {
+        while a.0 > 0 && s.row_span(area, pane, a.0).0 > 0 { a = (a.0 - 1, 0) }
+        while b.0 + 1 < of && s.row_span(area, pane, b.0 + 1).0 > 0 { b = (b.0 + 1, 0) }
+        a = (a.0, 0)
+        b = (b.0, s.row_span(area, pane, b.0).1)
+    }
+    s.sel = .Some(Sel { area, pane, a, b, live: true, of })
+}
+
+/// The pointer went on to here, with the button down.
+pub fn State.sel_move(mut s: State, row: u64, col: u64) {
+    let .Some(x) = s.sel else { return }
+    if !x.live || x.of != s.row_count(x.area, x.pane) { return }
+    let next = Sel { b: (row, s.byte_at(x.area, x.pane, row, col)), ..x }
+    s.sel = .Some(next)
+}
+
+/// The rows of a selection, first to last.
+priv fn Sel.ends(x: Sel) -> ((u64, u64), (u64, u64)) { if x.a.0 < x.b.0 || (x.a.0 == x.b.0 && x.a.1 <= x.b.1) { (x.a, x.b) } else { (x.b, x.a) } }
+
+/// Which bytes of a row are selected. In one column, a selection that starts on a line that's gone is of the old
+/// file, and any other is of the new one, so that what you copy is code that belongs together.
+pub fn State.sel_in(s: State, area: Area, pane: u64, row: u64) -> Option<(u64, u64)> {
+    let .Some(x) = s.sel else { return .None }
+    if x.area != area || x.pane != pane || x.a == x.b || x.of != s.row_count(area, pane) { return .None }
+    let (a, b) = x.ends()
+    if row < a.0 || row > b.0 { return .None }
+    let .Some(l) = s.row_line(area, pane, row) else { return .None }
+    if l.kind is .Hunk || l.kind is .Meta { return .None }
+    if area == Area.Flat {
+        let old = if s.row_line(area, pane, x.a.0) is .Some(f) { f.kind is .Delete } else { false }
+        if (old && l.kind is .Add) || (!old && l.kind is .Delete) { return .None }
+    }
+    let (from, to) = s.row_span(area, pane, row)
+    .Some((if row == a.0 { std.num.max(a.1, from) } else { from }, if row == b.0 { std.num.min(b.1, to) } else { to }))
+}
+
+/// What's selected, as it's written in the file.
+pub fn State.selected_text(s: State) -> str {
+    let .Some(x) = s.sel else { return "" }
+    let out: str = ""
+    let (a, b) = x.ends()
+    let any = false
+    for r in a.0..b.0 + 1 {
+        let .Some(part) = s.sel_in(x.area, x.pane, r) else { continue }
+        let .Some(l) = s.row_line(x.area, x.pane, r) else { continue }
+        // A row that goes on with the line above it isn't a new line.
+        if any && s.row_span(x.area, x.pane, r).0 == 0 { out.push("\n") }
+        any = true
+        if part.0 < part.1 { out.push(l.source(part.0, part.1)) }
+    }
+    out
+}
+
+/// Finding text, while its field has something in it.
+pub struct Seek { pub hits: Vec<Hit> = [], pub at: u64 = 0 }
+
+priv fn low(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+/// Where `what` is in a line. Capitals only count if you typed one.
+pub fn hits_in(text: str, what: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let n = what.len()
+    if n == 0 { return out }
+    let exact = false
+    for i in 0..n { if low(what.byte(i)) != what.byte(i) { exact = true } }
+    let i: u64 = 0
+    while i + n <= text.len() {
+        let k: u64 = 0
+        while k < n && (if exact { text.byte(i + k) } else { low(text.byte(i + k)) }) == what.byte(k) { k += 1 }
+        if k == n { out.push((i, i + n)); i += n } else { i += 1 }
+    }
+    out
+}
+
+/// Whether there's a diff to find something in.
+pub fn State.can_seek(s: State) -> bool { !s.root.is_empty() && s.diff() is .Some(_) && !s.shows_marks() && !s.shows_times() && !s.shows_solve() && s.draft() is .None }
+
+/// Looks again, for what's in the field and what's shown.
+pub fn State.seek_again(mut s: State) {
+    let what = s.seek_field.value.clone()
+    let hits: Vec<Hit> = []
+    if !what.is_empty() {
+        let twin = s.shows_twin()
+        if twin { if s.twin is .Some(t) { let file = s.twin_file(); for i in 0..t.lines.len() { if !(t.lines[i].kind is .Hunk) { for r in hits_in(t.lines[i].text, what) { hits.push(Hit { file, line: i, from: r.0, to: r.1 }) } } } } } else if s.diff() is .Some(d) {
+            for f in 0..d.files.len() { for i in 0..d.files[f].lines.len() { if !(d.files[f].lines[i].kind is .Hunk) && hits.len() < HITS_MAX { for r in hits_in(d.files[f].lines[i].text, what) { hits.push(Hit { file: f, line: i, from: r.0, to: r.1 }) } } } }
+        }
+    }
+    let at = std.num.min(s.seek.at, if hits.is_empty() { 0 } else { hits.len() - 1 })
+    s.seek = Seek { hits: move hits, at }
+}
+
+/// Goes to the first thing that's found from what's in sight on.
+pub fn State.seek_from_here(mut s: State) {
+    s.seek_again()
+    let from: (u64, u64) = if s.shows_twin() { (s.twin_file(), s.twin_line_in_sight()) } else { s.line_in_sight() }
+    s.seek.at = 0
+    for i in 0..s.seek.hits.len() { let h = s.seek.hits[i]; if h.file > from.0 || (h.file == from.0 && h.line >= from.1) { s.seek.at = i; break } }
+    s.show_hit()
+}
+pub fn State.step_hit(mut s: State, down: bool) {
+    let n = s.seek.hits.len()
+    if n == 0 { return }
+    s.seek.at = if down { (s.seek.at + 1) % n } else { (s.seek.at + n - 1) % n }
+    s.show_hit()
+}
+priv fn State.show_hit(mut s: State) {
+    if s.seek.at >= s.seek.hits.len() { return }
+    let h = s.seek.hits[s.seek.at]
+    if s.shows_twin() { s.show_twin_line(h.line, h.from) } else { s.show_line(h.file, h.line, h.from) }
+}
+
+/// The first line of the diff that's in sight.
+priv fn State.line_in_sight(s: State) -> (u64, u64) {
+    let off = ui.engine.points(s.diff_list.offset())
+    let top: f32 = 0.0
+    for i in 0..s.rows.len() { if top >= off { if s.rows[i] is .Code { file, line, .. } { return (file, line) } }; top += s.heights[i] }
+    (0, 0)
+}
+
+/// Scrolls the diff to a line, unless it's in sight.
+pub fn State.show_line(mut s: State, file: u64, line: u64, byte: u64) {
+    let top: f32 = 0.0
+    for i in 0..s.rows.len() {
+        if s.rows[i] is .Code { file: f, line: l, from, to, .. } { if f == file && l == line && (byte < to || from == to) {
+            let off = ui.engine.points(s.diff_list.offset())
+            let h = s.diff_h()
+            // The file's name stays over the first rows.
+            if top < off + HEAD_H + CODE_H || top > off + h - CODE_H * 3.0 { let _ = s.diff_list.scroll_to(ui.engine.units(std.num.max<f32>(top - h * 0.4, 0.0))) }
+            return
+        } }
+        top += s.heights[i]
+    }
+}
+
+pub const FOUND: u32 = 0x6B5518
+pub const FOUND_AT: u32 = 0xB5862A
+pub const SELECTED: u32 = 0x2F5F96
+
+/// What's drawn over the words of a row: what's selected first, and then what's found.
+pub fn State.overs(s: State, area: Area, pane: u64, row: u64) -> Vec<(u64, u64, u32)> {
+    let out: Vec<(u64, u64, u32)> = []
+    if s.sel_in(area, pane, row) is .Some(r) { out.push((r.0, r.1, SELECTED)) }
+    if s.seek.hits.is_empty() || area == Area.Merge { return out }
+    let (file, line): (u64, u64) = match area {
+        .Flat => if s.rows[row] is .Code { file, line, .. } { (file, line) } else { return out }
+        _ => if s.twin is .Some(t) { if t.panes.rows[pane][row].cell is .Line(i) { (s.twin_file(), i) } else { return out } } else { return out }
+    }
+    // They're in order, so the first one of the line is found by halving.
+    let (lo, hi): (u64, u64) = (0, s.seek.hits.len())
+    while lo < hi { let mid = (lo + hi) / 2; let h = s.seek.hits[mid]; if h.file < file || (h.file == file && h.line < line) { lo = mid + 1 } else { hi = mid } }
+    while lo < s.seek.hits.len() && s.seek.hits[lo].file == file && s.seek.hits[lo].line == line { let h = s.seek.hits[lo]; out.push((h.from, h.to, if lo == s.seek.at { FOUND_AT } else { FOUND })); lo += 1 }
+    out
+}
+
+/// What selecting needs. The wheel is for what's around the text.
+pub const TEXT_INPUT: ui.InputMask = ui.InputMask.pointer()
+
+/// What the mouse does to text: `.None` for anything that isn't about selecting it.
+pub fn select_input(s: State, area: Area, ev: ui.InputEvent, cw: f32) -> Option<Msg> {
+    match ev.kind {
+        .Down { button: .Left, clicks } => {
+            // While you pick lines, a click picks one.
+            if area != Area.Merge && s.cuts() { return .None }
+            let p = s.spot_at(area, ev.x, ev.y, cw, .None) ?? return .None
+            if s.row_line(area, p.0, p.1) is .None { return .None }
+            .Some(.SelDown { area, pane: p.0, row: p.1, col: p.2, clicks: clicks.to_u64(), more: ev.mods.shift })
+        }
+        .Move => {
+            let .Some(x) = s.sel else { return .None }
+            if !x.live || x.area != area { return .None }
+            let p = s.spot_at(area, ev.x, ev.y, cw, .Some(x.pane)) ?? return .None
+            .Some(.SelMove { row: p.1, col: p.2, y: ev.y })
+        }
+        .Up { .. } | .Cancel => if s.sel is .Some(x) { if x.live { .Some(.SelUp) } else { .None } } else { .None }
+        _ => .None
+    }
+}

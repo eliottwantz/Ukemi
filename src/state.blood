@@ -86,6 +86,29 @@ pub enum Msg {
     TwinStep { down: bool }
     WheelTwin(f32)
     WheelTwinFiles(f32)
+    /// Opens a file side by side at a line, or goes to a line in what's shown.
+    TwinAt { file: u64, line: u64 }
+    GoLine { file: u64, line: u64 }
+    /// Opens or closes the list of what the change was before, and picks one of those versions.
+    Ages(bool)
+    AgeAt(u64)
+    AgeStep { older: bool }
+    /// What it's compared with.
+    AgeBase(Base)
+    WheelAges(f32)
+    /// Gives the change its files back from that version.
+    AgeBack
+    /// Selecting text with the mouse. `y` is how far down the pointer is in what's shown.
+    SelDown { area: Area, pane: u64, row: u64, col: u64, clicks: u64, more: bool }
+    SelMove { row: u64, col: u64, y: f32 }
+    SelUp
+    /// Copies what's selected. `main.blood` has the clipboard.
+    CopyText
+    /// The field that finds text in the diff.
+    FocusSeek
+    SeekFor(ui.FieldChange)
+    StepHit { down: bool }
+    EndSeek
     /// Reads the conflicts of the change to solve them, or of another one after going there.
     Solve
     SolveAt(u64)
@@ -151,6 +174,8 @@ pub enum Msg {
     Solve
     /// Back to how it all was after an operation. There's no change it's dropped on.
     Past
+    /// The files of the change go back to an earlier version of it. There's no change it's dropped on.
+    Old
     /// Each line goes to the earlier change that last touched it. There's no change it's dropped on.
     Absorb
 }
@@ -171,6 +196,8 @@ pub struct Move {
     pub mend: Option<Mend> = .None
     /// The operation that it goes back to, when it's that.
     pub past: Option<Op> = .None
+    /// The version whose files come back, when it's that.
+    pub old: Option<Age> = .None
     /// The preview's operation, and the one it was tried on. Empty until it's here.
     pub op: str = ""
     pub on: str = ""
@@ -310,6 +337,9 @@ pub struct State {
     pub twin: Option<Twin> = .None
     pub twin_path: str = ""
     pub twin_last: bool = false
+    /// The line to go to when the file is here, and whether a preview is shown side by side too.
+    pub twin_to: Option<u64> = .None
+    pub twin_try: bool = false
     pub wholing: str = ""
     pub twin_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
     /// The change was rewritten, so its conflicts are being read again.
@@ -320,11 +350,26 @@ pub struct State {
     pub known: Set<str> = Set.new()
     pub split: f32 = 540.0
     pub grabbed: bool = false
+    /// The versions of a change are shown: of which commit they are and of which change, the one you're at, what it's
+    /// compared with, and the commit that `jj` is reading them for.
+    pub aging: bool = false
+    pub ages: Vec<Age> = []
+    pub age_id: str = ""
+    pub age_change: str = ""
+    pub age_at: u64 = 0
+    pub age_base: Base = .Before
+    pub age_job: str = ""
+    pub age_error: str = ""
+    pub age_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
+    /// Text that's selected, and text that's looked for.
+    pub sel: Option<Sel> = .None
+    pub seek_field: ui.TextField = ui.TextField {}
+    pub seek: Seek = Seek {}
 }
 
 pub fn State.picked(s: State) -> Option<view Change> { s.log.changes.get_view(s.at) }
 
-pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() }
+pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.age_job.is_empty() }
 
 /// `log` shows a preview.
 pub fn State.previews(s: State) -> bool { if s.dropped is .Some(m) { !m.op.is_empty() } else { false } }
@@ -363,6 +408,7 @@ pub fn State.relist(mut s: State) {
     let _ = s.list.scroll_to(keep)
     s.remark()
     s.retime()
+    s.reage()
     s.resolve_rows()
 }
 
@@ -398,13 +444,16 @@ pub fn State.reflow(mut s: State, top: bool) {
     }
     s.diff_list = ui.VList.from(rows.len(), 0, [ui.engine.units(h) for h in heights], heads, s.diff_h(), CODE_H * 12.0)
     let _ = s.diff_list.scroll_to(keep)
+    if top || rows.len() != s.rows.len() { s.sel = .None }
     s.rows = move rows
     s.heights = move heights
     s.lay_twin_out()
+    s.seek_again()
 }
 
 /// What the diff of a row is of: the commit, or only the lines it takes in when that's what you're previewing.
 priv fn State.diff_id(s: State, c: Change) -> str {
+    if s.shows_ages() { return s.age_diff(c) }
     if !s.takes_in(c.id) { return c.id.clone() }
     let was = ""
     for r in s.real.changes { if r.change == c.change { if !was.is_empty() { return c.id.clone() }; was = r.id.clone() } }
@@ -421,7 +470,9 @@ pub fn State.shows_taken(s: State) -> bool { s.drawn.contains("..") }
 pub fn State.can_absorb(s: State) -> bool { if s.picked() is .Some(c) { s.can_write() && !c.empty } else { false } }
 
 /// Shows what's picked: its diff at once if it's kept, or asks for it.
+pub fn State.reshow(mut s: State) { s.show() }
 priv fn State.show(mut s: State) {
+    s.want_ages()
     let id: str = if s.picked() is .Some(c) { s.diff_id(c) } else { "" }
     if id != s.drawn { s.drawn = id.clone(); s.diff_error = ""; s.reflow(true) }
     if id.is_empty() || s.diff() is .Some(_) || !s.diffing.is_empty() || !s.diff_error.is_empty() { return }
@@ -528,8 +579,24 @@ priv fn State.close(mut s: State) {
     s.twin = .None
     s.twin_path = ""
     s.wholing = ""
+    s.end_ages()
+    s.twin_to = .None
+    s.sel = .None
+    s.seek_field.set("")
     s.relist()
     s.reflow(true)
+}
+
+/// Forgets the versions.
+priv fn State.end_ages(mut s: State) {
+    s.aging = false
+    s.ages.clear()
+    s.age_id = ""
+    s.age_change = ""
+    s.age_at = 0
+    s.age_base = .Before
+    s.age_job = ""
+    s.age_error = ""
 }
 
 priv fn State.remember(mut s: State, root: str) {
@@ -622,7 +689,7 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     for c in before.changes { was.insert(c.change.clone(), c.torn); ids.insert(c.id.clone()) }
     let now: Set<str> = Set.new()
     let fresh: Set<str> = Set.new()
-    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
+    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
     for c in l.changes {
         now.insert(c.change.clone())
         if ids.contains(c.id) { continue }
@@ -652,6 +719,8 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
 
 /// Works out the dropped change again, for how it's to be done.
 priv fn State.try_move(mut s: State) {
+    // What's compared isn't what the preview is of.
+    if s.aging { s.end_ages(); s.show(); s.reflow(true) }
     let .Some(m) = s.dropped else { return }
     let revset = s.asked.clone()
     if m.cut is .Some(c) { s.run(.Cut { cut: c.clone(), how: m.how, revset: move revset, on: "" }, .Trying, "Working out a preview…"); return }
@@ -668,6 +737,7 @@ pub fn move_args(m: Move) -> Vec<str> {
         .Below | .Above | .Beside => []
         // That's a `Mend`.
         .Solve => []
+        .Old => ["restore", "--from=${if m.old is .Some(a) { a.id.clone() } else { "none()" }}", "--into=${m.from.rev()}"]
         .Absorb => ["absorb", "--from=${m.from.rev()}"]
         // What's on the remotes stays as it's known to be: they don't go back, and a push compares with that.
         .Past => ["op", "restore", if m.past is .Some(o) { o.id.clone() } else { "@" }, "--what=repo"]
@@ -725,6 +795,7 @@ priv fn State.end_move(mut s: State) {
     let .Some(m) = s.dropped else { return }
     let from = m.from.clone()
     let shown = s.previews()
+    s.twin_try = false
     s.dropped = .None
     s.held = .None
     // The preview may still be on its way.
@@ -753,6 +824,8 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.show()
         }
         .Whole { id, path, file } => s.take_whole_file(id, path, move file)
+        .Ages { id, ages } => s.take_ages(id, move ages, "")
+        .BadAges { id, why } => s.take_ages(id, [], why)
         .Log(l) => {
             if seq != s.seq { return }
             s.doing = .Nothing
@@ -784,6 +857,7 @@ pub fn State.take(mut s: State, move a: Answer) {
                 s.end_cut()
             } else if m.mend is .Some(_) { s.end_solve() } }
             // The preview stays up until the graph it became is here.
+            s.twin_try = false
             s.dropped = .None
             s.fresh = Set.new()
             s.real = Log {}
@@ -798,7 +872,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
-                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
+                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
                 s.dropped = .Some(move next)
                 s.try_move()
                 return
@@ -922,7 +996,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .FocusFilter => if !s.root.is_empty() { s.field.select_all(); cmds.focus(field_id()) }
         .Pick(i) => { s.timing = false; s.pick(i); cmds.focus(ui.Id.none()) }
-        .Step { down } => if s.shows_solve() { s.step_clash(down) } else if s.shows_times() { s.step_time(down) } else if s.shows_twin() { s.step_edit(down) } else if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
+        .Step { down } => if s.shows_solve() { s.step_clash(down) } else if s.shows_times() { s.step_time(down) } else if s.shows_twin() { s.step_edit(down) } else if s.shows_ages() { s.step_age(down) } else if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
         .GoHere => for i in 0..s.log.changes.len() { if s.log.changes[i].here { s.pick(i); return } }
         .WheelLog(dy) => { let _ = s.list.scroll_by(dy) }
         .WheelDiff(dy) => { let _ = s.diff_list.scroll_by(dy) }
@@ -942,6 +1016,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.beside = false
             s.marking = false
             s.timing = false
+            if s.aging { s.end_ages(); s.show() }
             if s.draft() is .None { if s.picked() is .Some(c) { s.drafts.push(Draft { change: c.change.clone(), text: Edit.of(c.text.trim()) }) } }
             s.refit()
             // The box's own word on that only comes with the next input.
@@ -1062,6 +1137,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.asks is .None && s.shows_solve() { s.end_solve(); s.refit(); return }
             if s.asks is .None && s.shows_twin() { update(mut s, .Beside, mut cmds); return }
             // One thing at a time: what's asked comes before the list behind it.
+            if s.asks is .None && s.shows_ages() { update(mut s, .Ages(false), mut cmds); return }
             if s.asks is .None { s.marking = false; s.timing = false }
             s.asks = .None
             s.note = ""
@@ -1148,13 +1224,58 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.cut_was.clear()
         }
         .CutEdit(n) => s.take_edit(n)
-        .Beside => if s.beside {
+        .Beside => if s.shows_twin() {
             // The column is where you were.
             let i = s.twin_file()
             s.beside = false
             s.twin = .None
+            s.sel = .None
+            s.seek_again()
             update(mut s, .Jump(i), mut cmds)
         } else if s.drawn.is_empty() || s.shows_solve() { return } else { let i = s.file_in_sight(); s.open_twin(i, false) }
+        .Ages(on) => {
+            if s.root.is_empty() || s.dropped is .Some(_) || s.cuts() || s.draft() is .Some(_) { return }
+            if on { if s.picked() is .Some(c) { if c.root { return } } }
+            s.end_ages()
+            s.marking = false
+            s.timing = false
+            s.aging = on
+            s.show()
+            s.refit()
+            cmds.focus(ui.Id.none())
+        }
+        .AgeAt(i) => { s.go_age(i); cmds.focus(ui.Id.none()) }
+        .AgeStep { older } => s.step_age(older)
+        .AgeBase(b) => s.set_base(b.clone())
+        .WheelAges(dy) => { let _ = s.age_list.scroll_by(dy) }
+        .AgeBack => {
+            if !s.idle() || !s.can_go_back() { return }
+            let c = s.log.changes[s.at].clone()
+            let old = s.ages[s.age_at].clone()
+            s.dropped = .Some(Move { from: c.clone(), onto: c.clone(), how: .Old, old: .Some(move old) })
+            s.try_move()
+        }
+        .TwinAt { file, line } => { s.twin_to = .Some(line); s.open_twin(file, false) }
+        .GoLine { file, line } => if s.shows_twin() { s.twin_to = .Some(line); s.open_twin(file, false) } else { s.show_line(file, line, 0) }
+        .SelDown { area, pane, row, col, clicks, more } => {
+            // A click in a conflict is also about that conflict.
+            if area == Area.Merge { let at: Option<(u64, u64)> = if s.panes is .Some(p) { if p.blocks[p.rows[pane][row].block].kin is .Clash(piece) { .Some((p.file, piece)) } else { .None } } else { .None }; if at is .Some(x) { s.focus_clash(x.0, x.1) } }
+            s.sel_down(area, pane, row, col, clicks, more)
+        }
+        .SelMove { row, col, y } => {
+            s.sel_move(row, col)
+            // Past the edge, there's more to come.
+            let area = if s.sel is .Some(x) { x.area } else { return }
+            let h = match area { .Flat => s.diff_h(), .Twin => s.twin_h(), .Merge => s.panes_h() }
+            let by = if y < 0.0 { y } else if y > h { y - h } else { return }
+            update(mut s, match area { .Flat => .WheelDiff(by), .Twin => .WheelTwin(by), .Merge => .WheelSolve(by) }, mut cmds)
+        }
+        .SelUp => { let next: Option<Sel> = if s.sel is .Some(x) { if x.a == x.b { .None } else { .Some(Sel { live: false, ..x }) } } else { .None }; s.sel = next }
+        .CopyText => {}
+        .FocusSeek => if s.can_seek() { s.seek_field.select_all(); cmds.focus(seek_id()) }
+        .SeekFor(c) => { let was = s.seek_field.value.clone(); let _ = s.seek_field.apply_change(c); if s.seek_field.value != was { s.seek_from_here() } }
+        .StepHit { down } => s.step_hit(down)
+        .EndSeek => { s.seek_field.set(""); s.seek_again(); cmds.focus(ui.Id.none()) }
         .TwinFile(i) => s.open_twin(i, false)
         .TwinStep { down } => s.step_file(down)
         .WheelTwin(dy) => if s.twin is .Some(t) { let to = t.panes.at + dy; s.scroll_twin(to) }

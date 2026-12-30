@@ -4,6 +4,8 @@ namespace ukemi
 /// What an edit looks like: lines that came, lines that went, or lines that became others.
 priv fn edit_hue(b: Block) -> Option<Hue> {
     if !(b.kin is .Edit(_)) { return .None }
+    if b.tint == Tint.Moved { return .Some(MOVED) }
+    if b.tint == Tint.Soft { return .Some(SOFT) }
     .Some(if b.y[0].1 <= b.y[0].0 { USED } else if b.y[1].1 <= b.y[1].0 { OPEN } else { AUTO })
 }
 
@@ -30,7 +32,9 @@ priv fn twin_row(s: State, t: Twin, side: u64, r: u64, cw: f32, mut v: ui.View<M
         }
         v.spacer("g", .Fixed(PANE_PAD), .Fill)
         v.row("t", ui.Box { w: .Fixed(s.twin_w() - PANE_NUM_W - PANE_PAD - TWIN_DOT_W + 10.0), h: .Fixed(CODE_H), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if head || l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, row.from, row.to, cw, if look is .Some(h) { h.mark } else { ground }, mut v) }
+            if head || l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, row.from, row.to, cw, if look is .Some(h) { h.mark } else { ground }, s.overs(.Twin, side, r), mut v) }
+            // Where the same code is, or was.
+            if row.from == 0 && l.twin is .Some(_) { if s.diff() is .Some(d) { if t.spots[i] is .Some(x) { if t.path == s.twin_path && x < d.files[file].lines.len() && starts_move(d, file, x) { if moved_said(d, file, l) is .Some(m) { v.spacer("mg", .Fixed(10.0), .Fill); moved_button(mut v, m) } } } } }
         }
         if side == 0 {
             v.text_box("no", no, .Fixed(PANE_NUM_W - 10.0), .Fixed(CODE_H), num)
@@ -52,7 +56,8 @@ priv fn twin_gutter(s: State, t: Twin, mut v: ui.View<Msg>) {
     let p = t.panes
     let (d0, d1) = (ui.engine.points(p.lists[0].offset()), ui.engine.points(p.lists[1].offset()))
     v.stack("gut", ui.Box { w: .Fixed(GUT_W), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        let seen: Vec<(u64, f32)> = []
+        // Each edit that's in sight, with where its ribbons start and end.
+        let seen: Vec<(u64, f32, f32)> = []
         for i in 0..p.blocks.len() {
             let b = p.blocks[i]
             let .Some(look) = edit_hue(b) else { continue }
@@ -61,7 +66,8 @@ priv fn twin_gutter(s: State, t: Twin, mut v: ui.View<Msg>) {
             if (x.1 < 0.0 && y.1 < 0.0) || (x.0 > h && y.0 > h) { continue }
             // The mark goes in the middle of what's in sight of the ribbon.
             let (top, end) = (std.num.max<f32>((x.0 + y.0) / 2.0, 0.0), std.num.min<f32>((x.1 + y.1) / 2.0, h))
-            seen.push((n, (top + end) / 2.0))
+            let k = seen.len()
+            if k > 0 && seen[k - 1].0 == n { seen[k - 1] = (n, seen[k - 1].1, end) } else { seen.push((n, top, end)) }
             let strong = n == t.at
             v.canvas_static("r$i", ui.Size { w: GUT_W, h }) { mut c => ribbon(mut c, GUT_W, x, y, look, strong) }
         }
@@ -70,7 +76,7 @@ priv fn twin_gutter(s: State, t: Twin, mut v: ui.View<Msg>) {
             let used: f32 = 0.0
             for x in seen {
                 // One at the very edge isn't cut off.
-                let y = std.num.max<f32>(x.1 - 10.0, 0.0)
+                let y = std.num.max<f32>((x.1 + x.2) / 2.0 - 10.0, 0.0)
                 if y < used || y > h - 20.0 { continue }
                 v.spacer("s${x.0}", .Fill, .Fixed(y - used))
                 used = y + 20.0
@@ -101,8 +107,9 @@ priv fn twin_files(s: State, d: Diff, mut v: ui.View<Msg>) {
                     if s.cuts() { pick_mark(mut v, s.file_much(i)) }
                     say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
                     v.col("p", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
-                        let name = base_name(f.path)
-                        let dir = f.path[0..f.path.len() - name.len()].clone()
+                        let path = shown_path(f.path)
+                        let name = base_name(path)
+                        let dir = path[0..path.len() - name.len()].clone()
                         clipped(mut v, "n", name, s.twin_side() - 116.0, 12.5, ui.FACE_MEDIUM, TEXT)
                         if !dir.is_empty() { clipped(mut v, "d", dir, s.twin_side() - 116.0, 10.5, ui.FACE_REGULAR, FAINT) }
                     }
@@ -119,12 +126,12 @@ priv fn twin_heads(s: State, f: File, mut v: ui.View<Msg>) {
     v.row("heads", ui.Box { h: .Fixed(TWIN_HEAD_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
         v.row("a", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(PANE_PAD, 0.0) }) { mut v =>
             if s.cuts() { v.on_click(.CutFile(s.twin_file())); pick_mark(mut v, s.file_much(s.twin_file())) }
-            say(mut v, "w", "Before", 11.5, ui.FACE_REGULAR, FAINT)
-            if f.fate is .Added { say(mut v, "p", "Not there yet", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", if f.was.is_empty() { f.path } else { f.was }, w - 110.0, 12.5, ui.FACE_SEMIBOLD, TEXT) }
+            say(mut v, "w", if s.shows_ages() { "Older" } else { "Before" }, 11.5, ui.FACE_REGULAR, FAINT)
+            if f.fate is .Added { say(mut v, "p", "Not there yet", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", if f.was.is_empty() { shown_path(f.path) } else { f.was }, w - 110.0, 12.5, ui.FACE_SEMIBOLD, TEXT) }
         }
         v.row("b", ui.Box { w: .Fixed(w + GUT_W + MAP_W), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: GUT_W + PANE_PAD, right: 14.0 } }) { mut v =>
-            say(mut v, "w", "After", 11.5, ui.FACE_REGULAR, FAINT)
-            if f.fate is .Deleted { say(mut v, "p", "Deleted", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", f.path, w - 230.0, 12.5, ui.FACE_SEMIBOLD, TEXT) }
+            say(mut v, "w", if s.shows_ages() { "Newer" } else { "After" }, 11.5, ui.FACE_REGULAR, FAINT)
+            if f.fate is .Deleted { say(mut v, "p", "Deleted", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", shown_path(f.path), w - 230.0, 12.5, ui.FACE_SEMIBOLD, TEXT) }
             counts(mut v, f.adds, f.dels)
             v.space()
             if s.twin is .Some(t) { if t.edits > 0 && t.path == f.path { say(mut v, "at", "${t.at + 1} of ${plural(t.edits, "edit")}", 11.5, ui.FACE_REGULAR, MUTED) } }
@@ -140,8 +147,9 @@ pub fn twin_side(s: State, mut v: ui.View<Msg>) {
         v.row("top", ui.Box { h: .Fixed(TWIN_TOP_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             clipped(mut v, "t", named(c), s.w * 0.4, 16.0, ui.FACE_SEMIBOLD, TEXT)
             v.row("id", ui.Box { w: .Hug }) { mut v => say(mut v, "h", c.head, 12.0, ui.FACE_MONO, VIOLET); say(mut v, "r", c.rest, 12.0, ui.FACE_MONO, FAINT) }
+            if s.shows_ages() { chip(mut v, "ages", s.compared_said(), ACCENT) }
             v.space()
-            say(mut v, "k", "↑↓ edits  ·  ←→ files  ·  V one column", 11.5, ui.FACE_REGULAR, FAINT)
+            say(mut v, "k", if s.shows_ages() { "[ ] versions  ·  ↑↓ edits  ·  ←→ files" } else { "↑↓ edits  ·  ←→ files  ·  V one column" }, 11.5, ui.FACE_REGULAR, FAINT)
             if s.can_cut() && !s.cuts() { push(mut v, "cut", "Split…", false, .Cut) }
             push(mut v, "flat", "One column", false, .Beside)
         }
@@ -160,6 +168,7 @@ pub fn twin_side(s: State, mut v: ui.View<Msg>) {
                     twin_pane(s, t, 1, cw, mut v)
                     chart(t.panes, s.twin_h(), [if edit_hue(b) is .Some(h) { .Some(h.edge) } else { .None } for b in t.panes.blocks], mut v)
                 }
+                v.on_input_masked(TEXT_INPUT) { move ev => if select_input(s, .Twin, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
                 v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelTwin(dy)) } else { .Pass } }
             }
         }

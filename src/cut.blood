@@ -82,7 +82,8 @@ pub fn State.cut_trouble(s: State) -> str {
 
 /// Whether what's picked in the graph can be split.
 pub fn State.can_cut(s: State) -> bool {
-    if !s.can_write() { return false }
+    // What's shown must be the change itself.
+    if !s.can_write() || s.shows_ages() { return false }
     // The markers of a conflict aren't lines of the file.
     let ok = if s.picked() is .Some(c) { !c.torn && !c.empty } else { false }
     if s.diff() is .Some(d) { ok && !d.cut && s.draft() is .None } else { false }
@@ -167,39 +168,45 @@ pub fn part_of(diff: Vec<u8>, gone: Vec<u64>, come: Vec<u64>) -> Option<Vec<u8>>
     let (g, c): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
     for n in gone { g.insert(n) }
     for n in come { c.insert(n) }
-    let out: Vec<u8> = []
-    let (at, old, new): (u64, u64, u64) = (0, 1, 1)
-    let (inside, kept): (bool, bool) = (false, false)
-    let (used_g, used_c): (u64, u64) = (0, 0)
+    // Where the bytes of each line are.
+    let spans: Vec<(u64, u64)> = []
+    let lines: Vec<Line> = []
+    let at: u64 = 0
     while at < diff.len() {
         let end = at
         while end < diff.len() && diff[end] != '\n' { end += 1 }
         let sign = if end > at { diff[at] } else { ' ' }
-        if !inside {
-            if sign == '@' { inside = true }
-            at = end + 1
-            continue
-        }
-        // With all of the context there's one hunk per file, and one file.
-        if sign == '@' || sign == 'd' { return .None }
-        if sign == '\\' {
-            // The line before it has no end.
-            if kept { let _ = out.pop() ?? 0 }
-            at = end + 1
-            continue
-        }
-        kept = match sign {
-            '-' => { let p = g.contains(old); old += 1; if p { used_g += 1 }; !p }
-            '+' => { let p = c.contains(new); new += 1; if p { used_c += 1 }; p }
-            _ => { old += 1; new += 1; true }
-        }
-        if kept {
-            // One without an end was last, and isn't anymore.
-            if out.len() > 0 && out[out.len() - 1] != '\n' { out.push('\n') }
-            for i in at + 1..end { out.push(diff[i]) }
-            out.push('\n')
-        }
+        let (from, inside) = (std.num.min(at + 1, end), !lines.is_empty())
         at = end + 1
+        if !inside && sign != '@' { continue }
+        // With all of the context there's one hunk per file, and one file.
+        if inside && (sign == '@' || sign == 'd') { return .None }
+        let raw = std.text.from_utf8_lossy(diff[from..end])
+        let l = line_of(match sign { '@' => .Hunk, '\\' => .Meta, '-' => .Delete, '+' => .Add, _ => .Context }, raw, [], shown_text(if sign == '@' { "@$raw" } else { raw }))
+        l.src = spans.len()
+        spans.push((from, end))
+        lines.push(move l)
+    }
+    let out: Vec<u8> = []
+    let kept = false
+    let (used_g, used_c): (u64, u64) = (0, 0)
+    let inside = !lines.is_empty()
+    // The numbers that were picked are those of the edits as they're shown.
+    for l in tidy(move lines) {
+        // The line before it has no end.
+        if l.kind is .Meta { if kept { let _ = out.pop() ?? 0 }; continue }
+        kept = match l.kind {
+            .Delete => { let p = g.contains(l.old); if p { used_g += 1 }; !p }
+            .Add => { let p = c.contains(l.new); if p { used_c += 1 }; p }
+            .Context => true
+            _ => continue
+        }
+        if !kept { continue }
+        // One without an end was last, and isn't anymore.
+        if out.len() > 0 && out[out.len() - 1] != '\n' { out.push('\n') }
+        let (from, end) = spans[l.src]
+        for i in from..end { out.push(diff[i]) }
+        out.push('\n')
     }
     // Every line that was picked must have been there.
     if inside && used_g == g.len() && used_c == c.len() { .Some(move out) } else { .None }

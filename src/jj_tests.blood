@@ -677,12 +677,12 @@ test "a file is read with all of its lines, also when it was renamed, and its ed
         let id = l.changes[0].id.clone()
         let files: Vec<File> = if doing(at, .Diff { id: id.clone(), op: "" }) is .Diff { files, .. } { files.clone() } else { [] }
         assert files.len() == 1 && files[0].fate is .Renamed && files[0].was == "old name.txt"
-        let whole: Option<File> = if doing(at, .Whole { id: id.clone(), path: files[0].path.clone(), was: files[0].was.clone() }) is .Whole { file, .. } { file.clone() } else { .None }
+        let whole: Option<File> = if doing(at, .Whole { id: id.clone(), path: files[0].path.clone(), was: files[0].was.clone(), op: "" }) is .Whole { file, .. } { file.clone() } else { .None }
         let .Some(f) = whole else { assert false; return }
         // 100 lines, 3 more for what changed, and the heading.
         assert f.adds == files[0].adds && f.dels == files[0].dels && f.lines.len() == 101 + f.adds
         let spots = spots_of(f.lines, files[0].lines)
         for i in 0..f.lines.len() { if f.lines[i].counts() { assert spots[i] is .Some(k) && files[0].lines[k].text == f.lines[i].text } }
-        assert doing(at, .Whole { id: move id, path: "nope", was: "" }) is .Whole { file: .None, .. }
+        assert doing(at, .Whole { id: move id, path: "nope", was: "", op: "" }) is .Whole { file: .None, .. }
     }
 }

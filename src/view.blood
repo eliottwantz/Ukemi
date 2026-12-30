@@ -14,11 +14,29 @@ priv fn top_bar(s: State, mut v: ui.View<Msg>) {
     v.row("top", ui.Box { h: .Fixed(TOP_H), align: .Center, gap: 8.0, pad: ui.Insets { left: LIGHTS_W, right: 12.0 } }) { mut v =>
         if s.root.is_empty() { return }
         say(mut v, "name", base_name(s.root), 14.0, ui.FACE_SEMIBOLD, TEXT)
-        clipped(mut v, "path", s.root, std.num.max<f32>(s.w - 560.0, 60.0), 12.0, ui.FACE_REGULAR, FAINT)
+        clipped(mut v, "path", s.root, std.num.max<f32>(s.w - 860.0, 60.0), 12.0, ui.FACE_REGULAR, FAINT)
         v.space()
         if s.doing == Doing.Listing || !s.diffing.is_empty() { say(mut v, "busy", "Working…", 12.0, ui.FACE_REGULAR, FAINT) }
+        if s.can_seek() { seek_bar(s, mut v) }
         push(mut v, "refresh", "Refresh", false, .Refresh)
         push(mut v, "all", "Repositories", false, .Leave)
+    }
+}
+
+/// Finds text in the diff that's shown.
+priv fn seek_bar(s: State, mut v: ui.View<Msg>) {
+    v.row("seek", ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+        let some = !s.seek_field.value.is_empty()
+        let n = s.seek.hits.len()
+        if some {
+            say(mut v, "n", if n == 0 { "Not found" } else { "${s.seek.at + 1} of $n${if n >= HITS_MAX { "+" } else { "" }}" }, 11.5, ui.FACE_REGULAR, if n == 0 { RED } else { MUTED })
+            if n > 1 { tiny(mut v, "up", "↑", false, .StepHit { down: false }); tiny(mut v, "down", "↓", false, .StepHit { down: true }) }
+        }
+        let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if some { TEXT } else { FAINT })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+        v.text_field("text", "Find in this ${if s.shows_twin() { "file" } else { "diff" }}  ⌘F", s.seek_field, ui.FieldSpec { w: .Fixed(190.0), h: .Fixed(27.0), style: st }) { move c => .SeekFor(move c) }
+        v.on_key(.Enter, ui.Mods {}, .StepHit { down: true })
+        v.on_key(.Enter, ui.Mods { shift: true }, .StepHit { down: false })
+        v.on_key(.Escape, ui.Mods {}, .EndSeek)
     }
 }
 
@@ -73,7 +91,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             top_bar(s, mut v)
             if s.root.is_empty() { first_page(s, mut v); return }
             v.key(.Char { ch: 'r' }, cmd, .Refresh)
+            v.key(.Char { ch: 'f' }, cmd, .FocusSeek)
+            v.key(.Char { ch: 'g' }, cmd, .StepHit { down: true })
+            if s.sel is .Some(_) { v.key(.Char { ch: 'c' }, cmd, .CopyText) }
             let up = ui.Mods { cmd: true, shift: true }
+            v.key(.Char { ch: 'g' }, up, .StepHit { down: false })
             v.key(.Char { ch: 'f' }, up, .Fetch)
             v.key(.Char { ch: 'p' }, up, .Push)
             if !s.typing { letters(s, mut v) }
@@ -87,7 +109,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn letters(s: State, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
     if s.shows_solve() && s.asks is .None { solve_keys(mut v); return }
-    if s.shows_twin() && s.asks is .None { twin_keys(mut v); return }
+    if s.shows_twin() && s.asks is .None { twin_keys(s, mut v); return }
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
     v.key(.Escape, none, .No)
@@ -98,6 +120,8 @@ priv fn letters(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'v' }, none, .Beside)
     v.key(.Char { ch: 'a' }, none, .Absorb)
     v.key(.Char { ch: 'r' }, none, .Solve)
+    v.key(.Char { ch: 'h' }, none, .Ages(!s.aging))
+    age_keys(s, mut v)
     v.key(.Char { ch: 'n' }, none, .New)
     v.key(.Char { ch: 'b' }, none, .Marks(true))
     v.key(.Char { ch: 't' }, none, .Times(!s.shows_times()))
@@ -112,14 +136,24 @@ priv fn letters(s: State, mut v: ui.View<Msg>) {
     v.key(.Space, ui.Mods { shift: true }, .Page { down: false })
 }
 
+/// To an older version and a newer one, also side by side.
+priv fn age_keys(s: State, mut v: ui.View<Msg>) {
+    if !s.shows_ages() { return }
+    v.key(.Char { ch: '[' }, ui.Mods {}, .AgeStep { older: true })
+    v.key(.Char { ch: ']' }, ui.Mods {}, .AgeStep { older: false })
+}
+
 /// Those for a file side by side.
-priv fn twin_keys(mut v: ui.View<Msg>) {
+priv fn twin_keys(s: State, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
-    v.key(.Escape, none, .No)
+    // In a preview this goes back to its graph, and only then cancels it.
+    v.key(.Escape, none, if s.dropped is .Some(_) { .Beside } else { .No })
+    if s.dropped is .Some(_) { v.key(.Enter, none, .Yes) }
     v.key(.Char { ch: 'v' }, none, .Beside)
     v.key(.Char { ch: 's' }, none, .Cut)
+    age_keys(s, mut v)
     v.key(.Left, none, .TwinStep { down: false })
     v.key(.Right, none, .TwinStep { down: true })
     for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }

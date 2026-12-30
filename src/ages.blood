@@ -1,0 +1,179 @@
+/// The versions of a change: what it was after each operation that rewrote it, and comparing them.
+namespace ukemi
+
+/// One version, as `jj evolog` has it.
+@derive(std.Json) pub struct Age {
+    pub id: str
+    pub change: str = ""
+    pub text: str = ""
+    pub parents: Vec<str> = []
+    /// What made it, and when.
+    pub op: str = ""
+    pub snapshot: bool = false
+    pub at: str = "0"
+    /// What it was before. That's several after a squash.
+    pub from: Vec<str> = []
+    /// Bookmarks on remotes that are still at this version.
+    pub far: Vec<str> = []
+    /// What's different from before, without what changed below it.
+    pub adds: u64 = 0
+    pub dels: u64 = 0
+    pub files: u64 = 0
+}
+/// More versions than this aren't listed.
+pub const AGES: u64 = 500
+
+/// What a version is compared with.
+@derive(Eq, Show) pub enum Base {
+    /// The version before it: this shows what one step did.
+    Before
+    Now
+    Pinned(str)
+}
+
+pub fn age_template() -> str {
+    let fields: Vec<(str, str)> = [
+        ("id", "commit.commit_id()"), ("change", "commit.change_id()"), ("text", "commit.description()")
+        ("parents", "commit.parents().map(|p| p.commit_id())")
+        ("op", "operation.description()"), ("snapshot", "operation.snapshot()"), ("at", "operation.time().end().format(\"%s\")")
+        ("from", "predecessors.map(|c| c.commit_id())"), ("far", "commit.remote_bookmarks().filter(|b| b.remote() != \"git\").map(|b| stringify(b))")
+        ("adds", "self.inter_diff().stat().total_added()"), ("dels", "self.inter_diff().stat().total_removed()"), ("files", "self.inter_diff().stat().files().len()")
+    ]
+    "json({${std.text.join([ "${quoted(f.0)} => ${f.1}" for f in fields], ", ")}}) ++ \"\\n\""
+}
+
+/// The versions of a commit's change, newest first.
+pub fn run_ages(jj: Jj, at: str, id: str) -> Found needs { std.sys.Process } {
+    let o = match move run_jj(jj, at, ["evolog", "--revisions=$id", "--no-graph", "--limit=$AGES", "--template=${age_template()}", "--ignore-working-copy"]) { .Ok(o) => move o, .Err(e) => return .BadAges { id: id.clone(), why: move e } }
+    let out: Vec<Age> = []
+    for l in o.out.lines() { if l.starts_with("{") { out.push(try { std.json.decode<Age>(l.clone())? } catch { std.json.Bad { .. } => return .BadAges { id: id.clone(), why: "Couldn't read the versions of this change" } }) } }
+    .Ages { id: id.clone(), ages: move out }
+}
+
+/// The version this one was made from: of several, the one that's the same change.
+pub fn prior(ages: Vec<Age>, i: u64) -> Option<str> {
+    for id in ages[i].from { for a in ages { if a.id == id && a.change == ages[i].change { return .Some(id.clone()) } } }
+    ages[i].from.get_cloned(0)
+}
+priv fn age_row(ages: Vec<Age>, id: str) -> Option<u64> { for i in 0..ages.len() { if ages[i].id == id { return .Some(i) } }; .None }
+
+/// How a version came to be, in few words.
+pub fn age_said(ages: Vec<Age>, i: u64) -> str {
+    let a = ages[i]
+    if a.from.is_empty() { return "Created" }
+    // Its operation can have been about another change, below this one.
+    let along: bool = if prior(ages, i) is .Some(p) { if age_row(ages, p) is .Some(k) { ages[k].parents != a.parents && ages[k].text == a.text && a.files == 0 } else { false } } else { false }
+    if along && !a.op.starts_with("rebase ") { return "Rebased, since one below it changed" }
+    if a.snapshot { return "Edited files" }
+    let words: [(str, str); 12] = [("rebase ", "Rebased"), ("describe ", "Described"), ("squash ", "Squashed"), ("commit ", "Committed"), ("absorb ", "Absorbed lines"), ("split ", "Split"), ("sign ", "Signed"), ("restore ", "Restored files"), ("edit ", "Edited files"), ("diffedit ", "Edited files"), ("unsign ", "Signature removed"), ("resolve ", "Resolved conflicts")]
+    for w in words { if a.op.starts_with(w.0) { return w.1.clone() } }
+    Op { id: "", text: a.op.clone() }.said()
+}
+
+/// Whether its description, and what it's on, are others than before.
+pub fn age_news(ages: Vec<Age>, i: u64) -> (bool, bool) {
+    let p = prior(ages, i) ?? return (false, false)
+    let k = age_row(ages, p) ?? return (false, false)
+    (ages[k].text != ages[i].text, ages[k].parents != ages[i].parents)
+}
+
+/// The list of versions is shown.
+pub fn State.shows_ages(s: State) -> bool { s.aging && s.dropped is .None && !s.shows_marks() && !s.shows_times() && !s.shows_solve() && s.draft() is .None }
+
+/// The two versions that are compared, older first. The first version of all has nothing before it.
+pub fn State.compared(s: State) -> (Option<str>, str) {
+    let i = s.age_at
+    if i >= s.ages.len() { return (.None, "") }
+    let one = s.ages[i].id.clone()
+    match s.age_base {
+        .Before => (prior(s.ages, i), one)
+        .Now => if i == 0 { (prior(s.ages, 0), one) } else { (.Some(one), s.ages[0].id.clone()) }
+        .Pinned(id) => {
+            let k = age_row(s.ages, id) ?? return (prior(s.ages, i), one)
+            if k == i { (prior(s.ages, i), one) } else if k > i { (.Some(id.clone()), one) } else { (.Some(one), id.clone()) }
+        }
+    }
+}
+/// What's compared, in words.
+pub fn State.compared_said(s: State) -> str {
+    let (a, b) = s.compared()
+    if s.ages.is_empty() { return "" }
+    let i = age_row(s.ages, b) ?? 0
+    let to = if i == 0 { "now" } else { "“${age_said(s.ages, i)}”, ${ago(s.now, s.ages[i].at)}" }
+    let from = a ?? return "The first version"
+    // One step is best told by what it was.
+    if prior(s.ages, i) == .Some(from.clone()) { return "${age_said(s.ages, i)}, ${ago(s.now, s.ages[i].at)}" }
+    if age_row(s.ages, from) is .Some(k) { "From “${age_said(s.ages, k)}”, ${ago(s.now, s.ages[k].at)}, to $to" } else { "Up to $to" }
+}
+/// The commit, or two, whose diff that is.
+pub fn State.age_diff(s: State, c: Change) -> str {
+    // The versions of another change, or none yet.
+    if s.ages.is_empty() || (s.age_id != c.id && s.age_change != c.change) { return "" }
+    let (a, b) = s.compared()
+    if a is .Some(from) { "$from..$b" } else { b }
+}
+
+/// Asks for the versions of what's picked, unless they're here.
+pub fn State.want_ages(mut s: State) {
+    if !s.shows_ages() || !s.age_job.is_empty() { return }
+    let id: str = if s.picked() is .Some(c) { c.id.clone() } else { return }
+    if id == s.age_id { return }
+    s.age_job = id.clone()
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Ages { id: move id } })
+}
+
+pub fn State.take_ages(mut s: State, id: str, move ages: Vec<Age>, why: str) {
+    if id != s.age_job { return }
+    s.age_job = ""
+    let change: str = if s.picked() is .Some(c) { if c.id != id { s.reshow(); return }; c.change.clone() } else { return }
+    // After a change was rewritten you're still at the same version, or at the newest if you were there.
+    let same = change == s.age_change
+    let was: str = if same && s.age_at > 0 && s.age_at < s.ages.len() { s.ages[s.age_at].id.clone() } else { "" }
+    s.ages = move ages
+    s.age_id = id.clone()
+    s.age_change = move change
+    s.age_error = why.clone()
+    s.age_at = age_row(s.ages, was) ?? 0
+    if !same { s.age_base = .Before }
+    s.reage()
+    s.reveal_age()
+    s.reshow()
+    s.reflow(false)
+}
+
+/// Lays the list out again, at the same place.
+pub fn State.reage(mut s: State) {
+    let keep = s.age_list.offset()
+    let n = s.ages.len()
+    s.age_list = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(AGE_H)), Vec.filled(n, false), s.ages_h(), AGE_H * 4.0)
+    let _ = s.age_list.scroll_to(keep)
+}
+priv fn State.reveal_age(mut s: State) {
+    let (top, off, room) = (s.age_at.to_f32() * AGE_H, ui.engine.points(s.age_list.offset()), s.ages_h())
+    let to = if top < off { top } else if top + AGE_H > off + room { top + AGE_H - room } else { return }
+    let _ = s.age_list.scroll_to(ui.engine.units(to))
+}
+
+pub fn State.go_age(mut s: State, i: u64) {
+    if !s.shows_ages() || i >= s.ages.len() { return }
+    s.age_at = i
+    s.reveal_age()
+    s.reshow()
+}
+pub fn State.step_age(mut s: State, older: bool) { if older { s.go_age(s.age_at + 1) } else if s.age_at > 0 { s.go_age(s.age_at - 1) } }
+pub fn State.set_base(mut s: State, move b: Base) { s.age_base = move b; s.reshow() }
+
+/// The newest version that a remote has, if it isn't the one there is now.
+pub fn State.pushed_age(s: State) -> Option<u64> {
+    for i in 0..s.ages.len() { if !s.ages[i].far.is_empty() && s.ages[i].change == s.age_change { return if i > 0 { .Some(i) } else { .None } } }
+    .None
+}
+
+/// Whether the files can go back to how they were in the version you're at. When it was on something else then, its
+/// files also have what was below it, so they can't.
+pub fn State.can_go_back(s: State) -> bool {
+    if s.age_at == 0 || s.age_at >= s.ages.len() || !s.can_write() { return false }
+    let a = s.ages[s.age_at]
+    let now = s.ages[0]
+    a.change == s.age_change && a.parents == now.parents && s.age_id == now.id
+}

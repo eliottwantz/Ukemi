@@ -21,11 +21,14 @@ namespace ukemi
 pub struct Pow { pub cell: Cell, pub from: u64, pub to: u64, pub no: u64, pub block: u64, pub top: bool }
 
 /// What a block is: the same everywhere, taken by `jj` from a side (1 left, 2 right, 3 a bit of both), or a conflict.
-/// In a diff it's the same, or the nth edit.
+/// In a diff it's the same, or the nth edit, which can have several blocks after each other: each has lines that
+/// became one another, or that only came or went.
 @derive(Copy, Eq, Show) pub enum Kin { Same, Auto(u64), Clash(u64), Edit(u64) }
 
 /// Lines that belong together, and from where to where they are in each pane.
-pub struct Block { pub kin: Kin, pub y: Vec<(f32, f32)> }
+pub struct Block { pub kin: Kin, pub y: Vec<(f32, f32)>, pub tint: Tint = .Plain }
+/// What's special about a part of an edit: only its spaces changed, or it's somewhere else too.
+@derive(Copy, Eq, Show) pub enum Tint { Plain, Soft, Moved }
 /// How high it is in the highest pane.
 pub fn Block.tall(b: Block) -> f32 { let h: f32 = 0.0; for y in b.y { h = std.num.max<f32>(h, y.1 - y.0) }; h }
 
@@ -70,11 +73,12 @@ pub fn Loom.lay(mut l: Loom, pane: u64, move r: Pow, h: f32) {
     l.tops[pane].push(l.y[pane])
     l.y[pane] += h
 }
-pub fn Loom.done(mut l: Loom, kin: Kin, from: Vec<f32>) {
+pub fn Loom.done(mut l: Loom, kin: Kin, from: Vec<f32>) { l.finish(kin, .Plain, from) }
+pub fn Loom.finish(mut l: Loom, kin: Kin, tint: Tint, from: Vec<f32>) {
     let most: f32 = 0.0
     for k in 0..from.len() { most = std.num.max<f32>(most, l.y[k] - from[k]) }
     l.total += most
-    l.blocks.push(Block { kin, y: [(from[k], l.y[k]) for k in 0..from.len()] })
+    l.blocks.push(Block { kin, tint, y: [(from[k], l.y[k]) for k in 0..from.len()] })
 }
 /// The finished panes, `h` high, at the start.
 pub fn Loom.end(move l: Loom, file: u64, h: f32) -> Panes {
@@ -146,6 +150,7 @@ pub fn State.lay_panes(mut s: State) {
     let next = (move l).end(f, s.panes_h())
     let was: Option<f32> = if s.panes is .Some(p) { if p.file == f { .Some(p.at) } else { .None } } else { .None }
     s.panes = .Some(move next)
+    if was is .None { s.sel = .None }
     if was is .Some(at) { s.scroll_panes(at) } else { s.center_clash() }
 }
 
@@ -177,10 +182,27 @@ pub fn Panes.level(p: Panes, h: f32) -> f32 { if p.total > h { h * p.at / (p.tot
 pub fn Panes.center(mut p: Panes, block: u64, h: f32) {
     let top: f32 = 0.0
     for i in 0..block { top += p.blocks[i].tall() }
+    // The other blocks of the same edit belong to it.
+    let (tall, i): (f32, u64) = (0.0, block)
+    while i < p.blocks.len() && p.blocks[i].kin == p.blocks[block].kin { tall += p.blocks[i].tall(); i += 1 }
     // Of one that's higher than the window, the start.
-    let y = top + std.num.min<f32>(p.blocks[block].tall(), h * 0.6) / 2.0
+    let y = top + std.num.min<f32>(tall, h * 0.6) / 2.0
     // Two lines above it stay in sight, if there are any.
     p.scroll(if p.total > h { std.num.min<f32>(y * (p.total - h) / p.total, std.num.max<f32>(top - CODE_H * 2.0, 0.0)) } else { 0.0 }, h)
+}
+
+/// Scrolls to a row of a pane, unless it's in sight already.
+pub fn Panes.show_row(mut p: Panes, pane: u64, row: u64, h: f32) {
+    let y = p.tops[pane][row]
+    let off = ui.engine.points(p.lists[pane].offset())
+    if y > off + CODE_H * 2.0 && y < off + h - CODE_H * 3.0 { return }
+    let top: f32 = 0.0
+    for i in 0..p.rows[pane][row].block { top += p.blocks[i].tall() }
+    let b = p.blocks[p.rows[pane][row].block]
+    let (from, size) = (b.y[pane].0, b.y[pane].1 - b.y[pane].0)
+    // It's where everything is level then.
+    let all = top + (if size > 0.0 { (y - from) / size * b.tall() } else { 0.0 })
+    p.scroll(if p.total > h { all * (p.total - h) / p.total } else { 0.0 }, h)
 }
 
 pub fn State.scroll_panes(mut s: State, to: f32) {

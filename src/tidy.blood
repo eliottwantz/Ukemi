@@ -1,0 +1,114 @@
+/// Where the edits of a diff start and end. `jj` finds the fewest lines that differ, but the same diff can often be
+/// told in several ways, and a lone brace that happens to be in both files can cut an edit in two.
+namespace ukemi
+
+/// The same line, byte for byte. One that isn't shown whole could still differ.
+priv fn twins(a: Line, b: Line) -> bool { a.text == b.text && a.raw == b.raw && a.text.len() < 4_000 && !a.text.contains("\u{FFFD}") }
+
+/// A line that says nothing about where you are: it's empty, or closes something.
+priv fn is_weak(l: Line) -> bool { bare(l.text).len() <= 2 }
+priv fn closes(l: Line) -> bool { let t = l.text.trim(); t.starts_with("}") || t.starts_with(")") || t.starts_with("]") || t == "end" }
+
+/// How odd it is for an edit to start or end between two lines. It's best above something that isn't indented,
+/// with an empty line before it.
+priv fn oddness(lines: Vec<Line>, at: u64) -> u64 {
+    let gap: u64 = if at == 0 || lines[at - 1].kind is .Hunk || lines[at - 1].text.trim().is_empty() { 0 } else { 1 }
+    let i = at
+    while i < lines.len() && !(lines[i].kind is .Hunk) && lines[i].text.trim().is_empty() { i += 1 }
+    if i >= lines.len() || lines[i].kind is .Hunk { return gap }
+    let t = lines[i].text
+    gap + (t.len() - t.trim_start().len()) * 2 + (if closes(lines[i]) { 3 } else { 0 })
+}
+
+/// An edit can go this far up or down. A diff always has that many lines around it, unless the file ends.
+const SLIDE: u64 = 3
+
+/// Moves an edit that only adds or only removes, the lines `from..to`, to where it's least odd. It stays the same
+/// edit: what it takes in on one end is what it leaves on the other.
+priv fn slide(mut lines: Vec<Line>, from: u64, to: u64) {
+    let kind = lines[from].kind
+    // A last line without an end is another line than the same one with an end.
+    for i in to..std.num.min(to + SLIDE + 1, lines.len()) { if lines[i].kind is .Meta { return } }
+    let best = oddness(lines, from) + oddness(lines, to)
+    // How far down, or up when `up` is set.
+    let (by, up): (u64, bool) = (0, false)
+    let k: u64 = 0
+    while k < SLIDE && to + k < lines.len() && lines[to + k].kind is .Context && twins(lines[from + k], lines[to + k]) {
+        k += 1
+        let odd = oddness(lines, from + k) + oddness(lines, to + k)
+        if odd < best { best = odd; by = k; up = false }
+    }
+    k = 0
+    while k < SLIDE && from > k && lines[from - 1 - k].kind is .Context && twins(lines[from - 1 - k], lines[to - 1 - k]) {
+        k += 1
+        let odd = oddness(lines, from - k) + oddness(lines, to - k)
+        if odd < best { best = odd; by = k; up = true }
+    }
+    for i in 0..by { if up { lines[from - 1 - i].kind = kind; lines[to - 1 - i].kind = .Context } else { lines[from + i].kind = .Context; lines[to + i].kind = kind } }
+}
+
+/// How much text two stretches share, whatever it's indented by. Lines that say nothing don't count.
+priv fn shared(a: Vec<str>, b: Vec<str>) -> u64 {
+    if a.is_empty() || b.is_empty() || a.len() > 40_000 / b.len() { return 0 }
+    let n: u64 = 0
+    for p in paired(a, b, true) ?? [] { if a[p.0].len() > 2 { n += a[p.0].len() } }
+    n
+}
+priv fn bares(lines: Vec<Line>, from: u64, to: u64, kind: LineKind) -> Vec<str> { [bare(lines[i].text) for i in from..to if lines[i].kind == kind || lines[i].kind is .Context] }
+
+/// Whether two edits, `a..b` and `c..d`, are one: more of the old lines are found again without what's between them.
+priv fn is_one(lines: Vec<Line>, a: u64, b: u64, c: u64, d: u64) -> bool {
+    for i in b..c { if !is_weak(lines[i]) { return false } }
+    shared(bares(lines, a, d, .Delete), bares(lines, a, d, .Add)) > shared(bares(lines, a, b, .Delete), bares(lines, a, b, .Add)) + shared(bares(lines, c, d, .Delete), bares(lines, c, d, .Add))
+}
+
+/// The end of the edit that starts at `from`.
+priv fn edit_end(lines: Vec<Line>, from: u64) -> u64 { let i = from; while i < lines.len() && lines[i].counts() { i += 1 }; i }
+
+/// Joins edits that a brace or two keep apart, moves the others to where they make sense, and numbers the lines again.
+pub fn tidy(move lines: Vec<Line>) -> Vec<Line> {
+    let all: Vec<Line> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        if !lines[i].counts() { all.push(lines[i].clone()); i += 1; continue }
+        let end = edit_end(lines, i)
+        loop {
+            let next = end
+            while next < lines.len() && next < end + 3 && lines[next].kind is .Context { next += 1 }
+            if next == end || next >= lines.len() || !lines[next].counts() { break }
+            let stop = edit_end(lines, next)
+            if (stop < lines.len() && lines[stop].kind is .Meta) || !is_one(lines, i, end, next, stop) { break }
+            end = stop
+        }
+        // What's said after a line without an end has to stay after it.
+        if end < lines.len() && lines[end].kind is .Meta { for k in i..end { all.push(lines[k].clone()) }; i = end; continue }
+        // What was between them is in both files, so it goes away and comes back.
+        for k in i..end { if !(lines[k].kind is .Add) { let l = lines[k].clone(); l.kind = .Delete; all.push(move l) } }
+        for k in i..end { if !(lines[k].kind is .Delete) { let l = lines[k].clone(); l.kind = .Add; all.push(move l) } }
+        i = end
+    }
+    i = 0
+    while i < all.len() {
+        if !all[i].counts() { i += 1; continue }
+        let end = edit_end(all, i)
+        let from = i
+        // Lines that come right after as many that went: those are the edit, and the rest can move.
+        if all[i].kind is .Delete { while from < end && all[from].kind is .Delete { from += 1 } }
+        let gone = from - i
+        if gone == 0 || from == end { slide(mut all, i, end) } else if end - from > gone && likeness(all[from - 1].text, all[from + gone - 1].text) > 0 { slide_down(mut all, from + gone, end) }
+        i = edit_end(all, end)
+    }
+    let (old, new): (u64, u64) = (0, 0)
+    for l in mut all {
+        match l.kind {
+            .Hunk => { let h = hunk_starts(l.text) ?? continue; old = h.0; new = h.1 }
+            .Meta => {}
+            .Context => { l.old = old; l.new = new; old += 1; new += 1 }
+            .Delete => { l.old = old; l.new = 0; old += 1 }
+            .Add => { l.old = 0; l.new = new; new += 1 }
+        }
+    }
+    all
+}
+/// The same for the end of an edit that changed lines too. It has something above it that can't move.
+priv fn slide_down(mut lines: Vec<Line>, from: u64, to: u64) { if to < lines.len() && lines[to].kind is .Context { slide(mut lines, from, to) } }

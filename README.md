@@ -16,6 +16,11 @@ touched it. The preview marks those changes and shows only what each one takes i
 The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
 the graph beside it.
 
+A diff shows what you did, not only which lines differ. The words that changed are marked, lines that only moved in or out
+stay quiet, and code that moved, to another file too, is shown as moved, with a button that goes to its other end. Edits
+are kept whole: a function you added isn't cut in two by a brace it shares with the next one. Find text in the diff, and
+select and copy it as in any editor, without line numbers or signs.
+
 See a file side by side, as it was and as it is, with all of its lines. Ribbons join each edit's two sides, the words that
 changed are marked, and a map shows every edit in the file. The arrows go from edit to edit and from file to file, and
 you can split the change from there too, by edit or by line.
@@ -29,6 +34,11 @@ Ukemi offers both in one, for a single conflict or for all of them. Otherwise ta
 like, a whole file, or write the result: lines that can be settled already are. The result is shown right away, every
 choice can be taken back, and choices stay when the change is rewritten elsewhere. What you leave open stays in
 conflict, and the preview says which changes on top are resolved with it.
+
+Every change keeps its versions: each time it was edited, described, rebased or squashed. Compare one with the version
+before it, with the one you have now, or with any other. *Last push* shows what's new since you pushed it. A rebase in
+between adds nothing to these diffs, only what you changed yourself does. An earlier version's files can be put back, with
+a preview first.
 
 The timeline lists every operation. Pick one and the graph shows the repository as it was then, with what's different
 now marked. Look around in it, and restore it if that's where you want to be.
@@ -61,6 +71,10 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `N` | New change on top |
 | `S` | Split the change: pick what goes to a new one. `Return` in its description previews it, `Esc` stops. |
 | `V` | Files side by side, or back to one column. There, `↑` `↓` go to edits, `←` `→` to files, and `Esc` goes back. |
+| `H` | Versions of the change. There, `↓` / `↑` go to older and newer ones, and `Esc` closes them. |
+| `[` / `]` | An older or a newer version, side by side too |
+| `⌘F` | Find in the diff. `⌘G` / `⇧⌘G` go to the next hit and the one before. |
+| `⌘C` | Copy what's selected. A double click selects a word, a third one the line, and a `⇧` click makes the selection longer. |
 | `R` | Resolve the change's conflicts. These keys are for that panel only: |
 | `N`, `↑` `↓` | The next open conflict, the one before or after |
 | `1` `2` … | Take that side, after those you took already, or leave it out again |
@@ -104,6 +118,8 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - Restoring an earlier moment is `jj op restore --what=repo`: changes, bookmarks and your files go back, and what's known
   of the remotes stays, so the next push compares with what's really there. If a push signed your commits, the ones from
   before it aren't signed, so they differ from those on the remote. One undo takes a restore back.
+- Versions come from `jj evolog`, and are compared with `jj interdiff`, which leaves out what a rebase brought in.
+  Putting back a version's files is `jj restore --from`. The description stays, and changes on top are rebased.
 - Undo is `jj undo`. When it would take back edits to your files, Ukemi asks first. It doesn't undo a push.
 
 ## Work on it
@@ -115,7 +131,9 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 |---|---|
 | `src/jj.blood` | Every `jj` command, and reading what it answers |
 | `src/graph.blood` | Which lane each line of the graph runs in |
-| `src/patch.blood` | Reading a diff |
+| `src/patch.blood` | Reading a diff, pairing its lines and finding what moved |
+| `src/tidy.blood` | Making a diff's edits follow the code |
+| `src/text.blood` | Selecting text and finding it |
 | `src/cut.blood` | What's picked for a split, and the script that does it |
 | `src/merge.blood` | Combining two edits word by word, and what one side changed |
 | `src/mend.blood`, `src/solve.blood`, `src/solve_view.blood` | Reading and writing conflicts, what's chosen, and the panel |
@@ -124,6 +142,7 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/twin.blood`, `src/twin_view.blood` | A file side by side, on the same panes |
 | `src/edit.blood`, `src/box_view.blood` | The text box for descriptions and results |
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
+| `src/ages.blood`, `src/ages_view.blood` | Versions of a change |
 | `src/times_view.blood` | The timeline |
 | `src/state.blood` | The state, and what each message does to it |
 | `src/*_view.blood`, `src/view.blood`, `src/look.blood` | Drawing |

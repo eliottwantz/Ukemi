@@ -137,7 +137,9 @@ pub enum What {
     /// rewritten, without what changed under it.
     Diff { id: str, op: str }
     /// One file of a commit's diff, with all of its lines. `was` is where it was before, if it was renamed.
-    Whole { id: str, path: str, was: str }
+    Whole { id: str, path: str, was: str, op: str }
+    /// Everything a commit's change has been.
+    Ages { id: str }
     /// Changes the repository. If `on` isn't empty, only when that's still its last operation.
     Act { args: Vec<str>, on: str }
     /// Every remote, or those that your own `git.fetch` names.
@@ -163,6 +165,8 @@ pub enum Found {
     BadDiff { id: str, why: str }
     /// `.None` if it couldn't be read, or is too large.
     Whole { id: str, path: str, file: Option<File> }
+    Ages { id: str, ages: Vec<Age> }
+    BadAges { id: str, why: str }
     /// What `jj` said about it.
     Did(str)
     /// Something else happened in the repository first, so nothing was done.
@@ -432,27 +436,33 @@ pub fn read_plan(said: str) -> (Vec<str>, str) {
     (move lines, if why.is_empty() { "Nothing to push" } else { std.text.join(why, "\n") })
 }
 
+/// What asks for the diff of a commit, or for what's different between two versions of one.
+priv fn diff_args(id: str, op: str) -> Vec<str> {
+    let two = id.split("..")
+    let args: Vec<str> = if two.len() == 2 { ["interdiff", "--git", "--from=${two[0]}", "--to=${two[1]}", "--ignore-working-copy"] } else { ["diff", "--git", "--revision=$id", "--ignore-working-copy"] }
+    if !op.is_empty() { args.push("--at-operation=$op") }
+    args
+}
+
 /// Answers a job. The diff names a commit, which never changes, so it can't disagree with the graph.
 pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let got: Found = match job.what {
         .Log { revset } => match move run_log(jj, job.at, revset, "") { .Ok(l) => .Log(move l), .Err(e) => .Bad(move e) }
         .Diff { id, op } => {
-            let args: Vec<str> = ["diff", "--git", "--revision=$id", "--ignore-working-copy"]
-            let two = id.split("..")
-            if two.len() == 2 { args = ["interdiff", "--git", "--from=${two[0]}", "--to=${two[1]}", "--ignore-working-copy"] }
-            if !op.is_empty() { args.push("--at-operation=$op") }
-            match run_jj(jj, job.at, args) {
+            match run_jj(jj, job.at, diff_args(id, op)) {
                 .Ok(o) => .Diff { id: id.clone(), files: read_diff(o.out), cut: o.cut }
                 .Err(e) => .BadDiff { id: id.clone(), why: e.clone() }
             }
         }
-        .Whole { id, path, was } => {
-            let args: Vec<str> = ["diff", "--git", "--context=100000000", "--revision=$id", "--ignore-working-copy", "root-file:${quoted(path)}"]
+        .Whole { id, path, was, op } => {
+            let args = diff_args(id, op)
+            for a in ["--context=100000000", "root-file:${quoted(path)}"] { args.push(a.clone()) }
             if !was.is_empty() { args.push("root-file:${quoted(was)}") }
             let file: Option<File> = .None
             if run_jj(jj, job.at, args) is .Ok(o) { if !o.cut { for f in read_diff(o.out) { if f.path == path { file = .Some(f.clone()) } } } }
             .Whole { id: id.clone(), path: path.clone(), file: move file }
         }
+        .Ages { id } => run_ages(jj, job.at, id)
         .Fetch => fetch(jj, job.at)
         .Act { args, on } => act(jj, job.at, args, on)
         .Try { args, revset } => attempt(jj, job.at, args, revset)

@@ -18,6 +18,9 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] The keys for conflicts, `←` `→` and `V` among them, and ⌘↩ in the box for a result
 - [ ] The keys side by side, and its list of files going away in a window under 1100 points
 - [ ] A click on the map of a file
+- [ ] Copying what's selected, and selecting text in the panes for conflicts
+- [ ] Double and triple clicks on text
+- [ ] ⌘G and ⇧⌘G, and the keys for versions
 - [ ] The three panes giving way to the list in a narrow window
 
 ## Never tried
@@ -31,6 +34,7 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] The timeline with several workspaces, or with operations that ran at the same time
 - [ ] Restoring a moment with a conflict in the working copy
 - [ ] Splitting a merge
+- [ ] Versions of a merge, of a divergent change, or of a change with a version in conflict
 - [ ] Absorbing from a merge, or from a change in conflict
 - [ ] An absorb into changes that the revset leaves out: they count, but aren't in the graph
 - [ ] Splitting a change with a symlink, a submodule or a binary file
@@ -41,7 +45,12 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 
 - A drag doesn't scroll the graph, so both changes must be in sight.
 - The timeline lists the last 1000 operations, and shows a moment only if your revset worked then.
-- Side by side shows no previews, and dragging over lines to split them works in one column only.
+- Dragging over lines to split them works in one column only.
+- Dragging to select text doesn't scroll the diff. For more than fits, scroll and `⇧` click where it should end.
+- Side by side, ⌘F looks through the file that's open. In the panes for conflicts there's no search.
+- A version's files can be put back only if it had the same parents as the change has now.
+- A change shows its last 500 versions.
+- An image that changed is only said to be binary.
 - A file whose whole diff is over 32 MB shows only what's around its edits side by side.
 - The three panes need a text conflict with two sides and a window at least 860 points wide. Anything else gets the list.
 - Whole sides are read for the first 60 files in conflict. The panes of the others show no lines `jj` merged by itself.
@@ -53,5 +62,4 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - Dragging over lines to split them doesn't scroll the diff.
 - A change in conflict, or with a diff too large to show whole, can't be split.
 - A bookmark can't be dragged in the graph.
-- Text in a diff can't be selected.
 - There's no light theme and no app icon.

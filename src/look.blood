@@ -23,6 +23,9 @@ pub const MARK_ACTS_H: f32 = 40.0
 /// The timeline: what's above it, and an operation in it.
 pub const TIMES_TOP_H: f32 = 66.0
 pub const TIME_H: f32 = 34.0
+/// The versions of a change: what's above them, and one of them.
+pub const AGES_TOP_H: f32 = 72.0
+pub const AGE_H: f32 = 28.0
 /// The conflicts: what's above them, and the box for the result of one.
 pub const SOLVE_TOP_H: f32 = 70.0
 pub const OWN_TOP_H: f32 = 34.0
@@ -97,8 +100,11 @@ pub fn State.body_h(s: State) -> f32 {
     let n = s.body_lines().len()
     if n == 0 { 0.0 } else { std.num.min(n, BODY_LINES).to_f32() * BODY_LINE + 10.0 }
 }
+/// The list of versions: up to seven, and less in a low window, since the diff is what you came for.
+pub fn State.ages_h(s: State) -> f32 { std.num.clamp<u64>(s.ages.len(), 1, std.num.clamp<u64>((s.h * 0.24 / AGE_H).to_u64(), 2, 7)).to_f32() * AGE_H }
 /// Everything about the change above its diff.
 pub fn State.about_h(s: State) -> f32 {
+    if s.shows_ages() { return AGES_TOP_H + s.ages_h() }
     let acts = if s.dropped is .Some(_) { 0.0 } else { ACTS_H }
     if s.draft() is .Some(_) { return 42.0 + BOX_LINES.to_f32() * BOX_LINE + BOX_PAD * 2.0 + acts }
     64.0 + s.body_h() + acts
@@ -163,7 +169,11 @@ pub fn State.own_id(s: State) -> ui.Id {
     ui.key("root").child("page").child("sides").child("solve").child("own").child("box")
 }
 pub fn mark_field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("marks").child("top").child("f").child("name") }
+pub fn seek_id() -> ui.Id { ui.key("root").child("page").child("top").child("seek").child("text") }
 pub fn field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("log").child("filter").child("revset") }
+
+/// A path as it's shown. `jj` has the description as a file when it compares two versions.
+pub fn shown_path(p: str) -> str { if p == "JJ-COMMIT-DESCRIPTION" { "Description" } else { p.clone() } }
 
 /// Text that hugs its content.
 pub fn say(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {

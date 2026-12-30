@@ -1,0 +1,57 @@
+namespace ukemi
+
+/// A diff as signs and texts.
+priv fn signed(ls: Vec<Line>) -> str { std.text.join(["${match l.kind { .Add => "+", .Delete => "-", .Context => " ", _ => "@" }}${l.text}" for l in ls], "\n") }
+priv fn diffed(body: str) -> Vec<Line> { read_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,9 +1,9 @@\n$body")[0].lines.clone() }
+
+test "an edit that a brace keeps apart is one, and new code starts and ends where it makes sense" {
+    let one = diffed(" fn f() {\n-    let sum = 0;\n-    each();\n+    if x {\n+        let sum = 0;\n+        each();\n+        }\n+        sum\n     }\n-    sum\n }\n")
+    std.test.assert_eq("one", signed(one), "@@@ -1,9 +1,9 @@\n fn f() {\n-    let sum = 0;\n-    each();\n-    }\n-    sum\n+    if x {\n+        let sum = 0;\n+        each();\n+        }\n+        sum\n+    }\n }")
+    // The function that came is whole.
+    let fun = diffed(" fn a() {\n     x\n+}\n+\n+fn b() {\n+    y\n }\n")
+    std.test.assert_eq("down", signed(fun), "@@@ -1,9 +1,9 @@\n fn a() {\n     x\n }\n+\n+fn b() {\n+    y\n+}")
+    let late = diffed("-    old(x);\n+    new(x);\n+}\n+\n+fn b() {\n+    y\n }\n")
+    std.test.assert_eq("after a change", signed(late), "@@@ -1,9 +1,9 @@\n-    old(x);\n+    new(x);\n }\n+\n+fn b() {\n+    y\n+}")
+    assert late[3].old == 2 && late[3].new == 2 && late[7].new == 6
+    // Two real edits stay two.
+    let two = diffed("-a(1);\n+a(2);\n }\n-b(1);\n+b(2);\n")
+    assert signed(two).ends_with("-a(1);\n+a(2);\n }\n-b(1);\n+b(2);")
+}
+
+priv fn unlined(v: Vec<str>) -> str { let t: str = ""; for l in v { t.push("$l\n") }; t }
+
+test "whatever is tidied, both files stay the same" {
+    let words: [str; 7] = ["}", "", "fn a() {", "    x();", "    y();", "        x();", "    }"]
+    let seed: u64 = 7
+    let changed: u64 = 0
+    for _n in 0..1500 {
+        let sides: Vec<Vec<str>> = [[], []]
+        for k in 0u64..2 { for _i in 0..10 { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; if (seed / 65_536) % 5 > 0 { sides[k].push(words[(seed / 1_024) % 7].clone()) } } }
+        // The second one keeps half of the first.
+        for i in 0..std.num.min(sides[0].len(), sides[1].len()) { if i % 4 < 2 { let t = sides[0][i].clone(); sides[1][i] = move t } }
+        let body: str = "@@ -1,9 +1,9 @@\n"
+        let (i, j): (u64, u64) = (0, 0)
+        let ends = paired(sides[0], sides[1], false) ?? []
+        ends.push((sides[0].len(), sides[1].len()))
+        for p in ends {
+            while i < p.0 { body.push("-${sides[0][i]}\n"); i += 1 }
+            while j < p.1 { body.push("+${sides[1][j]}\n"); j += 1 }
+            if i < sides[0].len() { body.push(" ${sides[0][i]}\n"); i += 1; j += 1 }
+        }
+        let ls = read_diff("diff --git a/a b/a\n--- a/a\n+++ b/a\n$body")[0].lines.clone()
+        if "${signed(ls)}\n" != "@$body" { changed += 1 }
+        let (old, new): (Vec<str>, Vec<str>) = ([], [])
+        let (gone, come): (Vec<u64>, Vec<u64>) = ([], [])
+        for l in ls {
+            if !(l.kind is .Add) && l.old > 0 { old.push(l.text.clone()); assert l.old == old.len() }
+            if !(l.kind is .Delete) && l.new > 0 { new.push(l.text.clone()); assert l.new == new.len() }
+            if l.kind is .Delete { gone.push(l.old) } else if l.kind is .Add { come.push(l.new) }
+        }
+        assert old == sides[0] && new == sides[1]
+        // Splitting off all of it gives the new file, and nothing the old one.
+        let raw = std.bytes.of_str(body)
+        assert part_of(raw, gone, come) is .Some(b) && std.text.from_utf8_lossy(b.view_of()) == unlined(new)
+        assert part_of(raw, [], []) is .Some(b) && std.text.from_utf8_lossy(b.view_of()) == unlined(old)
+    }
+    assert changed > 50
+}
