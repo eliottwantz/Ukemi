@@ -13,16 +13,21 @@ namespace ukemi
     Hole { piece: u64 }
     /// The box you write a result in.
     Box { piece: u64 }
+    /// A line of a diff.
+    Line(u64)
 }
 
 /// A row of a pane. `no` is its line number, or 0, and `top` says that it's the first of its block.
 pub struct Pow { pub cell: Cell, pub from: u64, pub to: u64, pub no: u64, pub block: u64, pub top: bool }
 
 /// What a block is: the same everywhere, taken by `jj` from a side (1 left, 2 right, 3 a bit of both), or a conflict.
-@derive(Copy, Eq, Show) pub enum Kin { Same, Auto(u64), Clash(u64) }
+/// In a diff it's the same, or the nth edit.
+@derive(Copy, Eq, Show) pub enum Kin { Same, Auto(u64), Clash(u64), Edit(u64) }
 
 /// Lines that belong together, and from where to where they are in each pane.
 pub struct Block { pub kin: Kin, pub y: Vec<(f32, f32)> }
+/// How high it is in the highest pane.
+pub fn Block.tall(b: Block) -> f32 { let h: f32 = 0.0; for y in b.y { h = std.num.max<f32>(h, y.1 - y.0) }; h }
 
 pub struct Panes {
     pub file: u64
@@ -53,23 +58,34 @@ pub fn State.panes_stale(s: State) -> bool {
 pub fn Panes.box_row(p: Panes) -> u64 { for i in 0..p.rows[1].len() { if p.rows[1][i].cell is .Box { .. } { return i } }; 0 }
 
 /// Panes being laid out.
-priv struct Loom { rows: Vec<Vec<Pow>>, tops: Vec<Vec<f32>>, y: Vec<f32>, blocks: Vec<Block>, cols: u64, total: f32 }
+pub struct Loom { pub rows: Vec<Vec<Pow>>, pub tops: Vec<Vec<f32>>, pub y: Vec<f32>, pub blocks: Vec<Block>, pub cols: u64, pub total: f32 }
 
-priv fn Loom.put(mut l: Loom, pane: u64, cell: Cell, text: str, no: u64, fresh: bool) {
+pub fn Loom.put(mut l: Loom, pane: u64, cell: Cell, text: str, no: u64, fresh: bool) {
     // Most lines fit, and then there's nothing to work out.
     let ends: Vec<(u64, u64)> = if text.len() <= l.cols { [(0u64, text.len())] } else { wrap_cols(text, 0, text.len(), l.cols) }
     for i in 0..ends.len() { l.lay(pane, Pow { cell, from: ends[i].0, to: ends[i].1, no: if i == 0 { no } else { 0 }, block: l.blocks.len(), top: fresh && i == 0 }, CODE_H) }
 }
-priv fn Loom.lay(mut l: Loom, pane: u64, move r: Pow, h: f32) {
+pub fn Loom.lay(mut l: Loom, pane: u64, move r: Pow, h: f32) {
     l.rows[pane].push(move r)
     l.tops[pane].push(l.y[pane])
     l.y[pane] += h
 }
-priv fn Loom.done(mut l: Loom, kin: Kin, from: Vec<f32>) {
+pub fn Loom.done(mut l: Loom, kin: Kin, from: Vec<f32>) {
     let most: f32 = 0.0
-    for k in 0..3 { most = std.num.max<f32>(most, l.y[k] - from[k]) }
+    for k in 0..from.len() { most = std.num.max<f32>(most, l.y[k] - from[k]) }
     l.total += most
-    l.blocks.push(Block { kin, y: [(from[k], l.y[k]) for k in 0u64..3] })
+    l.blocks.push(Block { kin, y: [(from[k], l.y[k]) for k in 0..from.len()] })
+}
+/// The finished panes, `h` high, at the start.
+pub fn Loom.end(move l: Loom, file: u64, h: f32) -> Panes {
+    let Loom { rows, tops, y, blocks, total, .. } = move l
+    let lists: Vec<ui.VList> = []
+    let all = move tops
+    for k in 0..rows.len() {
+        all[k].push(y[k])
+        lists.push(ui.VList.from(rows[k].len(), 0, [ui.engine.units(all[k][i + 1] - all[k][i]) for i in 0..rows[k].len()], Vec.filled(rows[k].len(), false), h, CODE_H * 4.0))
+    }
+    Panes { file, blocks: move blocks, rows: move rows, tops: move all, lists: move lists, total }
 }
 
 /// Lays the panes out for the file that the keys are in, at the same place if it's the one that was shown.
@@ -127,16 +143,9 @@ pub fn State.lay_panes(mut s: State) {
             }
         }
     }
-    let Loom { rows, tops, y, blocks, total, .. } = move l
-    let h = s.panes_h()
-    let lists: Vec<ui.VList> = []
-    let all = move tops
-    for k in 0..3 {
-        all[k].push(y[k])
-        lists.push(ui.VList.from(rows[k].len(), 0, [ui.engine.units(all[k][i + 1] - all[k][i]) for i in 0..rows[k].len()], Vec.filled(rows[k].len(), false), h, CODE_H * 4.0))
-    }
+    let next = (move l).end(f, s.panes_h())
     let was: Option<f32> = if s.panes is .Some(p) { if p.file == f { .Some(p.at) } else { .None } } else { .None }
-    s.panes = .Some(Panes { file: f, blocks: move blocks, rows: move rows, tops: move all, lists: move lists, total })
+    s.panes = .Some(move next)
     if was is .Some(at) { s.scroll_panes(at) } else { s.center_clash() }
 }
 
@@ -144,8 +153,7 @@ pub fn State.lay_panes(mut s: State) {
 priv fn Panes.map(p: Panes, pane: u64, y: f32) -> f32 {
     let top: f32 = 0.0
     for b in p.blocks {
-        let h: f32 = 0.0
-        for k in 0..3 { h = std.num.max<f32>(h, b.y[k].1 - b.y[k].0) }
+        let h = b.tall()
         if y < top + h { return b.y[pane].0 + (b.y[pane].1 - b.y[pane].0) * (y - top) / h }
         top += h
     }
@@ -154,38 +162,43 @@ priv fn Panes.map(p: Panes, pane: u64, y: f32) -> f32 {
 
 /// Scrolls all panes. What's level in them is at the top of the window when it's at the start, at the bottom when
 /// it's at the end, and in between in between, so that every line of every pane comes by.
+pub fn Panes.scroll(mut p: Panes, to: f32, h: f32) {
+    p.at = std.num.clamp<f32>(to, 0.0, std.num.max<f32>(p.total - h, 0.0))
+    let level = p.level(h)
+    for k in 0..p.lists.len() {
+        let y = p.map(k, p.at + level) - level
+        let _ = p.lists[k].scroll_to(ui.engine.units(std.num.max<f32>(y, 0.0)))
+    }
+}
+/// How far down the window everything is level.
+pub fn Panes.level(p: Panes, h: f32) -> f32 { if p.total > h { h * p.at / (p.total - h) } else { 0.0 } }
+
+/// Scrolls to a block.
+pub fn Panes.center(mut p: Panes, block: u64, h: f32) {
+    let top: f32 = 0.0
+    for i in 0..block { top += p.blocks[i].tall() }
+    // Of one that's higher than the window, the start.
+    let y = top + std.num.min<f32>(p.blocks[block].tall(), h * 0.6) / 2.0
+    // Two lines above it stay in sight, if there are any.
+    p.scroll(if p.total > h { std.num.min<f32>(y * (p.total - h) / p.total, std.num.max<f32>(top - CODE_H * 2.0, 0.0)) } else { 0.0 }, h)
+}
+
 pub fn State.scroll_panes(mut s: State, to: f32) {
     let h = s.panes_h()
     let .Some(p) = std.mem.take(mut s.panes) else { return }
     let next = move p
-    let far = std.num.max<f32>(next.total - h, 0.0)
-    next.at = std.num.clamp<f32>(to, 0.0, far)
-    let level = if far > 0.0 { h * next.at / far } else { 0.0 }
-    for k in 0u64..3 {
-        let y = next.map(k, next.at + level) - level
-        let _ = next.lists[k].scroll_to(ui.engine.units(std.num.max<f32>(y, 0.0)))
-    }
+    next.scroll(to, h)
     s.panes = .Some(move next)
 }
 
 /// Scrolls to the conflict that the keys are for.
 pub fn State.center_clash(mut s: State) {
-    let .Some(p) = s.panes else { return }
     let .Some(x) = s.clash() else { return }
     let h = s.panes_h()
-    let top: f32 = 0.0
-    for b in p.blocks {
-        let tall: f32 = 0.0
-        for k in 0..3 { tall = std.num.max<f32>(tall, b.y[k].1 - b.y[k].0) }
-        if b.kin == Kin.Clash(x.1) {
-            // Of one that's higher than the window, the start.
-            let y = top + std.num.min<f32>(tall, h * 0.6) / 2.0
-            // Two lines above it stay in sight, if there are any.
-            s.scroll_panes(if p.total > h { std.num.min<f32>(y * (p.total - h) / p.total, std.num.max<f32>(top - CODE_H * 2.0, 0.0)) } else { 0.0 })
-            return
-        }
-        top += tall
-    }
+    let .Some(p) = std.mem.take(mut s.panes) else { return }
+    let next = move p
+    for i in 0..next.blocks.len() { if next.blocks[i].kin == Kin.Clash(x.1) { next.center(i, h); break } }
+    s.panes = .Some(move next)
 }
 
 /// The conflict you click is the one the keys are for.

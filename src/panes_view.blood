@@ -2,16 +2,16 @@
 namespace ukemi
 
 /// What a stretch of lines looks like: its ground, its edge, and the words that changed.
-@derive(Copy, Eq) priv struct Hue { ground: u32, edge: u32, mark: u32 }
-priv const OPEN: Hue = Hue { ground: 0x45252C, edge: 0xD0626D, mark: 0x7E3843 }
-priv const USED: Hue = Hue { ground: 0x1B4032, edge: 0x4CB583, mark: 0x2A7254 }
+@derive(Copy, Eq) pub struct Hue { pub ground: u32, pub edge: u32, pub mark: u32 }
+pub const OPEN: Hue = Hue { ground: 0x45252C, edge: 0xD0626D, mark: 0x7E3843 }
+pub const USED: Hue = Hue { ground: 0x1B4032, edge: 0x4CB583, mark: 0x2A7254 }
 priv const IDLE: Hue = Hue { ground: 0x23282F, edge: 0x48515D, mark: 0x39414C }
-priv const AUTO: Hue = Hue { ground: 0x203552, edge: 0x5C93CE, mark: 0x325480 }
+pub const AUTO: Hue = Hue { ground: 0x203552, edge: 0x5C93CE, mark: 0x325480 }
 
 /// The hue of a block in a pane, where the result is 1. `.None` if it's the same everywhere.
 priv fn hue(t: Solve, file: u64, kin: Kin, pane: u64) -> Option<Hue> {
     match kin {
-        .Same => .None
+        .Same | .Edit(_) => .None
         .Auto(from) => .Some(if pane == 1 || from == 3 || (from == 1) == (pane == 0) { AUTO } else { IDLE })
         .Clash(piece) => .Some(match t.choices[file][piece] {
             .Open => OPEN
@@ -23,7 +23,7 @@ priv fn hue(t: Solve, file: u64, kin: Kin, pane: u64) -> Option<Hue> {
 }
 
 /// Fills what's between two stretches, one on either edge, along curves.
-priv fn ribbon(mut c: ui.canvas.Ctx, w: f32, a: (f32, f32), b: (f32, f32), h: Hue, strong: bool) {
+pub fn ribbon(mut c: ui.canvas.Ctx, w: f32, a: (f32, f32), b: (f32, f32), h: Hue, strong: bool) {
     let ink = rgb(h.ground)
     if a.0 == b.0 && a.1 == b.1 {
         let y = (a.0 + a.1) / 2.0
@@ -58,7 +58,7 @@ pub fn cell_line(t: Solve, file: u64, c: Cell) -> Option<view Line> {
     }
 }
 
-priv fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+pub fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
     let st = ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(7.0, 1.0), radius: 5.0, bg: .Some(rgb(if on { 0x2F7A56 } else { 0x323842 })), hover_bg: .Some(rgb(if on { 0x39916A } else { 0x434B57 })), color: .Some(rgb(TEXT)) }
     v.button_styled(key, label, v.style(st), move msg)
 }
@@ -166,9 +166,11 @@ priv fn gutter(s: State, t: Solve, p: Panes, left: bool, mut v: ui.View<Msg>) {
     }
 }
 
-/// The whole file in a narrow strip: where the conflicts are, and which part is shown.
-priv fn chart(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
-    let h = s.panes_h()
+/// What each block is on the map.
+priv fn clash_inks(t: Solve, p: Panes) -> Vec<Option<u32>> { [match b.kin { .Auto(_) => .Some(AUTO.edge), .Clash(piece) => .Some(if t.is_open(p.file, piece) { RED } else { GREEN }), _ => .None } for b in p.blocks] }
+
+/// The whole file in a narrow strip: where something is, by the color of each block, and which part is shown.
+pub fn chart(p: Panes, h: f32, inks: Vec<Option<u32>>, mut v: ui.View<Msg>) {
     v.stack("map", ui.Box { w: .Fixed(MAP_W), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(rgb(SIDE)), clip_children: true }) }) { mut v =>
         let all = std.num.max<f32>(p.total, h)
         v.col("seen", ui.Box { h: .Fixed(h) }) { mut v =>
@@ -178,13 +180,11 @@ priv fn chart(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
         v.col("marks", ui.Box { h: .Fixed(h) }) { mut v =>
             let (top, used, drawn): (f32, f32, f32) = (0.0, 0.0, 0.0)
             for i in 0..p.blocks.len() {
-                let b = p.blocks[i]
-                let tall: f32 = 0.0
-                for k in 0..3 { tall = std.num.max<f32>(tall, b.y[k].1 - b.y[k].0) }
+                let tall = p.blocks[i].tall()
                 let y = top / all * h
                 top += tall
-                let ink: u32 = match b.kin { .Same => continue, .Auto(_) => AUTO.edge, .Clash(piece) => if t.is_open(p.file, piece) { RED } else { GREEN } }
-                // Marks that would touch are one. An open conflict is never hidden by others.
+                let .Some(ink) = inks[i] else { continue }
+                // Marks that would touch are one, but what's red is never hidden.
                 if y < used && ink != RED { continue }
                 let at = std.f32.ceil(std.num.max<f32>(y, used))
                 if at > h - 3.0 { break }
@@ -282,7 +282,7 @@ pub fn merge_side(s: State, p: Panes, mut v: ui.View<Msg>) {
             pane(s, t, p, 1, "mid", cw, mut v)
             gutter(s, t, p, false, mut v)
             pane(s, t, p, 2, "right", cw, mut v)
-            chart(s, t, p, mut v)
+            chart(p, s.panes_h(), clash_inks(t, p), mut v)
         }
         v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelSolve(dy)) } else { .Pass } }
     }

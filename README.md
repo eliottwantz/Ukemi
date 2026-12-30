@@ -16,6 +16,10 @@ touched it. The preview marks those changes and shows only what each one takes i
 The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
 the graph beside it.
 
+See a file side by side, as it was and as it is, with all of its lines. Ribbons join each edit's two sides, the words that
+changed are marked, and a map shows every edit in the file. The arrows go from edit to edit and from file to file, and
+you can split the change from there too, by edit or by line.
+
 Resolve conflicts in three panes: one side, the result, and the other side, each a whole file with its line numbers.
 Ribbons join the lines that belong together, the words that changed are marked, and what `jj` merged by itself shows in
 blue. The panes scroll together, and a map beside them shows every conflict in the file.
@@ -56,6 +60,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `D` | Describe the change. `⌘Return` saves, `Esc` drops what you wrote. |
 | `N` | New change on top |
 | `S` | Split the change: pick what goes to a new one. `Return` in its description previews it, `Esc` stops. |
+| `V` | Files side by side, or back to one column. There, `↑` `↓` go to edits, `←` `→` to files, and `Esc` goes back. |
 | `R` | Resolve the change's conflicts. These keys are for that panel only: |
 | `N`, `↑` `↓` | The next open conflict, the one before or after |
 | `1` `2` … | Take that side, after those you took already, or leave it out again |
@@ -116,6 +121,7 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/mend.blood`, `src/solve.blood`, `src/solve_view.blood` | Reading and writing conflicts, what's chosen, and the panel |
 | `src/weave.blood` | Lining up both sides with the merged file, and whose change each line is |
 | `src/panes.blood`, `src/panes_view.blood` | The three panes: their rows, scrolling, ribbons and map |
+| `src/twin.blood`, `src/twin_view.blood` | A file side by side, on the same panes |
 | `src/edit.blood`, `src/box_view.blood` | The text box for descriptions and results |
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
 | `src/times_view.blood` | The timeline |

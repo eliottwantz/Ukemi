@@ -136,6 +136,8 @@ pub enum What {
     /// `op` is the preview it's in, or empty. An `id` such as `old..new` is what was added to a commit when it was
     /// rewritten, without what changed under it.
     Diff { id: str, op: str }
+    /// One file of a commit's diff, with all of its lines. `was` is where it was before, if it was renamed.
+    Whole { id: str, path: str, was: str }
     /// Changes the repository. If `on` isn't empty, only when that's still its last operation.
     Act { args: Vec<str>, on: str }
     /// Every remote, or those that your own `git.fetch` names.
@@ -159,6 +161,8 @@ pub enum Found {
     Bad(str)
     Diff { id: str, files: Vec<File>, cut: bool }
     BadDiff { id: str, why: str }
+    /// `.None` if it couldn't be read, or is too large.
+    Whole { id: str, path: str, file: Option<File> }
     /// What `jj` said about it.
     Did(str)
     /// Something else happened in the repository first, so nothing was done.
@@ -441,6 +445,13 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.
                 .Ok(o) => .Diff { id: id.clone(), files: read_diff(o.out), cut: o.cut }
                 .Err(e) => .BadDiff { id: id.clone(), why: e.clone() }
             }
+        }
+        .Whole { id, path, was } => {
+            let args: Vec<str> = ["diff", "--git", "--context=100000000", "--revision=$id", "--ignore-working-copy", "root-file:${quoted(path)}"]
+            if !was.is_empty() { args.push("root-file:${quoted(was)}") }
+            let file: Option<File> = .None
+            if run_jj(jj, job.at, args) is .Ok(o) { if !o.cut { for f in read_diff(o.out) { if f.path == path { file = .Some(f.clone()) } } } }
+            .Whole { id: id.clone(), path: path.clone(), file: move file }
         }
         .Fetch => fetch(jj, job.at)
         .Act { args, on } => act(jj, job.at, args, on)

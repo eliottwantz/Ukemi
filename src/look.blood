@@ -140,6 +140,17 @@ pub const OWN_ROW_H: f32 = 32.0
 pub fn State.pane_w(s: State) -> f32 { (s.w - GUT_W * 2.0 - MAP_W) / 3.0 }
 pub fn State.panes_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - MERGE_TOP_H - s.foot_h(), 40.0) }
 
+/// Side by side: what's above the panes, their titles, the list of files, and the mark of a line you can pick.
+pub const TWIN_TOP_H: f32 = 44.0
+pub const TWIN_HEAD_H: f32 = 32.0
+pub const TWIN_ROW_H: f32 = 38.0
+pub const TWIN_DOT_W: f32 = 14.0
+/// The list of files goes when the code needs the room, or when there's only one.
+pub fn State.twin_side(s: State) -> f32 { let n: u64 = if s.diff() is .Some(d) { d.files.len() } else { 0 }; if n > 1 && s.w >= 1100.0 { 240.0 } else { 0.0 } }
+pub fn State.twin_w(s: State) -> f32 { (s.w - s.twin_side() - GUT_W - MAP_W) / 2.0 }
+pub fn State.twin_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - TWIN_TOP_H - TWIN_HEAD_H - s.foot_h(), 40.0) }
+pub fn State.twin_cols(s: State) -> u64 { std.num.max<u64>(((s.twin_w() - PANE_NUM_W - PANE_PAD - TWIN_DOT_W + 6.0) / MONO_W).to_u64(), 12) }
+
 /// Columns of text in the description's box.
 pub fn State.box_cols(s: State) -> u64 {
     if s.panes is .Some(_) && s.writes_own() { return std.num.max<u64>(((s.pane_w() - PANE_PAD * 2.0 - BOX_PAD * 2.0 - 4.0) / MONO_W).to_u64(), 20) }

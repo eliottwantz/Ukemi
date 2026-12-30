@@ -876,7 +876,7 @@ priv fn told_pane(s: State, k: u64) -> str {
     let .Some(p) = s.panes else { return "none" }
     let .Some(t) = s.solve else { return "none" }
     for r in p.rows[k] {
-        out.push(match p.blocks[r.block].kin { .Same => "=", .Auto(from) => "$from", .Clash(_) => "!" })
+        out.push(match p.blocks[r.block].kin { .Same => "=", .Auto(from) => "$from", .Clash(_) => "!", .Edit(_) => "~" })
         if r.no > 0 { out.push("${r.no}") }
         if cell_line(t, p.file, r.cell) is .Some(l) { out.push(" ${l.text[r.from..r.to]}") }
         out.push("|")

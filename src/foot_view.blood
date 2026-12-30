@@ -110,7 +110,7 @@ priv fn cutting(s: State, mut v: ui.View<Msg>) {
         v.row("a", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
             chip(mut v, "p", "Split", ACCENT)
             say(mut v, "n", "$n of $of picked for a new change", 12.5, ui.FACE_SEMIBOLD, TEXT)
-            say(mut v, "y", if why.is_empty() { "Drag over lines to pick several" } else { why }, 12.0, ui.FACE_REGULAR, MUTED)
+            say(mut v, "y", if why.is_empty() { if s.shows_twin() { "Click lines, or + for all that belongs together" } else { "Drag over lines to pick several" } } else { why }, 12.0, ui.FACE_REGULAR, MUTED)
         }
         v.row("b", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
             let st = v.style(ui.Style { bg: .Some(rgb(BG)), radius: 7.0, color: .Some(rgb(if s.cut_say.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })

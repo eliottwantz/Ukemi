@@ -1,0 +1,128 @@
+/// A file side by side: its rows, its edits, and picking from it.
+namespace ukemi
+
+priv const THREE_FILES: str = "diff --git a/one.txt b/one.txt
+--- a/one.txt
++++ b/one.txt
+@@ -4,3 +4,4 @@
+ l4
+-old five
++new five
++more
+ l6
+@@ -40,3 +41,2 @@
+ l40
+-l41
+ l42
+diff --git a/pic.png b/pic.png
+index 1..2 100644
+Binary files a/pic.png and b/pic.png differ
+diff --git a/z.txt b/z.txt
+new file mode 100644
+--- /dev/null
++++ b/z.txt
+@@ -0,0 +1,2 @@
++z1
++z2
+"
+
+/// The same change of `one.txt`, with all of its lines.
+priv fn all_of_one() -> File {
+    let out: str = "diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1,60 +1,60 @@\n"
+    for i in 1..61 { out.push(if i == 5 { "-old five\n+new five\n+more\n" } else if i == 41 { "-l41\n" } else { " l$i\n" }) }
+    read_diff(out)[0].clone()
+}
+
+priv fn send(mut s: State, move m: Msg) { let c = ui.Cmds.new<Msg>(); update(mut s, move m, mut c) }
+priv fn keyed(mut w: ui.Scene<Msg>, mut s: State, key: ui.KeyIn) {
+    w.input_with(mut s, .Key { key }, draw) { mut s, move m, move cmds => update(mut s, move m, mut cmds); cmds }
+    paint(mut w, s)
+}
+priv fn paint(mut w: ui.Scene<Msg>, s: State) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+/// The rows of a pane: `~` for an edit, the number, and the text.
+priv fn told_twin(p: Panes, lines: Vec<Line>, side: u64) -> str {
+    let out: str = ""
+    for r in p.rows[side] { if r.cell is .Line(i) { out.push("${if p.blocks[r.block].kin is .Edit(_) { "~" } else { "" }}${r.no} ${lines[i].text[r.from..r.to]}|") } }
+    out
+}
+
+test "both sides of a diff have their own lines and numbers, and edits line up" {
+    let f = read_diff(THREE_FILES)[0].clone()
+    let p = lay_twin(f.lines, false, 80, 300.0)
+    std.test.assert_eq("old", told_twin(p, f.lines, 0), "0 @@ -4,3 +4,4 @@|4 l4|~5 old five|6 l6|0 @@ -40,3 +41,2 @@|40 l40|~41 l41|42 l42|")
+    std.test.assert_eq("new", told_twin(p, f.lines, 1), "0 @@ -4,3 +4,4 @@|4 l4|~5 new five|~6 more|7 l6|0 @@ -40,3 +41,2 @@|41 l40|42 l42|")
+    // One line became two, and the words that changed are still found.
+    assert f.lines[2].marks == [(0, 3)] && f.lines[3].marks == [(0, 3)] && f.lines[4].marks.is_empty()
+    let e = lay_twin([], true, 80, 300.0)
+    assert e.blocks.is_empty() && e.total == 0.0
+    // A last line without an end says so on its own side.
+    let g = read_diff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,1 +1,1 @@\n-x\n\\ No newline at end of file\n+x\n")[0].clone()
+    let q = lay_twin(g.lines, true, 80, 300.0)
+    assert q.rows[0].len() == 2 && q.rows[1].len() == 1 && q.blocks.len() == 1
+}
+
+test "a change opens side by side, goes from edit to edit and file to file, and is picked from" {
+    let s = State {}
+    send(mut s, .Open("/r"))
+    let c = Change { id: "a", change: "ca", head: "c", rest: "a", text: "One" }
+    s.take(Answer { seq: s.outbox[0].seq, got: .Log(Log { root: "/r", revset: "all()", knots: lay_graph([c.links()]), changes: [move c] }) })
+    s.take(Answer { seq: s.seq, got: .Diff { id: "a", files: read_diff(THREE_FILES), cut: false } })
+    s.outbox.clear()
+    let w = ui.Scene.open<Msg>(8192, s.w, s.h)
+    w.prefer(.Instant)
+    paint(mut w, s)
+    keyed(mut w, mut s, .Char { ch: 'v' })
+    assert s.shows_twin() && s.twin is .None && s.is_busy() && s.outbox.len() == 1
+    assert s.outbox[0].what is .Whole { path, .. } && path == "one.txt"
+    s.outbox.clear()
+    s.take(Answer { seq: 0, got: .Whole { id: "a", path: "one.txt", file: .Some(all_of_one()) } })
+    paint(mut w, s)
+    assert !s.is_busy() && s.twin is .Some(t) && t.whole && t.edits == 2 && t.at == 0
+    // The next edit, and then the next file. One without lines needs no job.
+    keyed(mut w, mut s, .Down)
+    assert s.twin is .Some(t) && t.at == 1 && t.panes.at > 0.0
+    keyed(mut w, mut s, .Down)
+    assert s.twin is .Some(t) && t.path == "pic.png" && t.lines.is_empty() && s.outbox.is_empty()
+    keyed(mut w, mut s, .Down)
+    assert s.twin_path == "z.txt" && s.outbox.len() == 1
+    s.outbox.clear()
+    // Without all of the file, what's in the diff is shown.
+    s.take(Answer { seq: 0, got: .Whole { id: "a", path: "z.txt", file: .None } })
+    paint(mut w, s)
+    assert s.twin is .Some(t) && !t.whole && t.edits == 1 && t.panes.rows[0].len() == 1
+    keyed(mut w, mut s, .Down)
+    assert s.twin_path == "z.txt"
+    // Back up it starts at the last edit.
+    keyed(mut w, mut s, .Left)
+    keyed(mut w, mut s, .Up)
+    s.outbox.clear()
+    s.take(Answer { seq: 0, got: .Whole { id: "a", path: "one.txt", file: .Some(all_of_one()) } })
+    assert s.twin is .Some(t) && t.at == 1
+    // At the end, both panes are.
+    send(mut s, .WheelTwin(1.0e6))
+    if s.twin is .Some(t) { for k in 0u64..2 { assert std.f32.abs(ui.engine.points(t.panes.lists[k].offset()) + s.twin_h() - t.panes.tops[k][t.panes.rows[k].len()]) < 1.0 } }
+    // What's picked here is what's picked in the diff.
+    keyed(mut w, mut s, .Char { ch: 's' })
+    assert s.cuts() && s.shows_twin()
+    send(mut s, .CutEdit(0))
+    paint(mut w, s)
+    assert s.cut_count() == (3, 7) && s.picks[0][2] && s.picks[0][3] && s.picks[0][4] && !s.picks[0][8]
+    if s.twin is .Some(t) { assert s.edit_much(t, 0) == Much.All && s.edit_much(t, 1) == Much.None }
+    // A click on a line takes only that one. The first edit is on the fifth line.
+    send(mut s, .PaneJump(0.0))
+    paint(mut w, s)
+    let (x, y) = (s.twin_side() + 200.0, TOP_H + TWIN_TOP_H + TWIN_HEAD_H + CODE_H * 4.5)
+    for m in 0..3 { w.input_with(mut s, if m == 0 { .Move { x, y } } else if m == 1 { .Down { x, y } } else { .Up { x, y } }, draw) { mut s, move m, move cmds => update(mut s, move m, mut cmds); cmds } }
+    assert s.cut_count().0 == 2 && !s.picks[0][2]
+    if s.twin is .Some(t) { assert s.edit_much(t, 0) == Much.Some }
+    // Escape stops the split first, and then goes back to one column.
+    keyed(mut w, mut s, .Escape)
+    assert !s.cutting && s.shows_twin()
+    keyed(mut w, mut s, .Escape)
+    assert !s.beside && s.twin is .None
+}

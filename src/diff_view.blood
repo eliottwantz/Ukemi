@@ -14,7 +14,7 @@ priv fn tone_ink(t: syntax.Tone) -> u32 {
     }
 }
 
-priv fn fate_mark(f: Fate) -> (str, u32) { match f { .Added => ("A", GREEN), .Deleted => ("D", RED), .Modified => ("M", AMBER), .Renamed => ("R", VIOLET), .Copied => ("C", VIOLET) } }
+pub fn fate_mark(f: Fate) -> (str, u32) { match f { .Added => ("A", GREEN), .Deleted => ("D", RED), .Modified => ("M", AMBER), .Renamed => ("R", VIOLET), .Copied => ("C", VIOLET) } }
 
 priv fn file_name(f: File) -> str { if f.was.is_empty() { f.path.clone() } else { "${f.was} → ${f.path}" } }
 
@@ -54,7 +54,7 @@ pub fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, mut v: ui.View
 priv fn much_mark(m: Much) -> (str, u32) { match m { .None => ("○", FAINT), .Some => ("◐", ACCENT), .All => ("●", ACCENT) } }
 
 /// The mark in front of a file or a hunk while you pick lines.
-priv fn pick_mark(mut v: ui.View<Msg>, m: Much) { let (t, c) = much_mark(m); say(mut v, "pick", t, 13.0, ui.FACE_REGULAR, c) }
+pub fn pick_mark(mut v: ui.View<Msg>, m: Much) { let (t, c) = much_mark(m); say(mut v, "pick", t, 13.0, ui.FACE_REGULAR, c) }
 
 /// `pick` is there while you pick lines: which one it is, and how much of it is picked.
 priv fn code_row(r: u64, l: Line, from: u64, to: u64, first: bool, cw: f32, pick: Option<(u64, u64, Much)>, mut v: ui.View<Msg>) {
@@ -83,7 +83,7 @@ priv fn code_row(r: u64, l: Line, from: u64, to: u64, first: bool, cw: f32, pick
     }
 }
 
-priv fn counts(mut v: ui.View<Msg>, adds: u64, dels: u64) {
+pub fn counts(mut v: ui.View<Msg>, adds: u64, dels: u64) {
     if adds > 0 { say(mut v, "a", "+$adds", 11.5, ui.FACE_MEDIUM, GREEN) }
     if dels > 0 { say(mut v, "x", "−$dels", 11.5, ui.FACE_MEDIUM, RED) }
 }
@@ -117,8 +117,10 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
             v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
                 if s.cuts() { v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) }
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
-                clipped(mut v, "p", file_name(f), w - 170.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
+                clipped(mut v, "p", file_name(f), w - 280.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
                 counts(mut v, f.adds, f.dels)
+                v.space()
+                if s.dropped is .None && s.draft() is .None { tiny(mut v, "twin", "Side by side", false, .TwinFile(i)) }
             }
         }
         .Note(i) => v.row_ix(r, ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", if d.files[i].note.is_empty() { "No lines changed" } else { d.files[i].note }, 12.0, ui.FACE_REGULAR, FAINT) }

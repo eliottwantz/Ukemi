@@ -1,0 +1,256 @@
+/// A file of a change, side by side: how it was and how it is, all of it, in two panes that scroll together.
+namespace ukemi
+
+/// The file that's shown.
+pub struct Twin {
+    /// The commit, the change, and the file's place in the diff.
+    pub id: str
+    pub change: str
+    pub path: str
+    pub lines: Vec<Line>
+    /// All of the file is there, and not only what's around the edits.
+    pub whole: bool
+    /// For each line, where it is in the diff that has less around the edits, if it's there.
+    pub spots: Vec<Option<u64>>
+    /// How many edits there are, and the one the keys are at.
+    pub edits: u64 = 0
+    pub at: u64 = 0
+    pub panes: Panes
+}
+
+/// The change that's picked is shown side by side.
+pub fn State.shows_twin(s: State) -> bool {
+    if !s.beside || s.dropped is .Some(_) || s.shows_marks() || s.shows_times() || s.shows_solve() || s.draft() is .Some(_) { return false }
+    if s.diff() is .Some(d) { !d.files.is_empty() } else { s.diff_error.is_empty() && !s.drawn.is_empty() }
+}
+
+/// The place of the wanted file in the diff. If the change doesn't have it, that's the first one.
+pub fn State.twin_file(s: State) -> u64 {
+    if s.diff() is .Some(d) { for i in 0..d.files.len() { if d.files[i].path == s.twin_path { return i } } }
+    0
+}
+
+/// Where each line of `all` is in `some`, by its numbers.
+pub fn spots_of(all: Vec<Line>, some: Vec<Line>) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = []
+    let k: u64 = 0
+    for l in all {
+        if !l.counts() { out.push(.None); continue }
+        // Both have the edits in the same order.
+        let i = k
+        while i < some.len() && !(some[i].kind == l.kind && some[i].old == l.old && some[i].new == l.new) { i += 1 }
+        if i < some.len() { out.push(.Some(i)); k = i + 1 } else { out.push(.None) }
+    }
+    out
+}
+
+/// Lays lines out in two panes: what stayed in both, what went on the left, and what came on the right.
+pub fn lay_twin(lines: Vec<Line>, whole: bool, cols: u64, h: f32) -> Panes {
+    let l = Loom { rows: [[], []], tops: [[], []], y: [0.0, 0.0], blocks: [], cols, total: 0.0 }
+    let i: u64 = 0
+    let n: u64 = 0
+    while i < lines.len() {
+        let from = l.y.clone()
+        let start = i
+        if lines[i].kind is .Hunk {
+            // The heading of the only part of a file says nothing.
+            if !(whole && i == 0) { for k in 0u64..2 { l.lay(k, Pow { cell: .Line(i), from: 0, to: lines[i].text.len(), no: 0, block: l.blocks.len(), top: true }, CODE_H) }; l.done(.Same, from) }
+            i += 1
+            continue
+        }
+        if lines[i].counts() {
+            let side: u64 = 0
+            let tops = [true, true]
+            while i < lines.len() && (lines[i].counts() || lines[i].kind is .Meta) {
+                // That a line has no end is said on the side it's on.
+                if lines[i].kind is .Delete { side = 0 } else if lines[i].kind is .Add { side = 1 }
+                l.put(side, .Line(i), lines[i].text, if side == 0 { lines[i].old } else { lines[i].new }, tops[side])
+                tops[side] = false
+                i += 1
+            }
+            l.done(.Edit(n), from)
+            n += 1
+            continue
+        }
+        while i < lines.len() && !lines[i].counts() && !(lines[i].kind is .Hunk) {
+            l.put(0, .Line(i), lines[i].text, lines[i].old, i == start)
+            l.put(1, .Line(i), lines[i].text, lines[i].new, i == start)
+            i += 1
+        }
+        l.done(.Same, from)
+    }
+    (move l).end(0, h)
+}
+
+priv fn Twin.block_of(t: Twin, edit: u64) -> Option<u64> { for i in 0..t.panes.blocks.len() { if t.panes.blocks[i].kin == Kin.Edit(edit) { return .Some(i) } }; .None }
+
+/// Shows the wanted file, at the same place if it's shown already, or asks for it.
+pub fn State.lay_twin_out(mut s: State) {
+    if !s.beside { s.twin = .None; return }
+    let h = s.twin_h()
+    let i = s.twin_file()
+    let n: u64 = if s.diff() is .Some(d) { d.files.len() } else { 0 }
+    s.twin_list = kept_list(s.twin_list.offset(), n, TWIN_ROW_H, h)
+    if n == 0 { return }
+    let (path, was, bare, some): (str, str, bool, Vec<Line>) = if s.diff() is .Some(d) { let f = d.files[i]; (f.path.clone(), f.was.clone(), f.lines.is_empty() || f.solid, f.lines.clone()) } else { return }
+    s.twin_path = path.clone()
+    let shown = if s.twin is .Some(t) { t.id == s.drawn && t.path == path } else { false }
+    if shown {
+        let .Some(t) = std.mem.take(mut s.twin) else { return }
+        let next = move t
+        let at = next.panes.at
+        next.panes = lay_twin(next.lines, next.whole, s.twin_cols(), h)
+        next.panes.scroll(at, h)
+        s.twin = .Some(move next)
+        return
+    }
+    if bare { s.set_twin(move some, false); return }
+    // Another file of the same change stays in sight until this one is here.
+    if s.twin is .Some(t) { if t.change != s.picked_change() { s.twin = .None } }
+    if !s.wholing.is_empty() { return }
+    let id = s.drawn.clone()
+    s.wholing = "$id $path"
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Whole { id: move id, path: move path, was: move was } })
+}
+
+/// Rows of one height, at the same place.
+priv fn kept_list(at: i64, n: u64, row: f32, h: f32) -> ui.VList {
+    let l = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(row)), Vec.filled(n, false), h, row * 6.0)
+    let _ = l.scroll_to(at)
+    l
+}
+
+priv fn State.picked_change(s: State) -> str { if s.picked() is .Some(c) { c.change.clone() } else { "" } }
+
+/// The file is here. Without its lines, what's in the diff has to do.
+pub fn State.take_whole_file(mut s: State, id: str, path: str, move file: Option<File>) {
+    if s.wholing != "$id $path" { return }
+    s.wholing = ""
+    if !s.beside { return }
+    if id == s.drawn && path == s.twin_path {
+        match move file {
+            .Some(f) => { let File { lines, .. } = move f; s.set_twin(move lines, true) }
+            .None => { let lines: Vec<Line> = if s.diff() is .Some(d) { d.files[s.twin_file()].lines.clone() } else { return }; s.set_twin(move lines, false) }
+        }
+        return
+    }
+    s.lay_twin_out()
+}
+
+priv fn State.set_twin(mut s: State, move lines: Vec<Line>, whole: bool) {
+    let h = s.twin_h()
+    let spots: Vec<Option<u64>> = if s.diff() is .Some(d) { spots_of(lines, d.files[s.twin_file()].lines) } else { [] }
+    let panes = lay_twin(lines, whole, s.twin_cols(), h)
+    let edits: u64 = 0
+    for b in panes.blocks { if b.kin is .Edit(_) { edits += 1 } }
+    // A change that was rewritten is shown where you were in it.
+    let change = s.picked_change()
+    let kept: Option<(u64, f32)> = if s.twin is .Some(t) { if t.change == change && t.path == s.twin_path { .Some((t.at, t.panes.at)) } else { .None } } else { .None }
+    let last = std.mem.replace(mut s.twin_last, false)
+    let t = Twin { id: s.drawn.clone(), change: move change, path: s.twin_path.clone(), lines: move lines, whole, spots: move spots, edits, panes: move panes }
+    if kept is .Some(k) { t.at = std.num.min(k.0, if edits > 0 { edits - 1 } else { 0 }); t.panes.scroll(k.1, h) } else {
+        t.at = if last && edits > 0 { edits - 1 } else { 0 }
+        if t.block_of(t.at) is .Some(b) { t.panes.center(b, h) }
+    }
+    s.twin = .Some(move t)
+}
+
+/// Opens a file of the change side by side, or goes to it.
+pub fn State.open_twin(mut s: State, file: u64, last: bool) {
+    if s.dropped is .Some(_) || s.draft() is .Some(_) { return }
+    let path: str = if s.diff() is .Some(d) { if file >= d.files.len() { return }; d.files[file].path.clone() } else { return }
+    s.beside = true
+    s.marking = false
+    s.timing = false
+    s.twin_path = move path
+    s.twin_last = last
+    s.lay_twin_out()
+    // Its row in the list comes in sight.
+    let (top, off, room) = (file.to_f32() * TWIN_ROW_H, ui.engine.points(s.twin_list.offset()), s.twin_h())
+    if top < off { let _ = s.twin_list.scroll_to(ui.engine.units(top)) } else if top + TWIN_ROW_H > off + room { let _ = s.twin_list.scroll_to(ui.engine.units(top + TWIN_ROW_H - room)) }
+}
+
+/// The file whose lines are at the top of the diff.
+pub fn State.file_in_sight(s: State) -> u64 {
+    let off = ui.engine.points(s.diff_list.offset())
+    let top: f32 = 0.0
+    let at: u64 = 0
+    for i in 0..s.rows.len() {
+        if top > off + 1.0 { break }
+        if s.rows[i] is .Head(f) { at = f }
+        top += s.heights[i]
+    }
+    at
+}
+
+/// Goes to another file: the next, or the one before.
+pub fn State.step_file(mut s: State, down: bool) {
+    let i = s.twin_file()
+    if down { s.open_twin(i + 1, false) } else if i > 0 { s.open_twin(i - 1, false) }
+}
+
+/// Goes to the next edit, or the one before, and at the end to the next file. After scrolling away it's the
+/// nearest one from there.
+pub fn State.step_edit(mut s: State, down: bool) {
+    let h = s.twin_h()
+    // The file you asked for last isn't here yet.
+    if !s.wholing.is_empty() { return }
+    let to: Option<(u64, u64)> = .None
+    if s.twin is .Some(t) {
+        let p = t.panes
+        let (top, level) = (0.0f32, p.at + p.level(h))
+        let seen = false
+        let near: Option<(u64, u64)> = .None
+        let next: Option<(u64, u64)> = .None
+        for i in 0..p.blocks.len() {
+            let end = top + p.blocks[i].tall()
+            if p.blocks[i].kin is .Edit(n) {
+                if n == t.at && end > p.at && top < p.at + h { seen = true }
+                if down { if n == t.at + 1 { next = .Some((n, i)) }; if near is .None && top > level { near = .Some((n, i)) } } else { if n + 1 == t.at { next = .Some((n, i)) }; if end < level { near = .Some((n, i)) } }
+            }
+            top = end
+        }
+        to = if seen { next } else { near }
+    }
+    let .Some(x) = to else { let i = s.twin_file(); if down { s.step_file(true) } else if i > 0 { s.open_twin(i - 1, true) }; return }
+    let .Some(t) = std.mem.take(mut s.twin) else { return }
+    let go = move t
+    go.at = x.0
+    go.panes.center(x.1, h)
+    s.twin = .Some(move go)
+}
+
+pub fn State.scroll_twin(mut s: State, to: f32) {
+    let h = s.twin_h()
+    let .Some(t) = std.mem.take(mut s.twin) else { return }
+    let next = move t
+    next.panes.scroll(to, h)
+    s.twin = .Some(move next)
+}
+
+/// The lines of an edit, by their places in the diff.
+priv fn Twin.edit_spots(t: Twin, edit: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let .Some(b) = t.block_of(edit) else { return out }
+    for rows in t.panes.rows { for r in rows { if r.block == b && r.from == 0 { if r.cell is .Line(i) { if t.spots[i] is .Some(x) { out.push(x) } } } } }
+    out
+}
+/// How much of an edit is picked to split off.
+pub fn State.edit_much(s: State, t: Twin, edit: u64) -> Much {
+    let i = s.twin_file()
+    if i >= s.picks.len() { return .None }
+    let on = t.edit_spots(edit)
+    let n: u64 = 0
+    for x in on { if s.picks[i][x] { n += 1 } }
+    if n == 0 { .None } else if n == on.len() { .All } else { .Some }
+}
+/// Picks an edit, or drops it if all of it was picked.
+pub fn State.take_edit(mut s: State, edit: u64) {
+    if !s.cuts() { return }
+    let i = s.twin_file()
+    let on: Vec<u64> = if s.twin is .Some(t) { if t.id != s.drawn || t.path != s.twin_path { return }; t.edit_spots(edit) } else { return }
+    if i >= s.picks.len() { return }
+    let all = true
+    for x in on { if !s.picks[i][x] { all = false } }
+    for x in on { s.picks[i][x] = !all }
+}

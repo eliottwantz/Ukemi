@@ -16,6 +16,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 
 - [ ] Resolving conflicts with more than two sides, or in files with Windows line ends
 - [ ] The keys for conflicts, `←` `→` and `V` among them, and ⌘↩ in the box for a result
+- [ ] The keys side by side, and its list of files going away in a window under 1100 points
+- [ ] A click on the map of a file
 - [ ] The three panes giving way to the list in a narrow window
 
 ## Never tried
@@ -39,6 +41,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 
 - A drag doesn't scroll the graph, so both changes must be in sight.
 - The timeline lists the last 1000 operations, and shows a moment only if your revset worked then.
+- Side by side shows no previews, and dragging over lines to split them works in one column only.
+- A file whose whole diff is over 32 MB shows only what's around its edits side by side.
 - The three panes need a text conflict with two sides and a window at least 860 points wide. Anything else gets the list.
 - Whole sides are read for the first 60 files in conflict. The panes of the others show no lines `jj` merged by itself.
 - In the panes, only the conflicts can be written to, not the lines between them.
