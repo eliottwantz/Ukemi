@@ -62,7 +62,7 @@ pub fn State.hunk_much(s: State, file: u64, head: u64) -> Much {
 }
 
 /// What's picked is of the change that's shown.
-pub fn State.cuts(s: State) -> bool { s.cutting && s.cut_of == s.drawn && s.dropped is .None && !s.shows_marks() }
+pub fn State.cuts(s: State) -> bool { s.cutting && s.cut_of == s.drawn && s.dropped is .None && !s.shows_marks() && !s.shows_times() }
 
 /// Picked, and everything there is to pick.
 pub fn State.cut_count(s: State) -> (u64, u64) {

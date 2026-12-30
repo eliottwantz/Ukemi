@@ -14,6 +14,15 @@ pub fn Move.sum(m: Move) -> (str, u32) {
     if !m.why.is_empty() { return (m.why.replace("\n", " "), RED) }
     if m.op.is_empty() { return ("Working out a preview…", MUTED) }
     let bits: Vec<str> = []
+    if m.how == How.Past {
+        // It's told from then: these are what came after.
+        if m.changed > 0 { bits.push("${plural(m.changed, "change")} rewritten since") }
+        if m.gone > 0 { bits.push("${plural(m.gone, "change")} added since") }
+        if m.made > 0 { bits.push("${plural(m.made, "change")} gone since") }
+        if bits.is_empty() { bits.push("The same changes, but not everything else is as it is now") }
+        if m.torn > 0 { bits.push("${plural(m.torn, "conflict")} from then") }
+        return (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else { GREEN })
+    }
     if m.how == How.Absorb {
         bits.push("Into ${plural(m.into, "change")}")
         bits.push(if m.left { "the rest stays where it is" } else { "nothing is left over" })
@@ -27,7 +36,31 @@ pub fn Move.sum(m: Move) -> (str, u32) {
     (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else { GREEN })
 }
 
+/// The repository as it was, and the way back to it.
+priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
+    v.col("past", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
+        v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
+            chip(mut v, "p", "Earlier", ACCENT)
+            say(mut v, "b", if o.root { "As it was at" } else { "As it was after" }, 12.5, ui.FACE_REGULAR, MUTED)
+            clipped(mut v, "o", o.said(), std.num.max<f32>(s.w - 420.0, 60.0), 12.5, ui.FACE_SEMIBOLD, TEXT)
+            if !o.root { say(mut v, "t", ago(s.now, o.at), 12.5, ui.FACE_REGULAR, MUTED) }
+            v.space()
+            if !s.timing { push(mut v, "times", "Timeline", false, .Times(true)) }
+        }
+        v.row("b", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+            let (sum, color) = if s.doing == Doing.Trying { ("Looking back…", MUTED) } else { m.sum() }
+            // It's no trouble that nothing is different.
+            let text = if m.why.is_empty() && s.doing != Doing.Trying && s.pushed_since() { "$sum  ·  what you pushed stays on the remote" } else { sum }
+            clipped(mut v, "s", if m.note.is_empty() { text } else { "${m.note}  $text" }, s.w - 330.0, 12.5, ui.FACE_MEDIUM, color)
+            v.space()
+            push(mut v, "no", "Back to now", false, .No)
+            if !m.op.is_empty() && m.why.is_empty() && s.doing == Doing.Nothing { push(mut v, "yes", "Restore this", true, .Yes) }
+        }
+    }
+}
+
 priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
+    if m.past is .Some(o) { earlier(s, m, o, mut v); return }
     v.col("move", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Preview", ACCENT)
@@ -105,7 +138,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
             let still = s.dropped is .None
             if still && next_undo(ops) is .Some(_) { push(mut v, "undo", "Undo", false, .Undo) }
             if still && can_redo(ops) { push(mut v, "redo", "Redo", false, .Redo) }
-            let room = std.num.max<f32>(s.w - 520.0, 60.0)
+            let room = std.num.max<f32>(s.w - 620.0, 60.0)
             if s.doing != Doing.Nothing && s.doing != Doing.Listing { say(mut v, "doing", s.label, 12.0, ui.FACE_REGULAR, TEXT) } else if !s.note.is_empty() { clipped(mut v, "note", s.note, room, 12.0, ui.FACE_REGULAR, TEXT) } else if ops.len() > 0 {
                 let last = ops[0]
                 let text = "Last: ${last.said()}  ·  ${ago(s.now, last.at)}"
@@ -114,7 +147,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
                 clipped(mut v, "last", text, room, 12.0, ui.FACE_REGULAR, MUTED)
             }
             v.space()
-            if still { push(mut v, "marks", "Bookmarks", false, .Marks(!s.marking)); push(mut v, "fetch", "Fetch", false, .Fetch); push(mut v, "push", "Push…", false, .Push) }
+            if still { push(mut v, "times", "Timeline", false, .Times(!s.timing)); push(mut v, "marks", "Bookmarks", false, .Marks(!s.marking)); push(mut v, "fetch", "Fetch", false, .Fetch); push(mut v, "push", "Push…", false, .Push) }
         }
     }
 }

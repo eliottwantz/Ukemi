@@ -22,6 +22,8 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] Previews of a drag in a very large repository
 - [ ] A graph of thousands of changes
 - [ ] A remote that wants a password, or an SSH host that isn't known yet: there's no terminal to answer in
+- [ ] The timeline with several workspaces, or with operations that ran at the same time
+- [ ] Restoring a moment with a conflict in the working copy
 - [ ] Splitting a merge
 - [ ] Absorbing from a merge, or from a change in conflict
 - [ ] An absorb into changes that the revset leaves out: they count, but aren't in the graph
@@ -32,6 +34,7 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 ## Known limits
 
 - A drag doesn't scroll the graph, so both changes must be in sight.
+- The timeline lists the last 1000 operations, and shows a moment only if your revset worked then.
 - An absorb takes the whole change. To absorb only some lines, split them off first.
 - Dragging over lines to split them doesn't scroll the diff.
 - A change in conflict, or with a diff too large to show whole, can't be split.

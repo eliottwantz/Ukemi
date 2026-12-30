@@ -95,11 +95,25 @@ pub fn name_trouble(name: str) -> str {
 const REFS: str = "json({\"name\" => name, \"remote\" => if(remote, remote, \"\"), \"torn\" => conflict, \"present\" => present, \"target\" => if(present, if(normal_target, normal_target.commit_id(), \"\"), \"\"), \"adds\" => if(present, stringify(added_targets.map(|c| c.commit_id()).join(\" \")), \"\"), \"tracked\" => tracked, \"synced\" => synced, \"ours\" => if(present && tracked && !synced, stringify(tracking_behind_count.lower()), \"0\"), \"theirs\" => if(present && tracked && !synced, stringify(tracking_ahead_count.lower()), \"0\")}) ++ \"\\n\""
 
 /// Every bookmark. None of them if they can't be read: the graph still shows.
-pub fn run_marks(jj: Jj, at: str) -> Vec<Mark> needs { std.sys.Process } {
-    let .Ok(o) = run_jj(jj, at, ["bookmark", "list", "--all-remotes", "--template=$REFS", "--ignore-working-copy"]) else { return [] }
+pub fn run_marks(jj: Jj, at: str, op: str) -> Vec<Mark> needs { std.sys.Process } {
+    let args: Vec<str> = ["bookmark", "list", "--all-remotes", "--template=$REFS", "--ignore-working-copy"]
+    if !op.is_empty() { args.push("--at-operation=$op") }
+    let .Ok(o) = run_jj(jj, at, args) else { return [] }
     let refs: Vec<Ref> = []
     for l in o.out.lines() { if l.starts_with("{") { refs.push(try { std.json.decode<Ref>(l.clone())? } catch { std.json.Bad { .. } => continue }) } }
     group_marks(refs)
+}
+
+/// Takes the star off bookmarks that are the same on every remote. A preview doesn't write its bookmarks to this
+/// repository's own Git branches, so `jj` stars each one it moves, and applying it would take that away.
+pub fn unstar(mut all: Vec<Change>, marks: Vec<Mark>) {
+    let same: Set<str> = Set.new()
+    for m in marks { if m.place is .Here && !m.torn {
+        let ok = true
+        for r in m.far { if !r.synced { ok = false } }
+        if ok { same.insert("${m.name}*") }
+    } }
+    for c in mut all { for i in 0..c.marks.len() { if same.contains(c.marks[i]) { c.marks[i] = c.marks[i][0..c.marks[i].len() - 1].clone() } } }
 }
 
 /// The names of the remotes. None of them if they can't be read.

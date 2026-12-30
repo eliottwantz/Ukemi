@@ -633,3 +633,78 @@ test "an absorb starts with a key, shows what goes where, and leaves nothing beh
     go(mut s, .Absorb)
     assert s.outbox.is_empty() && s.dropped is .None
 }
+
+test "the timeline shows earlier moments, and only a yes goes back to one" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    let ops: Vec<Op> = []
+    for i in 0..40 { ops.push(Op { id: "op$i", text: if i == 1 { "push bookmark x to git remote origin" } else { "thing $i" } }) }
+    s.log.ops = move ops
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 't' } }, draw, on)
+    assert s.shows_times() && s.outbox.is_empty() && s.time_at() == 0
+    show(mut w, s)
+    // The third row.
+    click(mut w, mut s, s.split + 200.0, TOP_H + TIMES_TOP_H + TIME_H * 2.5)
+    let j = job(mut s)
+    std.test.assert_eq("args", args_of(j), "op restore op2 --what=repo")
+    assert s.time_at() == 2 && !s.previews()
+    s.take(Answer { seq: j.seq, got: .Tried { log: log([("1", "a0"), ("4", "d"), ("3", "c")]), op: "t", on: "op0" } })
+    let m = plan_of(s)
+    std.test.assert_eq("sum", m.sum().0, "1 change rewritten since  ·  1 change added since  ·  1 change gone since")
+    assert s.in_past() && s.previews() && s.pushed_since() && s.ops().len() == 40 && s.shows_times()
+    s.outbox.clear()
+    s.diffing = ""
+    // The keys go through time. Going faster than jj leaves out what's between.
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    let j2 = job(mut s)
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert args_of(j2).contains("op3") && s.outbox.is_empty() && s.time_at() == 5
+    s.take(Answer { seq: j2.seq, got: .Tried { log: log([("1", "a0"), ("3", "c")]), op: "t", on: "op0" } })
+    let n = s.outbox.len()
+    let j3 = s.outbox[n - 1].clone()
+    assert args_of(j3).contains("op5") && s.time_at() == 5
+    s.outbox.clear()
+    s.diffing = ""
+    // One that can't be shown says why beside the graph as it is.
+    s.take(Answer { seq: j3.seq, got: .Failed("That's how the repository is now") })
+    assert !s.previews() && s.log.changes[0].id == "a" && s.in_past() && s.log.ops.len() == 40
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .Yes)
+    assert s.outbox.is_empty()
+    go(mut s, .Step { down: true })
+    let j4 = job(mut s)
+    s.take(Answer { seq: j4.seq, got: .Tried { log: log([("1", "a0"), ("4", "d")]), op: "t", on: "op0" } })
+    s.outbox.clear()
+    s.diffing = ""
+    // A change is looked at in its moment, with the way back in sight.
+    go(mut s, .Pick(1))
+    assert !s.shows_times() && s.in_past() && job(mut s).what is .Diff { id, op } && id == "d" && op == "t"
+    s.diffing = ""
+    show(mut w, s)
+    go(mut s, .Times(true))
+    assert s.shows_times() && s.time_at() == 6
+    go(mut s, .Yes)
+    let y = job(mut s)
+    assert y.what is .Act { on: o, .. } && o == "op0" && args_of(y) == "op restore op6 --what=repo"
+    // Not while it goes back.
+    go(mut s, .Visit("op9"))
+    assert s.outbox.is_empty()
+    s.take(Answer { seq: y.seq, got: .Moved })
+    let j5 = job(mut s)
+    assert args_of(j5).contains("op6") && s.time_at() == 6
+    s.take(Answer { seq: j5.seq, got: .Tried { log: log([("1", "a0"), ("4", "d")]), op: "t", on: "op0" } })
+    s.outbox.clear()
+    s.diffing = ""
+    // The first row is now.
+    go(mut s, .Visit("op0"))
+    assert s.dropped is .None && s.log.changes[0].id == "a" && s.shows_times() && s.fresh.is_empty()
+    s.outbox.clear()
+    s.diffing = ""
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert !s.shows_times() && !s.timing
+}

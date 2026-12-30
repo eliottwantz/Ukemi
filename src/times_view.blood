@@ -1,0 +1,97 @@
+/// The timeline: every operation, newest first, in the place of the diff. Picking one shows the graph as it was.
+namespace ukemi
+
+/// The operations, also while the graph shows something else.
+pub fn State.ops(s: State) -> view Vec<Op> { if s.previews() { s.real.ops } else { s.log.ops } }
+
+/// You're looking at an earlier moment, or it's on its way.
+pub fn State.in_past(s: State) -> bool { if s.dropped is .Some(m) { m.how == How.Past } else { false } }
+
+/// The timeline is shown. Other previews take its place, since they're of the diff.
+pub fn State.shows_times(s: State) -> bool { s.timing && (s.dropped is .None || s.in_past()) }
+
+pub fn State.op_row(s: State, id: str) -> Option<u64> {
+    let ops = s.ops()
+    for i in 0..ops.len() { if ops[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The row of the moment you're at: the first one is now.
+pub fn State.time_at(s: State) -> u64 {
+    if s.dropped is .Some(m) { if m.past is .Some(o) { return s.op_row(o.id) ?? 0 } }
+    0
+}
+
+/// Whether something was pushed after the moment you're at.
+pub fn State.pushed_since(s: State) -> bool {
+    let ops = s.ops()
+    for i in 0..s.time_at() { if ops[i].text.starts_with("push ") { return true } }
+    false
+}
+
+/// The next older operation, or the next newer one.
+pub fn State.step_time(mut s: State, down: bool) {
+    let at = s.time_at()
+    let to = if down { at + 1 } else if at > 0 { at - 1 } else { return }
+    if to >= s.ops().len() { return }
+    let id = s.ops()[to].id.clone()
+    s.visit(id)
+}
+
+/// Lays the timeline out again, at the same place.
+pub fn State.retime(mut s: State) {
+    let keep = s.time_list.offset()
+    let n = s.ops().len()
+    s.time_list = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(TIME_H)), Vec.filled(n, false), s.times_h(), TIME_H * 6.0)
+    let _ = s.time_list.scroll_to(keep)
+}
+
+/// Scrolls the timeline so that a row is in sight.
+pub fn State.show_time(mut s: State, i: u64) {
+    let top = i.to_f32() * TIME_H
+    let off = ui.engine.points(s.time_list.offset())
+    let room = s.times_h()
+    let to = if top < off { top } else if top + TIME_H > off + room { top + TIME_H - room } else { return }
+    let _ = s.time_list.scroll_to(ui.engine.units(to))
+}
+
+priv fn time_row(s: State, o: Op, i: u64, at: u64, mut v: ui.View<Msg>) {
+    let on = i == at
+    let st = v.style(ui.Style { bg: .Some(rgb(if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(HOVER)) } })
+    v.row_ix(i, ui.Box { h: .Fixed(TIME_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+        v.on_click(.Visit(o.id.clone()))
+        // What came after the moment you're at isn't so yet.
+        let later = i < at
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(rgb(if on { ACCENT } else if later { LINE } else { FAINT })), corners: .Capsule }) })
+        clipped(mut v, "t", o.said(), s.diff_w() - 190.0, 12.5, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if later { FAINT } else if o.snapshot { MUTED } else { TEXT })
+        if i == 0 { chip(mut v, "now", "Now", GREEN) }
+        v.space()
+        if !o.root { say(mut v, "ago", ago(s.now, o.at), 11.5, ui.FACE_REGULAR, FAINT) }
+    }
+}
+
+pub fn times_side(s: State, mut v: ui.View<Msg>) {
+    v.col("times", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+        let ops = s.ops()
+        v.col("top", ui.Box { h: .Fixed(TIMES_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
+                say(mut v, "t", "Timeline", 16.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                push(mut v, "x", "Close", false, .Times(false))
+            }
+            let more = if ops.len() >= OPS { "The last $OPS operations. " } else { "" }
+            v.row("s", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => clipped(mut v, "t", "${more}Pick one to see the repository as it was then. Nothing changes until you restore it.", s.diff_w() - 36.0, 12.0, ui.FACE_REGULAR, MUTED) }
+        }
+        if ops.is_empty() {
+            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", "The operations couldn't be read", 13.0, ui.FACE_REGULAR, FAINT) }
+            return
+        }
+        v.row("rows", ui.Box { h: .Fixed(s.times_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let at = s.time_list.shown()
+            let here = s.time_at()
+            v.list("list", ui.Box { h: .Fill }, at) { mut v => for i in at.first..std.num.min(at.end, ops.len()) { time_row(s, ops[i], i, here, mut v) } }
+            thumb(mut v, s.time_list, ops.len().to_f32() * TIME_H, s.times_h())
+        }
+        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelTimes(dy)) } else { .Pass } }
+    }
+}

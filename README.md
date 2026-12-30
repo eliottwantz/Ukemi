@@ -16,6 +16,9 @@ touched it. The preview marks those changes and shows only what each one takes i
 The list of bookmarks makes, moves, renames, deletes, tracks and pushes them. They go on the change that's picked in
 the graph beside it.
 
+The timeline lists every operation. Pick one and the graph shows the repository as it was then, with what's different
+now marked. Look around in it, and restore it if that's where you want to be.
+
 It runs the `jj` you installed (0.48 or newer), so your config, aliases and signing apply. Listing the
 graph records what changed in your files first, as any `jj` command in a terminal does.
 
@@ -45,6 +48,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `S` | Split the change: pick what goes to a new one. `Return` in its description previews it, `Esc` stops. |
 | `A` | Absorb the change's lines into the earlier changes that last touched them |
 | `E` | Edit the change: it becomes the working copy |
+| `T` | Timeline. `↓` / `↑` go to older and newer moments, `Return` restores the one you're at, `Esc` comes back to now. |
 | `B` | Bookmarks. Type a name and `Return` puts it on the change; `Esc` closes the list. |
 | `⌘⌫` | Abandon the change |
 | `⌘Z` / `⇧⌘Z` | Undo or redo the last operation |
@@ -71,6 +75,9 @@ asks your login shell. `UKEMI_JJ` overrides that.
   remote until you push its deletion, so the list keeps it until then.
 - Fetch asks every remote, unless you set `git.fetch`. When one can't be reached, the others are fetched anyway.
 - A bookmark that moves backwards or sideways moves, and the bottom bar says so. `jj` 0.48 only warns too.
+- Restoring an earlier moment is `jj op restore --what=repo`: changes, bookmarks and your files go back, and what's known
+  of the remotes stays, so the next push compares with what's really there. If a push signed your commits, the ones from
+  before it aren't signed, so they differ from those on the remote. One undo takes a restore back.
 - Undo is `jj undo`. When it would take back edits to your files, Ukemi asks first. It doesn't undo a push.
 
 ## Work on it
@@ -86,6 +93,7 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/cut.blood` | What's picked for a split, and the script that does it |
 | `src/edit.blood`, `src/box_view.blood` | The text box for descriptions |
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
+| `src/times_view.blood` | The timeline |
 | `src/state.blood` | The state, and what each message does to it |
 | `src/*_view.blood`, `src/view.blood`, `src/look.blood` | Drawing |
 | `src/main.blood` | The window, the workers and the disk |

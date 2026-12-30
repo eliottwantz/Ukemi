@@ -60,6 +60,11 @@ pub enum Msg {
     DropMark
     /// Something about a bookmark, by name: the list may be another one by the time you click.
     Mark { op: MarkOp, name: str, remote: str }
+    /// Opens or closes the timeline: the list of operations.
+    Times(bool)
+    WheelTimes(f32)
+    /// Shows the repository as it was after this operation. The last one is now.
+    Visit(str)
     /// Starts picking lines of the change, to split them off.
     Cut
     CutLine { file: u64, line: u64 }
@@ -95,6 +100,8 @@ pub enum Msg {
     Below
     Above
     Beside
+    /// Back to how it all was after an operation. There's no change it's dropped on.
+    Past
     /// Each line goes to the earlier change that last touched it. There's no change it's dropped on.
     Absorb
 }
@@ -111,6 +118,8 @@ pub struct Move {
     pub how: How = .Branch
     /// What's split off, when it's that: then both changes are the one that's split.
     pub cut: Option<Cut> = .None
+    /// The operation that it goes back to, when it's that.
+    pub past: Option<Op> = .None
     /// The preview's operation, and the one it was tried on. Empty until it's here.
     pub op: str = ""
     pub on: str = ""
@@ -217,6 +226,9 @@ pub struct State {
     pub mark_field: ui.TextField = ui.TextField {}
     pub mark_rows: Vec<MarkRow> = []
     pub mark_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
+    /// The timeline is open there instead.
+    pub timing: bool = false
+    pub time_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
     /// The bookmark whose buttons show, as `Mark.key` has it.
     pub mark_at: str = ""
     /// The bookmark that gets another name.
@@ -282,6 +294,7 @@ pub fn State.relist(mut s: State) {
     s.list = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(ROW_H)), Vec.filled(n, false), s.list_h(), ROW_H * 6.0)
     let _ = s.list.scroll_to(keep)
     s.remark()
+    s.retime()
 }
 
 /// Lays the diff out again, for its width and what's picked.
@@ -417,6 +430,7 @@ priv fn State.close(mut s: State) {
     s.drafts.clear()
     s.saving = ""
     s.marking = false
+    s.timing = false
     s.mark_field.set("")
     s.mark_at = ""
     s.renaming = ""
@@ -521,7 +535,7 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     for c in before.changes { was.insert(c.change.clone(), c.torn); ids.insert(c.id.clone()) }
     let now: Set<str> = Set.new()
     let fresh: Set<str> = Set.new()
-    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
+    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), past: m.past.clone(), op: op.clone(), on: on.clone(), note: m.note.clone() }
     for c in l.changes {
         now.insert(c.change.clone())
         if ids.contains(c.id) { continue }
@@ -565,6 +579,8 @@ pub fn move_args(m: Move) -> Vec<str> {
         // Those are a `Cut`.
         .Below | .Above | .Beside => []
         .Absorb => ["absorb", "--from=${m.from.rev()}"]
+        // What's on the remotes stays as it's known to be: they don't go back, and a push compares with that.
+        .Past => ["op", "restore", if m.past is .Some(o) { o.id.clone() } else { "@" }, "--what=repo"]
         // Both descriptions stay, as in the text that `jj squash` would open an editor with.
         .Squash => ["squash", "--from=${m.from.rev()}", "--into=${m.onto.rev()}", "--message=${both(m.onto.text.trim(), m.from.text.trim())}"]
     }
@@ -579,6 +595,22 @@ priv fn State.end_cut(mut s: State) {
     s.cut_from = .None
     s.cut_was.clear()
     s.cut_say.set("")
+}
+
+/// Shows the repository as it was after an operation. That's a preview of going back to it.
+pub fn State.visit(mut s: State, id: str) {
+    if s.root.is_empty() || s.doing == Doing.Acting || s.doing == Doing.Planning || (s.dropped is .Some(_) && !s.in_past()) { return }
+    let i = s.op_row(id) ?? return
+    if i == 0 { s.end_move(); s.show_time(0); return }
+    let to = s.ops()[i].clone()
+    // What's shown stays until this one is here.
+    let next = if s.dropped is .Some(m) { Move { from: m.from.clone(), onto: m.onto.clone(), how: .Past, past: .Some(move to), op: m.op.clone(), on: m.on.clone() } } else {
+        let c = if s.picked() is .Some(c) { c.to_owned() } else { Change { id: "", change: "", head: "", rest: "" } }
+        Move { from: c.clone(), onto: move c, how: .Past, past: .Some(move to) }
+    }
+    s.dropped = .Some(move next)
+    s.try_move()
+    s.show_time(i)
 }
 
 /// Back to the graph as it is.
@@ -658,7 +690,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
-                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
+                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), past: m.past.clone(), op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
                 s.dropped = .Some(move next)
                 s.try_move()
                 return
@@ -677,7 +709,14 @@ pub fn State.take(mut s: State, move a: Answer) {
             if s.dropped is .Some(m) {
                 let next = m.clone()
                 next.why = move why
-                s.dropped = .Some(move next)
+                // The other moment that's still shown isn't the one you asked for.
+                if m.how == How.Past && s.previews() {
+                    next.op = ""
+                    s.dropped = .Some(move next)
+                    s.fresh = Set.new()
+                    let real = std.mem.replace(mut s.real, Log {})
+                    s.take_log(move real)
+                } else { s.dropped = .Some(move next) }
             } else { s.asks = .Some(.Trouble(move why)); s.again = true }
             s.refit()
             s.next()
@@ -748,12 +787,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
         }
         .FocusFilter => if !s.root.is_empty() { s.field.select_all(); cmds.focus(field_id()) }
-        .Pick(i) => { s.pick(i); cmds.focus(ui.Id.none()) }
-        .Step { down } => if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
+        .Pick(i) => { s.timing = false; s.pick(i); cmds.focus(ui.Id.none()) }
+        .Step { down } => if s.shows_times() { s.step_time(down) } else if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
         .GoHere => for i in 0..s.log.changes.len() { if s.log.changes[i].here { s.pick(i); return } }
         .WheelLog(dy) => { let _ = s.list.scroll_by(dy) }
         .WheelDiff(dy) => { let _ = s.diff_list.scroll_by(dy) }
-        .Page { down } => { let by = s.diff_h() - HEAD_H - CODE_H * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
+        .Page { down } => if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else { let by = s.diff_h() - HEAD_H - CODE_H * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
         .Jump(file) => {
             let top: f32 = 0.0
             for i in 0..s.rows.len() {
@@ -767,6 +806,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Describe => {
             if !s.can_write() { return }
             s.marking = false
+            s.timing = false
             if s.draft() is .None { if s.picked() is .Some(c) { s.drafts.push(Draft { change: c.change.clone(), text: Edit.of(c.text.trim()) }) } }
             s.refit()
             // The box's own word on that only comes with the next input.
@@ -840,7 +880,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let far = if s.pull is .Some(p) { p.far } else { false }
             s.pull = .None
             if !done { return }
-            if !far { s.pick(row); cmds.focus(ui.Id.none()); return }
+            if !far { s.timing = false; s.pick(row); cmds.focus(ui.Id.none()); return }
             let i = to ?? return
             if !s.idle() || row >= s.log.changes.len() { return }
             s.dropped = .Some(Move { from: s.log.changes[row].clone(), onto: s.log.changes[i].clone() })
@@ -881,7 +921,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.dropped is .Some(_) { if s.doing != Doing.Acting { s.end_move() }; return }
             if s.asks is .None && s.cuts() { s.end_cut(); s.refit(); return }
             // One thing at a time: what's asked comes before the list behind it.
-            if s.asks is .None { s.marking = false }
+            if s.asks is .None { s.marking = false; s.timing = false }
             s.asks = .None
             s.note = ""
             s.refit()
@@ -889,6 +929,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Marks(on) => {
             if s.root.is_empty() || s.dropped is .Some(_) { return }
             s.marking = on
+            s.timing = false
             s.renaming = ""
             s.mark_field.set("")
             s.remark()
@@ -898,12 +939,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !s.idle() || s.cuts() || !s.can_absorb() { return }
             let c = s.log.changes[s.at].clone()
             s.marking = false
+            s.timing = false
             s.dropped = .Some(Move { from: c.clone(), onto: c.clone(), how: .Absorb })
             s.try_move()
         }
         .Cut => {
             if s.cuts() || !s.can_cut() { return }
             s.marking = false
+            s.timing = false
             if s.cut_of != s.drawn {
                 s.picks = if s.diff() is .Some(d) { no_picks(d.files) } else { return }
                 s.cut_of = s.drawn.clone()
@@ -961,5 +1004,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
         }
         .Mark { op, name, remote } => s.on_mark(op, name, remote, mut cmds)
+        .Times(on) => {
+            if s.root.is_empty() || (s.dropped is .Some(_) && !s.in_past()) { return }
+            s.marking = false
+            s.timing = on
+            s.refit()
+            cmds.focus(ui.Id.none())
+        }
+        .WheelTimes(dy) => { let _ = s.time_list.scroll_by(dy) }
+        .Visit(id) => s.visit(id)
     }
 }

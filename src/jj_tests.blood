@@ -475,3 +475,55 @@ test "absorbing sends each line to the change that last touched it, and shows on
         assert titled(log_of(at, ""), "left").id == titled(before, "left").id
     }
 }
+
+priv fn back(c: Change, move o: Op) -> Move { Move { from: c.clone(), onto: c.clone(), how: .Past, past: .Some(move o) } }
+priv fn ids_of(l: Log) -> str { std.text.join([c.id.clone() for c in l.changes], " ") }
+
+test "an earlier moment is shown as it would be, and restoring it takes one undo to take back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, far) = ("${t.path()}/one", "${t.path()}/far.git")
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        let git = std.sys.command("git")
+        for a in ["init", "--bare", "--quiet", far.clone()] { std.sys.arg(mut git, a) }
+        let _ = std.sys.Process.run(git)?
+        // Signing at the push would rewrite what's pushed.
+        let _ = jj(at, ["config", "set", "--repo", "git.sign-on-push", "false"])?
+        let _ = jj(at, ["git", "remote", "add", "origin", far.clone()])?
+        let _ = jj(at, ["bookmark", "track", "base@origin"])?
+        let then = log_of(at, "")
+        let _ = jj(at, ["git", "push", "--bookmark=base"])?
+        let _ = jj(at, ["bookmark", "move", "base", "--to", "description(substring:\"right\")"])?
+        let _ = jj(at, ["abandon", "description(substring:\"left\")"])?
+        let _ = jj(at, ["describe", "-m", "later"])?
+        std.sys.write_text("$at/later.txt", "x\n")?
+        let now = log_of(at, "")
+        assert titled(now, "left").id.is_empty() && now.ops.len() > then.ops.len()
+        let c = titled(now, "later")
+        let m = back(c, then.ops[0].clone())
+        let .Tried { log, on, .. } = doing(at, .Try { args: move_args(m), revset: "" }) else { assert false; return }
+        assert titled(log, "left").id == titled(then, "left").id && titled(log, "later").id.is_empty() && titled(log, "both").here
+        // Looking changed nothing.
+        assert log_of(at, "").ops[0].id == now.ops[0].id && std.sys.Fs.read_text("$at/later.txt")? == "x\n"
+        assert doing(at, .Act { args: move_args(m), on: on.clone() }) is .Did(_)
+        let done = log_of(at, "")
+        std.test.assert_eq("the same changes", ids_of(done), ids_of(log))
+        // The bookmark is where the remote has it, and the preview knew that.
+        assert titled(now, "right").marks == ["base*"]
+        let base = "first \"quoted\" {\"a\": 1}"
+        assert titled(done, base).marks == ["base"] && titled(log, base).marks == ["base"]
+        assert !(std.sys.Fs.exists("$at/later.txt")?)
+        // The push happened, so nothing's left to send.
+        match doing(at, .Plan { args: [], first: [] }) { .Plan { lines, .. } => std.test.assert_eq("to push", std.text.join(lines, "|"), ""), .Failed(e) => std.test.assert_eq("push", e, ""), _ => { assert false } }
+        assert doing(at, .Act { args: ["undo"], on: done.ops[0].id.clone() }) is .Did(_)
+        assert titled(log_of(at, ""), "later").id == c.id && std.sys.Fs.read_text("$at/later.txt")? == "x\n"
+        // After the undo it's all as it was before going back.
+        assert doing(at, .Try { args: move_args(back(c, now.ops[0].clone())), revset: "" }) is .Failed(e) && e == "That's how the repository is now"
+        let first = now.ops[now.ops.len() - 1].clone()
+        assert first.root && doing(at, .Try { args: move_args(back(c, move first)), revset: "" }) is .Failed(e2) && e2 == "This workspace didn't exist yet"
+        let _ = jj(at, ["bookmark", "create", "young", "-r", "@"])?
+        assert doing(at, .Try { args: move_args(m), revset: "young" }) is .Failed(e3) && e3.starts_with("The graph can't be listed as it was then: ")
+    }
+}
