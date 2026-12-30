@@ -1,0 +1,33 @@
+namespace ukemi
+
+priv const DIFF: str = "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,4 +10,5 @@ fn main() {\n let a = 1\n-let total = old_name(a)\n+let total = new_name(a)\n+\tlet b = 2\n }\n\\ No newline at end of file\ndiff --git a/empty b/empty\nnew file mode 100644\nindex 0..e\ndiff --git a/one b/two\nsimilarity index 100%\nrename from one\nrename to two\ndiff --git a/pic.png b/pic.png\nindex 1..2 100644\nBinary files a/pic.png and b/pic.png differ\ndiff --git \"a/caf\\303\\251\" \"b/caf\\303\\251\"\ndeleted file mode 100644\n--- \"a/caf\\303\\251\"\n+++ /dev/null\n@@ -1,1 +0,0 @@\n--- a/not a header\n"
+
+test "read_diff tells files apart, whatever happened to them" {
+    let fs = read_diff(DIFF)
+    assert fs.len() == 5
+    assert fs[0].path == "src/a.rs" && fs[0].fate is .Modified && fs[0].adds == 2 && fs[0].dels == 1
+    assert fs[1].path == "empty" && fs[1].fate is .Added && fs[1].lines.is_empty() && !fs[1].note.is_empty()
+    assert fs[2].path == "two" && fs[2].was == "one" && fs[2].fate is .Renamed
+    assert fs[3].path == "pic.png" && fs[3].note == "Binary file"
+    assert fs[4].path == "café" && fs[4].fate is .Deleted && fs[4].dels == 1 && fs[4].lines[1].text == "-- a/not a header"
+}
+
+test "lines have the numbers of both sides, and edits mark the words that changed" {
+    let ls = read_diff(DIFF)[0].lines.clone()
+    assert ls.len() == 7 && ls[0].kind is .Hunk && ls[6].kind is .Meta
+    assert ls[1].old == 10 && ls[1].new == 10 && ls[2].old == 11 && ls[2].new == 0 && ls[4].new == 12
+    assert ls[4].text == "    let b = 2"
+    let u = read_diff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,1 +1,1 @@\n-let total = old_name(a)\n+let total = new_name(a)\n")[0].lines.clone()
+    assert u[1].marks.len() == 1 && u[1].text[u[1].marks[0].0..u[1].marks[0].1] == "old"
+}
+
+test "nothing, and half a file, don't stop read_diff" {
+    assert read_diff("").is_empty()
+    for i in 0..DIFF.len() { if DIFF.is_char_boundary(i) { let _ = read_diff(DIFF[0..i].clone()) } }
+}
+
+test "wrap_cols keeps every byte and counts wide characters twice" {
+    assert wrap_cols("abcdef", 0, 6, 4) == [(0, 4), (4, 6)]
+    assert wrap_cols("日本語", 0, 9, 4) == [(0, 6), (6, 9)]
+    assert wrap_cols("", 0, 0, 4) == [(0, 0)]
+}

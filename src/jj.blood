@@ -1,0 +1,371 @@
+/// Everything the app asks of `jj`. It runs the one you installed, so your config and aliases apply.
+namespace ukemi
+
+/// More changes than this aren't listed.
+pub const MOST: u64 = 20_000
+/// A diff larger than this is cut.
+const DIFF_BYTES: u64 = 32_000_000
+pub const NO_JJ: str = "Can't find jj. Install it, or set UKEMI_JJ to where it is."
+
+/// One change in the graph, as `LOG` below writes it.
+@derive(std.Json) pub struct Change {
+    /// The commit.
+    pub id: str
+    /// The change: its whole id, the shortest part that names it, and what's shown after that.
+    pub change: str
+    pub head: str
+    pub rest: str
+    pub offset: Option<u64> = .None
+    pub text: str = ""
+    pub author: str = ""
+    pub email: str = ""
+    /// When it was written, in seconds.
+    pub at: str = "0"
+    /// As `jj log` writes them: `main*`, `main@origin`.
+    pub marks: Vec<str> = []
+    pub tags: Vec<str> = []
+    pub spaces: Vec<str> = []
+    pub here: bool = false
+    pub fixed: bool = false
+    pub empty: bool = false
+    pub torn: bool = false
+    pub split: bool = false
+    pub root: bool = false
+    pub parents: Vec<str> = []
+    pub near: Vec<str> = []
+    pub reach: Vec<str> = []
+}
+
+pub fn Change.title(c: Change) -> str {
+    if c.root { return "root()" }
+    let end = c.text.find("\n") ?? c.text.len()
+    c.text[0..end].clone()
+}
+
+/// The description after its first line.
+pub fn Change.body(c: Change) -> str {
+    let end = c.text.find("\n") ?? return ""
+    c.text[end..].trim()
+}
+
+/// Names this change in a command, whatever happened to it since it was listed. A change that was rewritten
+/// is still found, and one that's gone is an error: naming its old commit would bring that back.
+pub fn Change.rev(c: Change) -> str {
+    if c.split { "exactly(commit_id(${c.id}) & ::visible_heads(), 1)" } else { "exactly(change_id(${c.change}), 1)" }
+}
+
+/// What's in the graph under this change.
+pub fn Change.links(c: Change) -> Links {
+    let far: Vec<str> = [r.clone() for r in c.reach if !c.near.contains(r)]
+    Links { id: c.id.clone(), near: c.near.clone(), cut: c.parents.len() > 0 && c.near.is_empty() && far.is_empty(), far: move far }
+}
+
+pub struct Log {
+    pub root: str = ""
+    /// What picked the changes, after your own default was filled in.
+    pub revset: str = ""
+    pub changes: Vec<Change> = []
+    pub knots: Vec<Knot> = []
+    /// The working copy is stale, so this shows the repository as it was last recorded.
+    pub stale: bool = false
+    /// The last operations, newest first. Empty for a preview.
+    pub ops: Vec<Op> = []
+}
+
+/// One entry of `jj op log`.
+@derive(std.Json) pub struct Op {
+    pub id: str
+    pub text: str = ""
+    pub snapshot: bool = false
+    pub root: bool = false
+    pub at: str = "0"
+}
+/// Enough of them to find what the next undo takes back after several.
+const OPS: u64 = 60
+
+/// The operation that the next undo takes back. After an undo that's the one before what it went back to.
+pub fn next_undo(ops: Vec<Op>) -> Option<view Op> {
+    let i: u64 = 0
+    while i < ops.len() {
+        let to = went_to(ops[i].text) ?? return if ops[i].root { .None } else { ops.get_view(i) }
+        while i < ops.len() && ops[i].id != to { i += 1 }
+    }
+    .None
+}
+
+/// Whether there's an undo to take back.
+pub fn can_redo(ops: Vec<Op>) -> bool { ops.len() > 0 && (ops[0].text.starts_with("undo: ") || (ops[0].text.starts_with("redo: ") && redo_left(ops))) }
+
+/// After a redo, there's another one if more undos came before it than redos.
+priv fn redo_left(ops: Vec<Op>) -> bool {
+    let (undos, redos): (u64, u64) = (0, 0)
+    for o in ops { if o.text.starts_with("undo: ") { undos += 1 } else if o.text.starts_with("redo: ") { redos += 1 } else { break } }
+    undos > redos
+}
+
+priv fn went_to(text: str) -> Option<str> {
+    for p in ["undo: restore to operation ", "redo: restore to operation "] { if text.starts_with(p) { return .Some(text[p.len()..].clone()) } }
+    .None
+}
+
+/// An operation in few words: ids are cut to eight characters.
+pub fn Op.said(o: Op) -> str {
+    if o.snapshot { return "edited files" }
+    if o.text.starts_with("undo: ") { return "undo" }
+    if o.text.starts_with("redo: ") { return "redo" }
+    let words: Vec<str> = []
+    for w in o.text.split(" ") { words.push(if is_id(w) { w[0..8].clone() } else { w.clone() }) }
+    std.text.join(words, " ")
+}
+priv fn is_id(w: str) -> bool {
+    if w.len() < 40 { return false }
+    for i in 0..w.len() { let b = w.byte(i); if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false } }
+    true
+}
+
+pub struct Job { pub seq: u64, pub at: str, pub what: What }
+pub enum What {
+    /// Everything about the repository at `at`. An empty revset is your own default.
+    Log { revset: str }
+    /// `op` is the preview it's in, or empty.
+    Diff { id: str, op: str }
+    /// Changes the repository. If `on` isn't empty, only when that's still its last operation.
+    Act { args: Vec<str>, on: str }
+    /// What the repository would look like after that. Nothing in it changes.
+    Try { args: Vec<str>, revset: str }
+    /// What a push would send.
+    Plan
+}
+
+pub enum Found {
+    Log(Log)
+    Bad(str)
+    Diff { id: str, files: Vec<File>, cut: bool }
+    BadDiff { id: str, why: str }
+    /// What `jj` said about it.
+    Did(str)
+    /// Something else happened in the repository first, so nothing was done.
+    Moved
+    Failed(str)
+    /// `op` shows the result, and `on` is the operation it was tried on.
+    Tried { log: Log, op: str, on: str }
+    /// `lines` is empty when there's nothing to push, and `why` says so.
+    Plan { lines: Vec<str>, why: str, on: str }
+}
+pub struct Answer { pub seq: u64, pub got: Found }
+
+/// Text as a string in `jj`'s template language.
+pub fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")}\"" }
+
+/// The template that writes one `Change`. A parent that `revset` leaves out is followed to the
+/// nearest ancestors it has.
+pub fn log_template(revset: str) -> str {
+    let within = "contained_in(${quoted(revset)})"
+    let reach = "revset(\"heads(::\" ++ commit_id ++ \"- & (\" ++ ${quoted(revset)} ++ \"))\").map(|c| c.commit_id())"
+    let near = "parents.filter(|p| p.$within).map(|p| p.commit_id())"
+    let fields: Vec<(str, str)> = [
+        ("id", "commit_id"), ("change", "change_id")
+        ("head", "change_id.shortest(8).prefix()"), ("rest", "change_id.shortest(8).rest()")
+        ("offset", "change_offset"), ("text", "description")
+        ("author", "author.name()"), ("email", "stringify(author.email())")
+        ("at", "author.timestamp().format(\"%s\")")
+        ("marks", "bookmarks.map(|b| stringify(b))"), ("tags", "tags.map(|t| stringify(t))")
+        ("spaces", "working_copies.map(|w| stringify(w.name()))")
+        ("here", "current_working_copy"), ("fixed", "immutable"), ("empty", "empty"), ("torn", "conflict")
+        ("split", "divergent"), ("root", "root"), ("parents", "parents.map(|p| p.commit_id())")
+        ("reach", "if(parents.all(|p| p.$within), $near, $reach)"), ("near", move near)
+    ]
+    let parts: Vec<str> = ["${quoted(f.0)} => ${f.1}" for f in fields]
+    "json({${std.text.join(parts, ", ")}}) ++ \"\\n\""
+}
+
+/// Reads the output of `jj log`. In front of each change is `jj`'s own drawing, which only gives the order.
+pub fn read_log(out: str) -> Vec<Change> fails { std.json.Bad } {
+    let all: Vec<Change> = []
+    let at: u64 = 0
+    while at < out.len() {
+        let end = out.find_from("\n", at) ?? out.len()
+        let line = out[at..end]
+        at = end + 1
+        let from = line.find("{\"") ?? continue
+        all.push(std.json.decode<Change>(line[from..].clone())?)
+    }
+    all
+}
+
+/// What `jj` says went wrong, without its hints.
+pub fn reason(err: str) -> str {
+    let out: Vec<str> = []
+    for l in err.lines() {
+        let t = l.trim()
+        if t.is_empty() || t.starts_with("Hint:") || t.starts_with("Warning:") { continue }
+        out.push(if t.starts_with("Error: ") { t[7..].clone() } else { move t })
+        if out.len() == 6 { break }
+    }
+    if out.is_empty() { "jj stopped without saying why" } else { std.text.join(out, "\n") }
+}
+
+/// The `jj` to run, and the environment it gets.
+pub struct Jj { pub path: str, pub env: Vec<str> }
+
+/// Programs that `jj` starts, such as `git` and its helpers, are looked for on `PATH`, and an app opened from
+/// Finder gets a bare one. Nothing may wait for an answer in a terminal: there is none.
+pub fn Jj.at(path: str) -> Jj needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let places: str = "/usr/bin:/bin:/usr/sbin:/sbin"
+    for (k, v) in std.sys.Env.vars() { if k == "PATH" { places = v.clone() } else if k != "GIT_TERMINAL_PROMPT" { out.push("$k=$v") } }
+    out.push("PATH=$places:/opt/homebrew/bin:/usr/local/bin")
+    out.push("GIT_TERMINAL_PROMPT=0")
+    Jj { path: path.clone(), env: move out }
+}
+
+struct Said { out: str, err: str, cut: bool }
+
+/// `jj` with these arguments, in the folder `at`: what it wrote, or why it failed.
+priv fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } {
+    let cmd = std.sys.command(jj.path)
+    // An editor would never close.
+    for a in ["--no-pager", "--color=never", "--config=ui.editor=\"false\""] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.cwd = at.clone()
+    cmd.env = .Some(jj.env.clone())
+    cmd.timeout_ns = 600_000_000_000
+    try {
+        let o = std.sys.run_bytes(cmd, DIFF_BYTES)?
+        if o.timed_out { return .Err("jj took too long to answer") }
+        let err = std.text.from_utf8_lossy(o.stderr.view_of())
+        if o.truncated || o.status is .Code(0) { return .Ok(Said { out: std.text.from_utf8_lossy(o.stdout.view_of()), err: move err, cut: o.truncated }) }
+        .Err(reason(err))
+    } catch { std.sys.IoError { kind, .. } => .Err(if kind is .NotFound { NO_JJ.clone() } else if kind is .TimedOut { "jj took too long to answer" } else { "Couldn't run jj: ${kind.message()}" }) }
+}
+
+/// Lists the repository, or what it is after the operation `op`.
+priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs { std.sys.Process } {
+    // `jj` runs inside the folder, so it calls it ".", which says nothing to someone who just picked it.
+    let root = match run_jj(jj, at, ["root", "--ignore-working-copy"]) { .Ok(o) => o.out.trim(), .Err(e) => return .Err(e.replace("in \".\"", "in $at")) }
+    let revset = asked.trim()
+    if revset.is_empty() {
+        revset = match run_jj(jj, root, ["config", "get", "revsets.log", "--ignore-working-copy"]) { .Ok(o) => o.out.trim(), .Err(e) => return .Err(e.clone()) }
+    }
+    let args: Vec<str> = [
+        "log", "--revision=$revset", "--limit=$MOST", "--template=${log_template(revset)}"
+        // Your own look of the graph could make its lines hard to tell from ours.
+        "--config=ui.graph.style=\"ascii\"", "--config=templates.log_node='\"o\"'", "--config=ui.log-word-wrap=false"
+    ]
+    if !op.is_empty() { args.push("--at-operation=$op") }
+    // The one command that records what changed in your files, as any `jj` command in a terminal does.
+    let got = run_jj(jj, root, args)
+    let stale = if got is .Err(e) { e.contains("working copy is stale") } else { false }
+    if stale {
+        args.push("--ignore-working-copy")
+        got = run_jj(jj, root, args)
+    }
+    match got {
+        .Err(e) => .Err(e.clone())
+        .Ok(o) => {
+            if o.cut { return .Err("That's too much history to list at once. Try a narrower revset.") }
+            let changes = try { read_log(o.out)? } catch { std.json.Bad { .. } => return .Err("Couldn't read what jj wrote. Ukemi needs jj 0.48 or newer.") }
+            let links: Vec<Links> = [c.links() for c in changes]
+            let ops = if op.is_empty() { run_ops(jj, root, OPS) } else { [] }
+            .Ok(Log { root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
+        }
+    }
+}
+
+/// The last operations. None of them if they can't be read: then there's no undo, and the graph still shows.
+priv fn run_ops(jj: Jj, at: str, most: u64) -> Vec<Op> needs { std.sys.Process } {
+    let t = "json({\"id\" => id, \"text\" => description, \"snapshot\" => snapshot, \"root\" => root, \"at\" => time.end().format(\"%s\")}) ++ \"\\n\""
+    let .Ok(o) = run_jj(jj, at, ["op", "log", "--no-graph", "--limit=$most", "--template=$t", "--ignore-working-copy"]) else { return [] }
+    let out: Vec<Op> = []
+    for l in o.out.lines() { if l.starts_with("{") { out.push(try { std.json.decode<Op>(l.clone())? } catch { std.json.Bad { .. } => return [] }) } }
+    out
+}
+
+/// The last operation, once your latest edits are recorded.
+priv fn settle(jj: Jj, at: str) -> Result<str, str> needs { std.sys.Process } {
+    if run_jj(jj, at, ["util", "snapshot"]) is .Err(e) { return .Err(e.clone()) }
+    let ops = run_ops(jj, at, 1)
+    if ops.is_empty() { .Err("Couldn't read jj's operation log") } else { .Ok(ops[0].id.clone()) }
+}
+
+priv fn act(jj: Jj, at: str, args: Vec<str>, on: str) -> Found needs { std.sys.Process } {
+    if !on.is_empty() { match settle(jj, at) { .Ok(now) => if now != on { return .Moved }, .Err(e) => return .Failed(e.clone()) } }
+    match run_jj(jj, at, args) { .Ok(o) => .Did(o.err.trim()), .Err(e) => .Failed(plainer(e)) }
+}
+
+/// The same command, on an operation that never joins the repository's history. Its files, its bookmarks in Git
+/// and its operation log stay as they are. Applying it runs the command again rather than integrating this one,
+/// because `jj op integrate` adds operations of its own, and then one undo isn't enough.
+priv fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process } {
+    let on = match settle(jj, at) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
+    // Signing could ask you for a key, for commits nobody keeps.
+    let all = args.clone()
+    for a in ["--no-integrate-operation", "--ignore-working-copy", "--config=signing.behavior=\"drop\""] { all.push(a.clone()) }
+    let said = match run_jj(jj, at, all) { .Ok(o) => o.err.clone(), .Err(e) => return .Failed(plainer(e)) }
+    let mark = "--no-integrate-operation was requested: "
+    let from = said.find(mark) ?? return .Failed("That changes nothing")
+    let op = said[from + mark.len()..].trim()
+    let end = op.find("\n") ?? op.len()
+    op = op[0..end].trim()
+    match move run_log(jj, at, revset, op) { .Ok(l) => .Tried { log: move l, op: move op, on: move on }, .Err(e) => .Failed(move e) }
+}
+
+priv fn plainer(e: str) -> str { if e.contains("expected 1 revisions (got 0)") { "That change isn't in the repository anymore" } else { e.clone() } }
+
+priv fn plan(jj: Jj, at: str) -> Found needs { std.sys.Process } {
+    let said = match run_jj(jj, at, ["git", "push", "--dry-run"]) { .Ok(o) => o.err.clone(), .Err(e) => return .Failed(e.clone()) }
+    let (lines, why) = read_plan(said)
+    let ops = run_ops(jj, at, 1)
+    .Plan { lines: move lines, why: move why, on: if ops.is_empty() { "" } else { ops[0].id.clone() } }
+}
+
+/// What `jj git push --dry-run` would send, or its reason for sending nothing.
+pub fn read_plan(said: str) -> (Vec<str>, str) {
+    let lines: Vec<str> = []
+    let why: Vec<str> = []
+    let on = false
+    for l in said.lines() {
+        if l.starts_with("Changes to push to ") { on = true; lines.push(l.trim()) } else if on && l.starts_with("  ") { lines.push(l.trim()) } else {
+            on = false
+            if l.starts_with("Warning: ") && !l.contains("No bookmarks/tags found") && !l.starts_with("Warning: Deprecated ") { why.push(l[9..].clone()) }
+            // It says how to push a new bookmark for the first time.
+            if l.starts_with("Hint: ") && why.len() > 0 { why.push(l[6..].clone()) }
+        }
+    }
+    (move lines, if why.is_empty() { "Nothing to push" } else { std.text.join(why, "\n") })
+}
+
+/// Answers a job. The diff names a commit, which never changes, so it can't disagree with the graph.
+pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process } {
+    let got: Found = match job.what {
+        .Log { revset } => match move run_log(jj, job.at, revset, "") { .Ok(l) => .Log(move l), .Err(e) => .Bad(move e) }
+        .Diff { id, op } => {
+            let args: Vec<str> = ["diff", "--git", "--revision=$id", "--ignore-working-copy"]
+            if !op.is_empty() { args.push("--at-operation=$op") }
+            match run_jj(jj, job.at, args) {
+                .Ok(o) => .Diff { id: id.clone(), files: read_diff(o.out), cut: o.cut }
+                .Err(e) => .BadDiff { id: id.clone(), why: e.clone() }
+            }
+        }
+        .Act { args, on } => act(jj, job.at, args, on)
+        .Try { args, revset } => attempt(jj, job.at, args, revset)
+        .Plan => plan(jj, job.at)
+    }
+    Answer { seq: job.seq, got: move got }
+}
+
+/// Finds `jj`. An app opened from Finder gets a bare PATH, so this also looks where Homebrew, Cargo
+/// and mise put it, then asks the login shell.
+pub fn find_jj() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var("UKEMI_JJ") is .Some(p) { return p.clone() }
+    if std.sys.which("jj", .AllowScripts) is .Some(p) { return p.clone() }
+    let home = std.sys.Env.var("HOME") ?? ""
+    for p in ["/opt/homebrew/bin/jj", "/usr/local/bin/jj", "$home/.cargo/bin/jj", "$home/.local/bin/jj", "$home/.local/share/mise/shims/jj", "$home/.nix-profile/bin/jj"] {
+        if std.sys.Fs.exists(p) ?? false { return p.clone() }
+    }
+    let sh = std.sys.command(std.sys.Env.var("SHELL") ?? "/bin/zsh")
+    for a in ["-l", "-c", "command -v jj"] { std.sys.arg(mut sh, a) }
+    sh.timeout_ns = 5_000_000_000
+    let found = try { std.sys.Process.run_status(sh)?.stdout.trim() } catch { std.sys.IoError { .. } => "jj" }
+    if found.starts_with("/") { found } else { "jj" }
+}

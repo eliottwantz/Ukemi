@@ -1,0 +1,59 @@
+namespace ukemi
+
+priv fn at(id: str, near: Vec<str>) -> Links { Links { id: id.clone(), near: near.clone(), far: [], cut: false } }
+
+/// Every line that leaves a row has to arrive in the next one, in the same lane, color and dash.
+priv fn is_joined(ks: Vec<Knot>) -> bool {
+    for i in 1..ks.len() {
+        let below: Vec<(u64, u64, bool)> = []
+        for e in ks[i - 1].bottoms { if !below.contains((e.to, e.color, e.dashed)) { below.push((e.to, e.color, e.dashed)) } }
+        let above: Vec<(u64, u64, bool)> = [(e.from, e.color, e.dashed) for e in ks[i].tops]
+        if above.len() != below.len() { return false }
+        for x in above { if !below.contains(x) { return false } }
+    }
+    true
+}
+
+test "a straight history stays in one lane" {
+    let ks = lay_graph([at("c", ["b"]), at("b", ["a"]), at("a", [])])
+    for k in ks { assert k.lane == 0 && k.width == 1 }
+    assert ks[0].tops.is_empty() && ks[2].bottoms.is_empty() && is_joined(ks)
+}
+
+test "a side branch gets its own lane and ends at its parent" {
+    // d and c both sit on b.
+    let ks = lay_graph([at("d", ["b"]), at("c", ["b"]), at("b", ["a"]), at("a", [])])
+    assert ks[0].lane == 0 && ks[1].lane == 1 && ks[2].lane == 0
+    assert ks[2].tops == [Edge { from: 0, to: 0, color: 0, dashed: false }, Edge { from: 1, to: 0, color: 1, dashed: false }]
+    assert ks[3].width == 1 && is_joined(ks)
+}
+
+test "a merge opens a lane for its second parent, or joins the one that leads there" {
+    let ks = lay_graph([at("m", ["b", "c"]), at("b", ["a"]), at("c", ["a"]), at("a", [])])
+    assert ks[0].bottoms.len() == 2 && ks[0].bottoms[1].to == 1 && ks[2].lane == 1 && is_joined(ks)
+    // n already waits for a.
+    let j = lay_graph([at("n", ["a"]), at("m", ["b", "a"]), at("b", ["a"]), at("a", [])])
+    assert j[1].lane == 1 && j[1].bottoms[2] == Edge { from: 1, to: 0, color: 0, dashed: false } && is_joined(j)
+}
+
+test "skipped changes make a dashed line, and what isn't listed runs off the end" {
+    let ks = lay_graph([Links { id: "z", near: [], far: ["b"], cut: false }, at("b", ["gone"])])
+    assert ks[0].bottoms[0].dashed && ks[1].tops[0].dashed && !ks[1].bottoms[0].dashed && is_joined(ks)
+}
+
+test "any history leaves no loose ends" (seed: u64, mut t: std.Tape) {
+    let n = 2 + t.pick(40)
+    let all: Vec<Links> = []
+    for i in 0..n {
+        let near: Vec<str> = []
+        let far: Vec<str> = []
+        for _k in 0..t.pick(4) {
+            if i + 1 >= n { break }
+            let p = "${i + 1 + t.pick(n - i - 1)}"
+            if near.contains(p) || far.contains(p) { continue }
+            if t.pick(4) == 0 { far.push(p) } else { near.push(p) }
+        }
+        all.push(Links { id: "$i", near: move near, far: move far, cut: false })
+    }
+    assert is_joined(lay_graph(all))
+}

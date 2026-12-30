@@ -1,0 +1,40 @@
+[tools]
+"github:anomalyco/blood" = "0.0.27"
+
+[tasks.check]
+description = "Check types and ownership"
+run = "blood check"
+
+[tasks.test]
+description = "Run the tests, or some of them: mise run test -k graph"
+run = "blood test"
+
+[tasks.lint]
+description = "Check style and find dead code"
+run = "blood lint"
+
+[tasks.verify]
+description = "Check, test and lint, one after the other"
+run = [{ task = "check" }, { task = "test" }, { task = "lint" }]
+
+[tasks.build]
+description = "Build only the binary, build/ukemi"
+run = "blood build -o build/ukemi"
+
+[tasks."app:dev"]
+description = "Build and open the app, on a repository if you name one: mise run app:dev ~/code/thing"
+run = "blood run --"
+raw = true
+
+[tasks.shots]
+description = "Draw a repository's screens to build/shots: mise run shots ~/code/thing 'all()'"
+depends = ["build"]
+run = "build/ukemi --shots build/shots"
+
+[tasks.package]
+description = "Build build/Ukemi.app, for this Mac only"
+run = "scripts/package.sh"
+
+[tasks.install]
+description = "Build the app and copy it to /Applications"
+run = "scripts/package.sh --install"

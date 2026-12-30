@@ -1,0 +1,81 @@
+/// Below the two sides: the last operation with undo and redo, fetch and push, and above that a strip for
+/// a preview, a question or what went wrong.
+namespace ukemi
+
+priv fn mode(s: State, m: Move, key: str, label: str, how: How, mut v: ui.View<Msg>) {
+    let on = m.how == how
+    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(rgb(if on { PICKED } else { SIDE })), hover_bg: .Some(rgb(if on { PICKED } else { RAISED })), color: .Some(rgb(if on { TEXT } else { MUTED })) }
+    v.button_styled(key, label, v.style(st), .How(how))
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+/// What a preview comes to, in words.
+pub fn Move.sum(m: Move) -> (str, u32) {
+    if !m.why.is_empty() { return (m.why.replace("\n", " "), RED) }
+    if m.op.is_empty() { return ("Working out a preview…", MUTED) }
+    let bits: Vec<str> = ["${plural(m.changed, "change")} rewritten"]
+    if m.gone > 0 { bits.push("${plural(m.gone, "change")} gone") }
+    if m.mended > 0 { bits.push("${plural(m.mended, "conflict")} solved") }
+    if m.torn > 0 { bits.push("${plural(m.torn, "new conflict")}") } else { bits.push("no new conflicts") }
+    (std.text.join(bits, "  ·  "), if m.torn > 0 { RED } else { GREEN })
+}
+
+priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
+    v.col("move", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(0x1B2738)) }) }) { mut v =>
+        v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
+            chip(mut v, "p", "Preview", ACCENT)
+            let room = std.num.max<f32>((s.w - 700.0) / 2.0, 60.0)
+            clipped(mut v, "f", named(m.from), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
+            say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
+            clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
+            v.space()
+            mode(s, m, "branch", "Move with descendants", .Branch, mut v)
+            mode(s, m, "alone", "Move only this", .Alone, mut v)
+            mode(s, m, "squash", "Squash", .Squash, mut v)
+        }
+        v.row("b", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+            let (sum, color) = m.sum()
+            clipped(mut v, "s", if m.note.is_empty() { sum } else { "${m.note}  $sum" }, s.w - 260.0, 12.5, ui.FACE_MEDIUM, color)
+            v.space()
+            push(mut v, "no", "Cancel", false, .No)
+            if !m.op.is_empty() && m.why.is_empty() && s.doing == Doing.Nothing { push(mut v, "yes", "Apply", true, .Yes) }
+        }
+    }
+}
+
+priv fn named(c: Change) -> str { let t = c.title(); if t.is_empty() { "${c.head}${c.rest}" } else { t } }
+
+priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
+    let bad = a is .Trouble(_)
+    v.row("ask", ui.Box { h: .Fixed(s.strip_h()), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(if bad { GONE } else { 0x1B2738 })) }) }) { mut v =>
+        let ls = s.strip_lines()
+        v.col("ls", ui.Box { w: .Hug }) { mut v =>
+            for i in 0..std.num.min(ls.len(), 8) { v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center }) { mut v => clipped(mut v, "t", ls[i], s.w - 280.0, 12.5, ui.FACE_REGULAR, TEXT) } }
+        }
+        v.space()
+        push(mut v, "no", if bad { "Close" } else { "Cancel" }, false, .No)
+        match a { .UndoEdits(_) => push(mut v, "yes", "Undo the edits", true, .Yes), .Push { .. } => push(mut v, "yes", "Push", true, .Yes), .Trouble(_) => {} }
+    }
+}
+
+pub fn foot(s: State, mut v: ui.View<Msg>) {
+    v.col("foot", ui.Box { h: .Fixed(s.foot_h()) }) { mut v =>
+        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) { question(s, a, mut v) }
+        v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(SIDE)) }) }) { mut v =>
+            let ops = if s.previews() { s.real.ops } else { s.log.ops }
+            let still = s.dropped is .None
+            if still && next_undo(ops) is .Some(_) { push(mut v, "undo", "Undo", false, .Undo) }
+            if still && can_redo(ops) { push(mut v, "redo", "Redo", false, .Redo) }
+            let room = std.num.max<f32>(s.w - 420.0, 60.0)
+            if s.doing != Doing.Nothing && s.doing != Doing.Listing { say(mut v, "doing", s.label, 12.0, ui.FACE_REGULAR, TEXT) } else if !s.note.is_empty() { clipped(mut v, "note", s.note, room, 12.0, ui.FACE_REGULAR, TEXT) } else if ops.len() > 0 {
+                let last = ops[0]
+                let text = "Last: ${last.said()}  ·  ${ago(s.now, last.at)}"
+                // After an undo, the next one takes back something else.
+                if next_undo(ops) is .Some(o) { if o.id != last.id { text = "$text  ·  Undo takes back: ${o.said()}" } }
+                clipped(mut v, "last", text, room, 12.0, ui.FACE_REGULAR, MUTED)
+            }
+            v.space()
+            if still { push(mut v, "fetch", "Fetch", false, .Fetch); push(mut v, "push", "Push…", false, .Push) }
+        }
+    }
+}

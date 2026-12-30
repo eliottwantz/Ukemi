@@ -1,0 +1,178 @@
+/// The right side: what the picked change is, its files and its diff.
+namespace ukemi
+
+priv fn tone_ink(t: syntax.Tone) -> u32 {
+    match t {
+        .Keyword | .Operator => 0xE98AB0
+        .StringLit => 0x9FCF8C
+        .Comment => 0x7B8592
+        .Number | .Constant => 0xE0B070
+        .Type => 0x7FC4EE
+        .Function => 0xBBA4FA
+        .Property | .Parameter => 0xCBD6E6
+        _ => TEXT
+    }
+}
+
+priv fn fate_mark(f: Fate) -> (str, u32) { match f { .Added => ("A", GREEN), .Deleted => ("D", RED), .Modified => ("M", AMBER), .Renamed => ("R", VIOLET), .Copied => ("C", VIOLET) } }
+
+priv fn file_name(f: File) -> str { if f.was.is_empty() { f.path.clone() } else { "${f.was} → ${f.path}" } }
+
+/// A piece of a line, on the grid of the monospaced font. `cw` is how wide a column is.
+priv fn code_text(l: Line, from: u64, to: u64, cw: f32, mark: u32, mut v: ui.View<Msg>) {
+    let (at, ix, k, m): (u64, u64, u64, u64) = (from, 0, 0, 0)
+    while at < to {
+        while k < l.spans.len() && l.spans[k].end <= at { k += 1 }
+        let end = to
+        let color: u32 = TEXT
+        if k < l.spans.len() {
+            if l.spans[k].start > at { end = std.num.min(end, l.spans[k].start) } else {
+                color = tone_ink(l.spans[k].tone)
+                end = std.num.min(end, l.spans[k].end)
+                // Neighbors that look the same are drawn as one.
+                let j = k + 1
+                while j < l.spans.len() && l.spans[j].start == end && end < to && (l.spans[j].tone is .Space || tone_ink(l.spans[j].tone) == color) { end = std.num.min(to, l.spans[j].end); j += 1 }
+            }
+        }
+        let marked = false
+        while m < l.marks.len() && l.marks[m].1 <= at { m += 1 }
+        if m < l.marks.len() { if at < l.marks[m].0 { end = std.num.min(end, l.marks[m].0) } else { marked = true; end = std.num.min(end, l.marks[m].1) } }
+        // What's drawn must start and end on whole characters.
+        end = std.num.max(l.text.floor_char_boundary(end), at + std.text.decode_char(l.text, at).len)
+        let (i, cols): (u64, u64) = (at, 0)
+        while i < end { let d = std.text.decode_char(l.text, i); cols += char_cols(d.c); i += d.len }
+        let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(color)), skip_text_measure: true, text_trim: .Cap })
+        let w = cols.to_f32() * cw
+        // Text draws no background of its own.
+        if marked { v.row("s$ix", ui.Box { w: .Fixed(w), h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(mark)) }) }) { mut v => v.text_box("t", l.text[at..end], .Fixed(w), .Fixed(CODE_H), st) } } else { v.text_box("s$ix", l.text[at..end], .Fixed(w), .Fixed(CODE_H), st) }
+        ix += 1
+        at = end
+    }
+}
+
+priv fn code_row(r: u64, l: Line, from: u64, to: u64, first: bool, cw: f32, mut v: ui.View<Msg>) {
+    let (bg, mark, sign, ink): (u32, u32, str, u32) = match l.kind {
+        .Add => (ADDED, 0x1F5C40, "+", GREEN)
+        .Delete => (GONE, 0x742A38, "−", RED)
+        .Hunk => (0x181C22, BG, "", FAINT)
+        _ => (BG, BG, "", FAINT)
+    }
+    v.row_ix(r, ui.Box { h: .Fixed(CODE_H), style: v.style(ui.Style { bg: .Some(rgb(bg)), clip_children: true }) }) { mut v =>
+        let num = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(0x59626E)) })
+        v.text_box("o", if first && l.old > 0 { "${l.old}" } else { "" }, .Fixed(NUM_W - 6.0), .Fixed(CODE_H), num)
+        v.text_box("n", if first && l.new > 0 { "${l.new}" } else { "" }, .Fixed(NUM_W), .Fixed(CODE_H), num)
+        let sg = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Center), color: .Some(rgb(ink)) })
+        v.text_box("g", if first { sign } else { "" }, .Fixed(SIGN_W), .Fixed(CODE_H), sg)
+        if l.kind is .Hunk || l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, from, to, cw, mark, mut v) }
+    }
+}
+
+priv fn counts(mut v: ui.View<Msg>, adds: u64, dels: u64) {
+    if adds > 0 { say(mut v, "a", "+$adds", 11.5, ui.FACE_MEDIUM, GREEN) }
+    if dels > 0 { say(mut v, "x", "−$dels", 11.5, ui.FACE_MEDIUM, RED) }
+}
+
+priv fn diff_row(s: State, d: Diff, r: u64, cw: f32, mut v: ui.View<Msg>) {
+    let w = s.diff_w()
+    match s.rows[r] {
+        .Gap => v.row_ix(r, ui.Box { h: .Fixed(GAP_H) }) { _v => }
+        .Sum => v.row_ix(r, ui.Box { h: .Fixed(SUM_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            let (adds, dels): (u64, u64) = (0, 0)
+            for f in d.files { adds += f.adds; dels += f.dels }
+            say(mut v, "n", if d.files.is_empty() { "No files changed" } else { "${plural(d.files.len(), "file")} changed" }, 12.0, ui.FACE_MEDIUM, MUTED)
+            counts(mut v, adds, dels)
+            if d.cut { say(mut v, "c", "Too large to show whole: this is the start of it", 12.0, ui.FACE_REGULAR, AMBER) }
+        }
+        .File(i) => {
+            let f = d.files[i]
+            let (mark, color) = fate_mark(f.fate)
+            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(BG)), hover_bg: .Some(rgb(HOVER)) }) }) { mut v =>
+                v.on_click(.Jump(i))
+                say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
+                clipped(mut v, "p", file_name(f), w - 170.0, 12.5, ui.FACE_REGULAR, TEXT)
+                counts(mut v, f.adds, f.dels)
+            }
+        }
+        .Head(i) => {
+            let f = d.files[i]
+            let (mark, color) = fate_mark(f.fate)
+            v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(RAISED)) }) }) { mut v =>
+                say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
+                clipped(mut v, "p", file_name(f), w - 170.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
+                counts(mut v, f.adds, f.dels)
+            }
+        }
+        .Note(i) => v.row_ix(r, ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", if d.files[i].note.is_empty() { "No lines changed" } else { d.files[i].note }, 12.0, ui.FACE_REGULAR, FAINT) }
+        .Code { file, line, from, to, first } => code_row(r, d.files[file].lines[line], from, to, first, cw, mut v)
+    }
+}
+
+/// What you can do with the change.
+priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
+    v.row("acts", ui.Box { h: .Fixed(ACTS_H), align: .Center, gap: 6.0 }) { mut v =>
+        if s.draft() is .Some(_) {
+            push(mut v, "save", "Save the description", true, .SaveText)
+            push(mut v, "drop", "Cancel", false, .DropText)
+            say(mut v, "keys", "⌘↩ saves", 11.5, ui.FACE_REGULAR, FAINT)
+            return
+        }
+        if s.can_write() { push(mut v, "describe", "Describe", false, .Describe) }
+        push(mut v, "new", "New on top", false, .New)
+        if s.can_write() {
+            if !c.here { push(mut v, "edit", "Edit", false, .EditHere) }
+            push(mut v, "abandon", "Abandon", false, .Abandon)
+        }
+    }
+}
+
+priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
+    let w = s.diff_w() - 36.0
+    v.col("about", ui.Box { h: .Fixed(s.about_h()), pad: ui.Insets { left: 18.0, right: 18.0, top: 4.0 } }) { mut v =>
+        if s.dropped is .None { acts(s, c, mut v) }
+        if s.draft() is .Some(d) { v.row("gap", ui.Box { h: .Fixed(4.0) }) { _v => }; text_box(s, d.text, mut v) } else { v.row("title", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+            let title = c.title()
+            clipped(mut v, "t", if title.is_empty() { "(no description)" } else { title }, w, 16.0, ui.FACE_SEMIBOLD, if title.is_empty() { FAINT } else { TEXT })
+        } }
+        v.row("who", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.row("id", ui.Box { w: .Hug }) { mut v => say(mut v, "h", c.head, 12.0, ui.FACE_MONO, VIOLET); say(mut v, "r", c.rest, 12.0, ui.FACE_MONO, FAINT) }
+            say(mut v, "c", c.id[0..std.num.min(c.id.len(), 8)].clone(), 12.0, ui.FACE_MONO, ACCENT)
+            if c.here { chip(mut v, "here", "Working copy", GREEN) }
+            if c.fixed { chip(mut v, "fixed", "Immutable", MUTED) }
+            if c.torn { chip(mut v, "torn", "Conflict", RED) }
+            if c.split { chip(mut v, "split", "Divergent", RED) }
+            if !c.root { clipped(mut v, "a", "${c.author} <${c.email}>  ·  ${ago(s.now, c.at)}", std.num.max<f32>(w - 330.0, 60.0), 12.0, ui.FACE_REGULAR, MUTED) }
+        }
+        let ls = s.body_lines()
+        if ls.len() > 0 && s.draft() is .None {
+            v.scroll("body", ui.Box { h: .Fixed(s.body_h() - 6.0) }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box { h: .Fixed(BODY_LINE) }) { mut v => say(mut v, "t", ls[i], 12.0, ui.FACE_MONO, 0xC3CAD4) } } }
+        }
+    }
+}
+
+pub fn change_side(s: State, mut v: ui.View<Msg>) {
+    v.col("change", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+        let .Some(c) = s.picked() else { return }
+        about(s, c, mut v)
+        let .Some(d) = s.diff() else {
+            v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                if s.diff_error.is_empty() { say(mut v, "t", "Loading the diff…", 13.0, ui.FACE_REGULAR, FAINT); return }
+                clipped(mut v, "e", s.diff_error, s.diff_w() - 40.0, 12.5, ui.FACE_REGULAR, RED)
+                push(mut v, "again", "Try again", false, .Refresh)
+            }
+            return
+        }
+        let cw = v.measure_text("0000000000", ui.Font.sized(12.0, ui.FACE_MONO)) / 10.0
+        v.row("rows", ui.Box { h: .Fixed(s.diff_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let at = s.diff_list.shown()
+            v.list("list", ui.Box { h: .Fill }, at) { mut v =>
+                for r in at.first..std.num.min(at.end, s.rows.len()) { diff_row(s, d, r, cw, mut v) }
+                // The file you're in stays at the top. The list wants its row last.
+                if at.sticky is .Some(k) { diff_row(s, d, k.row, cw, mut v) }
+            }
+            let total: f32 = 0.0
+            for h in s.heights { total += h }
+            thumb(mut v, s.diff_list, total, s.diff_h())
+        }
+        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelDiff(dy)) } else { .Pass } }
+    }
+}

@@ -1,0 +1,211 @@
+/// Against the real `jj`, in a repository of its own.
+namespace ukemi
+
+priv fn jj(at: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c = std.sys.command("jj")
+    for a in ["--no-pager", "--color=never", "--quiet"] { std.sys.arg(mut c, a) }
+    for a in args { std.sys.arg(mut c, a) }
+    c.cwd = at.clone()
+    std.sys.Process.run(c)?.stdout.trim()
+}
+
+priv fn log_of(at: str, revset: str) -> Log needs { std.sys.Process, std.sys.Env, std.test.Asserts } {
+    match move run(Jj.at("jj"), Job { seq: 1, at: at.clone(), what: .Log { revset: revset.clone() } }).got { .Log(l) => move l, .Bad(e) => { std.test.assert_eq("log", e, ""); Log {} },  _ => Log {} }
+}
+
+/// A repository with a side branch, a merge, a bookmark and an edited file.
+priv fn sample(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = jj(at, ["git", "init", "--config=user.name=Test", "--config=user.email=test@example.com"])?
+    let set: Vec<(str, str)> = [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop"), ("revsets.log", "all()")]
+    for x in set { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+    std.sys.write_text("$at/a.txt", "one\ntwo\n")?
+    let _ = jj(at, ["commit", "-m", "first \"quoted\" {\"a\": 1}\n\nWith a body."])?
+    let _ = jj(at, ["bookmark", "create", "base", "-r", "@-"])?
+    std.sys.write_text("$at/a.txt", "one\nTWO\n")?
+    let _ = jj(at, ["commit", "-m", "left"])?
+    let _ = jj(at, ["new", "base", "-m", "right"])?
+    std.sys.write_text("$at/b.txt", "b\n")?
+    let _ = jj(at, ["new", "description(exact:\"left\\n\")", "@", "-m", "both"])?
+}
+
+test "a log has every change, in jj's order, with what's on it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        sample(t.path())?
+        let l = log_of(t.path(), "")
+        assert l.revset == "all()" && l.changes.len() == 5 && l.knots.len() == 5 && !l.stale
+        assert l.changes[0].here && l.changes[0].empty && l.changes[0].title() == "both" && l.changes[0].parents.len() == 2
+        assert l.changes[4].root && l.changes[4].fixed && l.changes[4].title() == "root()"
+        let first = l.changes[3].clone()
+        assert first.title() == "first \"quoted\" {\"a\": 1}" && first.body() == "With a body." && first.marks == ["base"]
+        assert first.author == "Test" && first.email == "test@example.com" && first.at != "0" && first.head.len() + first.rest.len() == 8
+        assert l.knots[0].bottoms.len() == 2 && l.knots[3].tops.len() == 2 && l.knots[3].width == 2
+    }
+}
+
+test "a revset picks changes, and what it skips is joined by a dashed line" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        sample(t.path())?
+        let l = log_of(t.path(), "@ | description(substring:\"first\")")
+        assert l.changes.len() == 2 && l.changes[0].near.is_empty() && l.changes[0].reach == [l.changes[1].id.clone()]
+        assert l.knots[0].bottoms == [Edge { from: 0, to: 0, color: 0, dashed: true }] && l.knots[1].cut
+        assert log_of(t.path(), "none()").changes.is_empty()
+        let bad = run(Jj.at("jj"), Job { seq: 1, at: t.path(), what: .Log { revset: "nope(" } })
+        assert bad.got is .Bad(_)
+    }
+}
+
+test "a diff comes with its files, and the log records edits in your files first" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        sample(t.path())?
+        std.sys.write_text("${t.path()}/new.txt", "hi\n")?
+        let l = log_of(t.path(), "")
+        assert !l.changes[0].empty
+        let got = run(Jj.at("jj"), Job { seq: 2, at: t.path(), what: .Diff { id: l.changes[0].id.clone(), op: "" } })
+        assert got.seq == 2
+        if got.got is .Diff { files, cut, .. } { assert files.len() == 1 && files[0].path == "new.txt" && files[0].adds == 1 && !cut } else { assert false }
+    }
+}
+
+test "a folder without jj says so" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let got = run(Jj.at("jj"), Job { seq: 1, at: t.path(), what: .Log { revset: "" } })
+        if got.got is .Bad(e) { assert e.contains("no jj repo in /") } else { assert false }
+        let none = run(Jj.at("/nowhere/jj"), Job { seq: 1, at: t.path(), what: .Log { revset: "" } })
+        if none.got is .Bad(e) { assert e == NO_JJ } else { assert false }
+    }
+}
+
+priv fn doing(at: str, what: What) -> Found needs { std.sys.Process, std.sys.Env } { let a = move run(Jj.at("jj"), Job { seq: 1, at: at.clone(), what: what.clone() }); a.got.clone() }
+priv fn act_on(at: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } {
+    match doing(at, .Act { args: args.clone(), on: "" }) { .Did(_) => "ok", .Failed(e) => e.clone(), .Moved => "moved", _ => "?" }
+}
+priv fn titled(l: Log, t: str) -> Change { for c in l.changes { if c.title() == t { return c.clone() } }; Change { id: "", change: "", head: "", rest: "" } }
+/// What the next undo takes back.
+priv fn last(l: Log) -> str { if next_undo(l.ops) is .Some(o) { o.said() } else { "" } }
+
+test "describe, new, edit, abandon and undo do what they say" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        sample(at)?
+        let l = log_of(at, "")
+        let right = titled(l, "right")
+        std.test.assert_eq("describe", act_on(at, ["describe", "--message=-new \"name\"\n\nBody", right.rev()]), "ok")
+        let l2 = log_of(at, "")
+        assert titled(l2, "-new \"name\"").change == right.change && titled(l2, "-new \"name\"").body() == "Body"
+        // The commit it was is gone, and the change is still found by the name it had then.
+        std.test.assert_eq("new", act_on(at, ["new", right.rev()]), "ok")
+        let l3 = log_of(at, "")
+        assert l3.changes.len() == 6 && titled(l3, "").here && titled(l3, "").empty
+        let left = titled(l3, "left")
+        std.test.assert_eq("edit", act_on(at, ["edit", left.rev()]), "ok")
+        assert titled(log_of(at, ""), "left").here
+        std.test.assert_eq("abandon", act_on(at, ["abandon", left.rev()]), "ok")
+        let l4 = log_of(at, "")
+        assert titled(l4, "left").id.is_empty()
+        assert act_on(at, ["abandon", left.rev()]) == "That change isn't in the repository anymore"
+        assert act_on(at, ["abandon", "root()"]).contains("immutable")
+        assert last(l4).starts_with("abandon commit ")
+        // Only what the window showed is undone.
+        assert doing(at, .Act { args: ["undo"], on: l3.ops[0].id.clone() }) is .Moved
+        assert doing(at, .Act { args: ["undo"], on: l4.ops[0].id.clone() }) is .Did(_)
+        let l5 = log_of(at, "")
+        assert !titled(l5, "left").id.is_empty() && can_redo(l5.ops) && last(l5).starts_with("edit commit ")
+        std.test.assert_eq("redo", act_on(at, ["redo"]), "ok")
+        assert titled(log_of(at, ""), "left").id.is_empty()
+    }
+}
+
+test "a preview shows the result and changes nothing, and applying it gives the same" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        sample(at)?
+        let _ = jj(at, ["new", "description(substring:\"left\")", "-m", "top"])?
+        std.sys.write_text("$at/a.txt", "one\nTOP\n")?
+        let before = log_of(at, "")
+        let git = std.sys.command("git")
+        for a in ["for-each-ref", "refs/heads"] { std.sys.arg(mut git, a) }
+        git.cwd = at.clone()
+        let refs = std.sys.Process.run(git)?.stdout.clone()
+        // Without "left" under it, the edit no longer fits.
+        let m = Move { from: titled(before, "top"), onto: titled(before, "right") }
+        let .Tried { log, op, on } = doing(at, .Try { args: move_args(m), revset: "" }) else { assert false; return }
+        assert titled(log, "top").torn && titled(log, "top").parents == [titled(log, "right").id.clone()] && log.ops.is_empty()
+        // What it shows can be read, and the repository, its files and its bookmarks in Git are as they were.
+        assert doing(at, .Diff { id: titled(log, "top").id.clone(), op: op.clone() }) is .Diff { .. }
+        let after = log_of(at, "")
+        assert after.ops[0].id == before.ops[0].id && on == after.ops[0].id && !titled(after, "top").torn
+        assert std.sys.Fs.read_text("$at/a.txt")? == "one\nTOP\n" && std.sys.Process.run(git)?.stdout == refs
+        // Edits made meanwhile count as something else happening.
+        std.sys.write_text("$at/c.txt", "c\n")?
+        assert doing(at, .Act { args: move_args(m), on: on.clone() }) is .Moved
+        let now = log_of(at, "").ops[0].id.clone()
+        assert doing(at, .Act { args: move_args(m), on: move now }) is .Did(_)
+        let done = log_of(at, "")
+        assert titled(done, "top").torn && titled(done, "top").parents == [titled(done, "right").id.clone()]
+        // One undo takes all of it back.
+        assert doing(at, .Act { args: ["undo"], on: done.ops[0].id.clone() }) is .Did(_)
+        assert !titled(log_of(at, ""), "top").torn
+        let none = Move { from: titled(before, "top"), onto: titled(before, "left") }
+        assert doing(at, .Try { args: move_args(none), revset: "" }) is .Failed(e) && e == "That changes nothing"
+    }
+}
+
+test "a squash keeps both descriptions, and moving one change leaves what was on it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        sample(at)?
+        let l = log_of(at, "")
+        let sq = Move { from: titled(l, "right"), onto: titled(l, "left"), how: .Squash }
+        std.test.assert_eq("squash", act_on(at, move_args(sq)), "ok")
+        let l2 = log_of(at, "")
+        assert titled(l2, "right").id.is_empty() && titled(l2, "left").body() == "right"
+        let alone = Move { from: titled(l2, "left"), onto: titled(l2, "root()"), how: .Alone }
+        std.test.assert_eq("alone", act_on(at, move_args(alone)), "ok")
+        let l3 = log_of(at, "")
+        assert titled(l3, "left").parents == [titled(l3, "root()").id.clone()] && !titled(l3, "both").parents.contains(titled(l3, "left").id)
+    }
+}
+
+test "a push says what it would send, sends it, and a fetch brings it to another clone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, far, two) = ("${t.path()}/one", "${t.path()}/far.git", "${t.path()}/two")
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        let _ = jj(at, ["config", "set", "--repo", "git.sign-on-push", "false"])?
+        let git = std.sys.command("git")
+        for a in ["init", "--bare", "--quiet", far.clone()] { std.sys.arg(mut git, a) }
+        let _ = std.sys.Process.run(git)?
+        assert doing(at, .Act { args: ["git", "push"], on: "" }) is .Failed(_)
+        let _ = jj(at, ["git", "remote", "add", "origin", far.clone()])?
+        assert doing(at, .Plan) is .Plan { lines: no, why: untracked, .. } && no.is_empty() && untracked.contains("jj bookmark track base@origin")
+        let _ = jj(at, ["bookmark", "track", "base@origin"])?
+        let .Plan { lines, on, .. } = doing(at, .Plan) else { assert false; return }
+        assert lines.len() == 2 && lines[0] == "Changes to push to origin:" && lines[1].starts_with("bookmark: base [add to ")
+        assert doing(at, .Act { args: ["git", "push"], on: move on }) is .Did(_)
+        if doing(at, .Plan) is .Plan { lines: none, why, .. } { std.test.assert_eq("lines", std.text.join(none, "|"), ""); std.test.assert_eq("why", why, "Nothing to push") } else { assert false }
+        let l = log_of(at, "")
+        assert last(l).starts_with("push ")
+        let _ = jj(t.path(), ["git", "clone", far, two.clone()])?
+        let _ = jj(at, ["bookmark", "move", "base", "--to", "description(substring:\"left\")"])?
+        assert doing(at, .Act { args: ["git", "push"], on: "" }) is .Did(_)
+        assert doing(two, .Act { args: ["git", "fetch"], on: "" }) is .Did(_)
+        assert !titled(log_of(two, "all()"), "left").id.is_empty()
+        assert doing(two, .Act { args: ["git", "fetch"], on: "" }) is .Did(said) && said.contains("Nothing changed")
+    }
+}

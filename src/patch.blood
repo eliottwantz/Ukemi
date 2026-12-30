@@ -1,0 +1,344 @@
+/// Reads `jj diff --git` into files and lines, with numbers, syntax colors and marks on the words that
+/// changed, and wraps lines to a number of columns. The reading of lines comes from Oxblood.
+namespace ukemi
+
+@derive(Copy, Eq, Show) pub enum LineKind { Context, Add, Delete, Hunk, Meta }
+
+pub struct Line {
+    pub kind: LineKind
+    /// Line numbers in the old and new file, or 0 on the side the line isn't in.
+    pub old: u64 = 0
+    pub new: u64 = 0
+    pub text: str = ""
+    pub spans: Vec<syntax.Span> = []
+    /// The stretches of bytes that differ from the paired line of an edit, in order.
+    pub marks: Vec<(u64, u64)> = []
+}
+
+@derive(Copy, Eq, Show) pub enum Fate { Added, Deleted, Modified, Renamed, Copied }
+
+pub struct File {
+    pub path: str = ""
+    /// Where it was before, for one that was renamed or copied.
+    pub was: str = ""
+    pub fate: Fate = .Modified
+    /// Why there are no lines, or something about them.
+    pub note: str = ""
+    pub adds: u64 = 0
+    pub dels: u64 = 0
+    pub lines: Vec<Line> = []
+}
+
+/// The rest of a line longer than this isn't shown. Nobody reads it, and it's slow to color.
+const LONGEST: u64 = 4_000
+/// A file with a longer diff than this, in bytes, has no syntax colors.
+const PLAIN: u64 = 2_000_000
+
+/// The lexer name for a path: its extension, or a file name the lexer knows.
+pub fn lang_of(path: str) -> str {
+    let base: u64 = 0
+    let dot = path.len()
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { base = i + 1; dot = path.len() }
+        if path.byte(i) == '.' { dot = i }
+    }
+    let name = path[base..].clone()
+    if name == "Dockerfile" || name == "Makefile" || name == "Gemfile" { return "generic" }
+    if dot + 1 >= path.len() { return "" }
+    let ext = path[dot + 1..].clone()
+    match ext {
+        "md" | "txt" | "lock" | "svg" | "csv" => ""
+        _ => if syntax.lang_from_name(ext) is .Plain { "generic" } else { ext }
+    }
+}
+
+/// Tabs become spaces up to the next multiple of 4, and other control characters are dropped, so
+/// one character is one column.
+pub fn expand_tabs(s: str) -> str from {} {
+    if !s.contains("\t") && !s.contains("\r") { return s.clone() }
+    let out: str = ""
+    let col: u64 = 0
+    for c in s.chars() {
+        if c == '\t' {
+            let n = 4 - col % 4
+            for _i in 0..n { out.push(" ") }
+            col += n
+        } else if c >= 32 {
+            out.push_char(c)
+            col += 1
+        }
+    }
+    out
+}
+
+priv fn wordy(b: u8) -> bool { b >= 128 || b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+/// Words, and every other sign by itself, as byte ranges of `s[from..to]`.
+priv fn words_of(s: str, from: u64, to: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i = from
+    while i < to {
+        let at = i
+        i += 1
+        if wordy(s.byte(at)) { while i < to && wordy(s.byte(i)) { i += 1 } }
+        out.push((at, i))
+    }
+    out
+}
+
+/// Beyond this many pairs of words, a line isn't worth comparing word by word.
+const WORDS_MAX: u64 = 40_000
+
+/// The words of each side that the other lacks, by their longest common sequence.
+priv fn unshared(a: str, x: Vec<(u64, u64)>, b: str, y: Vec<(u64, u64)>) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
+    let w = y.len() + 1
+    // How much of the text from here on is shared. Longer words count for more than signs.
+    let best: Vec<u32> = Vec.filled((x.len() + 1) * w, 0u32)
+    for r in 0..x.len() {
+        let i = x.len() - 1 - r
+        for c in 0..y.len() {
+            let k = y.len() - 1 - c
+            let most = std.num.max(best[(i + 1) * w + k], best[i * w + k + 1])
+            if a[x[i].0..x[i].1] == b[y[k].0..y[k].1] { most = std.num.max(most, best[(i + 1) * w + k + 1] + (x[i].1 - x[i].0).to_u32()) }
+            best[i * w + k] = most
+        }
+    }
+    let (gone, come): (Vec<(u64, u64)>, Vec<(u64, u64)>) = ([], [])
+    let (i, k): (u64, u64) = (0, 0)
+    while i < x.len() && k < y.len() {
+        if a[x[i].0..x[i].1] == b[y[k].0..y[k].1] && best[i * w + k] == best[(i + 1) * w + k + 1] + (x[i].1 - x[i].0).to_u32() { i += 1; k += 1 } else if best[(i + 1) * w + k] >= best[i * w + k + 1] { gone.push(x[i]); i += 1 } else { come.push(y[k]); k += 1 }
+    }
+    while i < x.len() { gone.push(x[i]); i += 1 }
+    while k < y.len() { come.push(y[k]); k += 1 }
+    (move gone, move come)
+}
+
+/// Joins stretches with no whole word between them, which would look like crumbs.
+priv fn joined(s: str, all: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for r in all {
+        if out.len() > 0 {
+            let last = out[out.len() - 1]
+            let bare = true
+            for i in last.1..r.0 { if wordy(s.byte(i)) { bare = false } }
+            if bare { out[out.len() - 1] = (last.0, r.1); continue }
+        }
+        out.push(r)
+    }
+    out
+}
+
+/// Marks the words that changed between an old and a new line. Lines with little in common stay
+/// unmarked, since marking nearly everything says nothing.
+priv fn mark_pair(mut a: Line, mut b: Line) {
+    let n = std.num.min(a.text.len(), b.text.len())
+    let head: u64 = 0
+    while head < n && a.text.byte(head) == b.text.byte(head) { head += 1 }
+    while head > 0 && (!a.text.is_char_boundary(head) || !b.text.is_char_boundary(head)) { head -= 1 }
+    let tail: u64 = 0
+    while tail < n - head && a.text.byte(a.text.len() - 1 - tail) == b.text.byte(b.text.len() - 1 - tail) { tail += 1 }
+    while tail > 0 && (!a.text.is_char_boundary(a.text.len() - tail) || !b.text.is_char_boundary(b.text.len() - tail)) { tail -= 1 }
+    let (ea, eb) = (a.text.len() - tail, b.text.len() - tail)
+    let (gone, come): (Vec<(u64, u64)>, Vec<(u64, u64)>) = ([(head, ea)], [(head, eb)])
+    let (x, y) = (words_of(a.text, head, ea), words_of(b.text, head, eb))
+    if x.len() > 0 && y.len() > 0 && x.len() * y.len() <= WORDS_MAX {
+        let (p, q) = unshared(a.text, x, b.text, y)
+        gone = joined(a.text, p)
+        come = joined(b.text, q)
+    }
+    let changed: u64 = 0
+    if a.text.len() <= b.text.len() { for r in gone { changed += r.1 - r.0 } } else { for r in come { changed += r.1 - r.0 } }
+    if (n - std.num.min(changed, n)) * 3 < n { return }
+    gone.retain { r => r.0 < r.1 }
+    come.retain { r => r.0 < r.1 }
+    a.marks = move gone
+    b.marks = move come
+}
+
+pub fn mark_edits(mut lines: Vec<Line>) {
+    let i: u64 = 0
+    while i < lines.len() {
+        if !(lines[i].kind is .Delete) { i += 1; continue }
+        let del = i
+        while i < lines.len() && lines[i].kind is .Delete { i += 1 }
+        let add = i
+        while i < lines.len() && lines[i].kind is .Add { i += 1 }
+        if add - del != i - add { continue }
+        for k in 0..add - del {
+            let a = std.mem.replace(mut lines[del + k], Line { kind: .Meta })
+            mark_pair(mut a, mut lines[add + k])
+            lines[del + k] = move a
+        }
+    }
+}
+
+/// The first line number in `s` after `mark`.
+priv fn number_after(s: str, mark: str) -> Option<u64> {
+    let i = (s.find(mark) ?? return .None) + mark.len()
+    let from = i
+    let n: u64 = 0
+    while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' && i - from < 10 {
+        n = n * 10 + (s.byte(i) - '0').to_u64()
+        i += 1
+    }
+    if i == from { .None } else { .Some(n) }
+}
+
+/// Where a `@@ -10,4 +10,5 @@` header starts in the old and new file.
+priv fn hunk_starts(s: str) -> Option<(u64, u64)> {
+    let old = number_after(s, "@@ -") ?? return .None
+    let new = number_after(s, " +") ?? return .None
+    .Some((old, new))
+}
+
+/// A path from a `---` or `+++` line, without its `a/` or `b/`. Git quotes unusual paths, with
+/// bytes in octal.
+priv fn diff_path(s: str) -> str { without_side(diff_name(s)) }
+
+/// The same for a path that has no `a/` or `b/`.
+priv fn diff_name(s: str) -> str {
+    let raw = s.trim()
+    if !raw.starts_with("\"") { return raw }
+    let out: Vec<u8> = []
+    let i: u64 = 1
+    while i + 1 < raw.len() {
+        let c = raw.byte(i)
+        i += 1
+        if c != '\\' { out.push(c); continue }
+        let e = raw.byte(i)
+        i += 1
+        if e >= '0' && e <= '7' && i + 1 < raw.len() {
+            let n = (e - '0').to_u64() * 64 + (raw.byte(i) - '0').to_u64() * 8 + (raw.byte(i + 1) - '0').to_u64()
+            out.push((n % 256).to_u8())
+            i += 2
+        } else {
+            out.push(match e { 'n' => 10, 't' => 9, 'r' => 13, _ => e })
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A path without the `a/` or `b/` in front.
+priv fn without_side(path: str) -> str { if path.starts_with("a/") || path.starts_with("b/") { path[2..].clone() } else { path.clone() } }
+
+/// A line's text as it's shown.
+priv fn shown_text(s: str) -> str {
+    let end = if s.len() > LONGEST { s.floor_char_boundary(LONGEST) } else { s.len() }
+    let t = expand_tabs(s[0..end].clone())
+    if end < s.len() { t.push(" …") }
+    t
+}
+
+/// Adds a file's hunks, which start at the first `@@`.
+priv fn read_hunks(patch: str, mut f: File) {
+    let lang = if patch.len() > PLAIN { "" } else { lang_of(f.path) }
+    let (old, new): (u64, u64) = (0, 0)
+    // The two sides are different texts, so each has its own lexer state.
+    let lex_old = syntax.start(lang)
+    let lex_new = syntax.start(lang)
+    let out: Vec<Line> = []
+    let at: u64 = 0
+    while at < patch.len() {
+        let end = patch.find_from("\n", at) ?? patch.len()
+        let sign: u8 = if end > at { patch.byte(at) } else { ' ' }
+        let from = std.num.min(at + 1, end)
+        if sign == '@' {
+            if hunk_starts(patch[at..end]) is .Some(h) { old = h.0; new = h.1; lex_old.reset(); lex_new.reset() }
+            out.push(Line { kind: .Hunk, text: shown_text(patch[at..end].clone()) })
+        } else if sign == '\\' {
+            out.push(Line { kind: .Meta, text: "No newline at end of file" })
+        } else {
+            let text = shown_text(patch[from..end].clone())
+            let spans: Vec<syntax.Span> = []
+            if sign == '-' {
+                syntax.lex_line(mut lex_old, text, mut spans)
+                out.push(Line { kind: .Delete, old, text: move text, spans: move spans })
+                old += 1
+                f.dels += 1
+            } else if sign == '+' {
+                syntax.lex_line(mut lex_new, text, mut spans)
+                out.push(Line { kind: .Add, new, text: move text, spans: move spans })
+                new += 1
+                f.adds += 1
+            } else {
+                syntax.lex_line(mut lex_old, text, mut spans)
+                spans.clear()
+                syntax.lex_line(mut lex_new, text, mut spans)
+                out.push(Line { kind: .Context, old, new, text: move text, spans: move spans })
+                old += 1
+                new += 1
+            }
+        }
+        at = end + 1
+    }
+    mark_edits(mut out)
+    f.lines = move out
+}
+
+/// The path in `diff --git a/x b/x`, for a file with nothing else that names it. Both halves are the same.
+priv fn header_path(l: str) -> str {
+    let both = l["diff --git ".len()..]
+    if both.len() < 3 { return "" }
+    diff_path(both[(both.len() + 1) / 2..].clone())
+}
+
+/// Every file in the output of `jj diff --git`.
+pub fn read_diff(diff: str) -> Vec<File> {
+    let out: Vec<File> = []
+    let at: u64 = 0
+    while at < diff.len() {
+        // Every line inside a hunk starts with a sign, so this can only be a file's header.
+        let next = diff.find_from("\ndiff --git ", at) ?? diff.len()
+        let f = File {}
+        let i = at
+        while i < next {
+            let end = std.num.min(diff.find_from("\n", i) ?? next, next)
+            let l = diff[i..end].clone()
+            if l.starts_with("@@") { read_hunks(diff[i..next].clone(), mut f); break }
+            if l.starts_with("diff --git ") { f.path = header_path(l) }
+            if l.starts_with("new file mode") { f.fate = .Added; f.note = "Empty file" }
+            if l.starts_with("deleted file mode") { f.fate = .Deleted; f.note = "Empty file" }
+            if l.starts_with("old mode") { f.note = "Only the file's mode changed" }
+            if l.starts_with("rename from ") { f.fate = .Renamed; f.note = "Renamed without changes"; f.was = diff_name(l[12..].clone()) }
+            if l.starts_with("copy from ") { f.fate = .Copied; f.note = "Copied without changes"; f.was = diff_name(l[10..].clone()) }
+            if l.starts_with("rename to ") { f.path = diff_name(l[10..].clone()) }
+            if l.starts_with("copy to ") { f.path = diff_name(l[8..].clone()) }
+            // A deleted file's new path is /dev/null, so it keeps the old one.
+            if l.starts_with("+++ ") && l != "+++ /dev/null" { f.path = diff_path(l[4..].clone()) }
+            if l.starts_with("Binary files ") { f.note = "Binary file" }
+            i = end + 1
+        }
+        out.push(move f)
+        at = next + 1
+    }
+    out
+}
+
+/// Columns a character takes: two for East Asian wide characters and emoji.
+pub fn char_cols(c: u32) -> u64 {
+    if c < 0x1100 { return 1 }
+    if c <= 0x115F || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF)
+        || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0x1F300 && c <= 0x1FAFF)
+        || (c >= 0x20000 && c <= 0x3FFFD) { 2 } else { 1 }
+}
+
+/// Byte ranges that each fit in `cols` columns. An empty line is one empty range.
+pub fn wrap_cols(text: str, from: u64, to: u64, cols: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start = from
+    let at = from
+    let used: u64 = 0
+    while at < to {
+        let d = std.text.decode_char(text, at)
+        let w = char_cols(d.c)
+        if used + w > cols && at > start {
+            out.push((start, at))
+            start = at
+            used = 0
+        }
+        used += w
+        at += d.len
+    }
+    out.push((start, to))
+    out
+}

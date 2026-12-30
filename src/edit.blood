@@ -1,0 +1,226 @@
+/// A multi-line text box's state: text, caret, selection and undo. Offsets are bytes on
+/// character boundaries. Drawing (`editor.blood`) wraps it to a fixed number of columns.
+namespace ukemi
+
+priv struct Snap { text: str, caret: u64 }
+
+pub struct Edit {
+    pub text: str = ""
+    pub caret: u64 = 0
+    pub anchor: u64 = 0
+    /// Text being composed by an input method, shown at the caret but not yet typed.
+    pub composing: str = ""
+    priv undo: Vec<Snap> = []
+    priv redo: Vec<Snap> = []
+    priv typing: bool = false
+}
+
+@derive(Eq, Show)
+pub enum EditOp {
+    Insert(str)
+    Compose(str)
+    Backspace
+    BackspaceWord
+    Delete
+    Left { extend: bool }
+    Right { extend: bool }
+    WordLeft { extend: bool }
+    WordRight { extend: bool }
+    Up { extend: bool }
+    Down { extend: bool }
+    LineStart { extend: bool }
+    LineEnd { extend: bool }
+    Place { row: u64, col: u64, extend: bool }
+    SelectAll
+    Undo
+    Redo
+}
+
+pub fn Edit.of(text: str) -> Edit { Edit { text: text.clone(), caret: text.len(), anchor: text.len() } }
+
+pub fn Edit.is_blank(e: Edit) -> bool { e.text.trim().is_empty() }
+
+pub fn Edit.range(e: Edit) -> (u64, u64) {
+    if e.caret < e.anchor { (e.caret, e.anchor) } else { (e.anchor, e.caret) }
+}
+
+pub fn Edit.selected(e: Edit) -> str {
+    let (lo, hi) = e.range()
+    e.text[lo..hi].clone()
+}
+
+priv fn prev_at(s: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let i = at - 1
+    while i > 0 && !s.is_char_boundary(i) { i -= 1 }
+    i
+}
+
+priv fn next_at(s: str, at: u64) -> u64 {
+    if at >= s.len() { return s.len() }
+    at + std.text.decode_char(s, at).len
+}
+
+priv fn is_gap(c: u8) -> bool { c == ' ' || c == '\n' }
+
+priv fn word_left(s: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && is_gap(s.byte(i - 1)) { i -= 1 }
+    while i > 0 && !is_gap(s.byte(i - 1)) { i -= 1 }
+    i
+}
+
+priv fn word_right(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && is_gap(s.byte(i)) { i += 1 }
+    while i < s.len() && !is_gap(s.byte(i)) { i += 1 }
+    i
+}
+
+/// The byte ranges of the rows the text wraps to, without their line breaks.
+pub fn Edit.rows(e: Edit, cols: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    loop {
+        let end = e.text.find_from("\n", at) ?? e.text.len()
+        out.append_move(wrap_cols(e.text, at, end, cols))
+        if end >= e.text.len() { break }
+        at = end + 1
+    }
+    out
+}
+
+/// The row and column a byte offset is drawn at.
+pub fn Edit.locate(e: Edit, rows: Vec<(u64, u64)>, at: u64) -> (u64, u64) {
+    let row: u64 = 0
+    for i in 0..rows.len() { if rows[i].0 <= at { row = i } }
+    let col: u64 = 0
+    let i = rows[row].0
+    while i < at && i < rows[row].1 {
+        let d = std.text.decode_char(e.text, i)
+        col += char_cols(d.c)
+        i += d.len
+    }
+    (row, col)
+}
+
+priv fn Edit.offset_at(e: Edit, rows: Vec<(u64, u64)>, row: u64, col: u64) -> u64 {
+    let r = std.num.min(row, rows.len() - 1)
+    let at = rows[r].0
+    let used: u64 = 0
+    while at < rows[r].1 {
+        let d = std.text.decode_char(e.text, at)
+        used += char_cols(d.c)
+        if used > col { break }
+        at += d.len
+    }
+    at
+}
+
+priv fn Edit.go(mut e: Edit, at: u64, extend: bool) {
+    e.caret = at
+    if !extend { e.anchor = at }
+    e.typing = false
+}
+
+priv const UNDO_MAX: u64 = 200
+
+/// Replaces `lo..hi`. A run of typing is one undo step.
+priv fn Edit.splice(mut e: Edit, lo: u64, hi: u64, with: str, typing: bool) {
+    if !(typing && e.typing) {
+        if e.undo.len() >= UNDO_MAX { let _ = e.undo.remove(0) ?? Snap { text: "", caret: 0 } }
+        e.undo.push(Snap { text: e.text.clone(), caret: e.caret })
+    }
+    e.redo.clear()
+    let next: str = e.text[0..lo].clone()
+    next.push(with)
+    next.push(e.text[hi..])
+    e.text = move next
+    e.caret = lo + with.len()
+    e.anchor = e.caret
+    e.typing = typing
+}
+
+/// Line breaks as `\n`, and no control characters besides tabs, which are drawn as two spaces.
+priv fn clean(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if c == '\t' || c == '\n' || (c >= 32 && c != 127) { out.push_char(c) }
+    }
+    out
+}
+
+pub fn Edit.apply(mut e: Edit, op: EditOp, cols: u64) {
+    let (lo, hi) = e.range()
+    if !(op is .Compose(_)) { e.composing = "" }
+    match op {
+        .Insert(s) => {
+            let t = clean(s)
+            let one = t.len() <= 4 && t != "\n" && lo == hi
+            if !t.is_empty() { e.splice(lo, hi, t, one) }
+        }
+        .Compose(s) => e.composing = s.clone()
+        .Backspace => {
+            let from = if lo < hi { lo } else { prev_at(e.text, lo) }
+            if from < hi { e.splice(from, hi, "", false) }
+        }
+        .BackspaceWord => {
+            let from = if lo < hi { lo } else { word_left(e.text, lo) }
+            if from < hi { e.splice(from, hi, "", false) }
+        }
+        .Delete => {
+            let to = if lo < hi { hi } else { next_at(e.text, hi) }
+            if lo < to { e.splice(lo, to, "", false) }
+        }
+        .Left { extend } => {
+            let to = if lo < hi && !extend { lo } else { prev_at(e.text, e.caret) }
+            e.go(to, extend)
+        }
+        .Right { extend } => {
+            let to = if lo < hi && !extend { hi } else { next_at(e.text, e.caret) }
+            e.go(to, extend)
+        }
+        .WordLeft { extend } => { let to = word_left(e.text, e.caret); e.go(to, extend) }
+        .WordRight { extend } => { let to = word_right(e.text, e.caret); e.go(to, extend) }
+        .Up { extend } => {
+            let rows = e.rows(cols)
+            let (r, c) = e.locate(rows, e.caret)
+            let to = if r == 0 { 0 } else { e.offset_at(rows, r - 1, c) }
+            e.go(to, extend)
+        }
+        .Down { extend } => {
+            let rows = e.rows(cols)
+            let (r, c) = e.locate(rows, e.caret)
+            let to = if r + 1 >= rows.len() { e.text.len() } else { e.offset_at(rows, r + 1, c) }
+            e.go(to, extend)
+        }
+        .LineStart { extend } => {
+            let rows = e.rows(cols)
+            let (r, _) = e.locate(rows, e.caret)
+            e.go(rows[r].0, extend)
+        }
+        .LineEnd { extend } => {
+            let rows = e.rows(cols)
+            let (r, _) = e.locate(rows, e.caret)
+            e.go(rows[r].1, extend)
+        }
+        .Place { row, col, extend } => {
+            let rows = e.rows(cols)
+            let to = e.offset_at(rows, row, col)
+            e.go(to, extend)
+        }
+        .SelectAll => { e.anchor = 0; e.caret = e.text.len(); e.typing = false }
+        .Undo => {
+            let s = e.undo.pop() ?? return
+            e.redo.push(Snap { text: e.text.clone(), caret: e.caret })
+            e.text = s.text.clone()
+            e.go(s.caret, false)
+        }
+        .Redo => {
+            let s = e.redo.pop() ?? return
+            e.undo.push(Snap { text: e.text.clone(), caret: e.caret })
+            e.text = s.text.clone()
+            e.go(s.caret, false)
+        }
+    }
+}

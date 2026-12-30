@@ -1,0 +1,175 @@
+/// Sizes, colors and the small pieces every view shares.
+namespace ukemi
+
+/// The strip with the window's own buttons. It drags the window.
+pub const TOP_H: f32 = 52.0
+/// The revset field and the space around it.
+pub const FILTER_H: f32 = 46.0
+/// A change in the graph.
+pub const ROW_H: f32 = 46.0
+/// The last operation, undo, fetch and push.
+pub const BAR_H: f32 = 40.0
+/// The buttons for what's picked.
+pub const ACTS_H: f32 = 36.0
+/// The box you write a description in.
+pub const BOX_LINES: u64 = 9
+pub const BOX_LINE: f32 = 18.0
+pub const BOX_PAD: f32 = 10.0
+pub const LANE_W: f32 = 16.0
+/// Lanes past this one aren't drawn, so that the text keeps its room.
+pub const LANES: u64 = 14
+pub const SUM_H: f32 = 34.0
+pub const FILE_H: f32 = 26.0
+pub const GAP_H: f32 = 14.0
+pub const HEAD_H: f32 = 34.0
+pub const NOTE_H: f32 = 40.0
+pub const CODE_H: f32 = 19.0
+pub const NUM_W: f32 = 46.0
+pub const SIGN_W: f32 = 22.0
+pub const BODY_LINE: f32 = 18.0
+const BODY_LINES: u64 = 7
+/// The strip you drag to resize the two sides.
+pub const EDGE_W: f32 = 9.0
+/// Advance of the 12 point monospaced font, rounded up. Drawing measures the real one.
+pub const MONO_W: f32 = 7.3
+
+pub const BG: u32 = 0x14161A
+pub const SIDE: u32 = 0x0E1013
+pub const RAISED: u32 = 0x22262D
+pub const HOVER: u32 = 0x1A1D22
+pub const PICKED: u32 = 0x23344A
+pub const LINE: u32 = 0x262A31
+pub const TEXT: u32 = 0xE6E9EE
+pub const MUTED: u32 = 0x9AA3AF
+pub const FAINT: u32 = 0x6C7683
+pub const ACCENT: u32 = 0x5AA9E6
+pub const GREEN: u32 = 0x4CC38A
+pub const RED: u32 = 0xF2707A
+pub const AMBER: u32 = 0xE2A93B
+pub const VIOLET: u32 = 0xB08CFA
+pub const ADDED: u32 = 0x12291F
+pub const GONE: u32 = 0x34181D
+priv const LANE_INKS: [u32; 7] = [0x5AA9E6, 0xE2A93B, 0x4CC38A, 0xB08CFA, 0xEE7FA8, 0x45C4C0, 0xE58A5B]
+
+pub fn lane_ink(n: u64) -> u32 { LANE_INKS[n % 7] }
+pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+pub fn State.split_fit(s: State, x: f32) -> f32 { std.num.clamp<f32>(x, 340.0, std.num.max<f32>(s.w - 460.0, 340.0)) }
+/// The revset's error takes room from the graph.
+pub fn State.error_h(s: State) -> f32 {
+    let said = s.said()
+    if said.is_empty() { 0.0 } else { 16.0 + 16.0 * said.lines().len().to_f32() }
+}
+/// What to know about the graph as it's shown, if anything.
+pub fn State.said(s: State) -> str {
+    if !s.log_error.is_empty() { return s.log_error.clone() }
+    if s.log.stale { return "The working copy is stale, so your latest edits aren't here.\nRun: jj workspace update-stale" }
+    if s.log.changes.len() >= MOST { return "Only the first $MOST changes are listed" }
+    ""
+}
+pub fn State.list_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - FILTER_H - s.error_h() - s.foot_h(), 40.0) }
+pub fn State.diff_w(s: State) -> f32 { std.num.max<f32>(s.w - s.split - EDGE_W, 300.0) }
+/// Columns of code that fit between the line numbers and the scroll thumb.
+pub fn State.code_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - NUM_W * 2.0 - SIGN_W - THUMB_W - 12.0) / MONO_W).to_u64(), 20) }
+pub fn State.body_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - 44.0) / MONO_W).to_u64(), 20) }
+
+/// The description below its first line, wrapped.
+pub fn State.body_lines(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(c) = s.picked() else { return out }
+    let body = c.body()
+    if body.is_empty() { return out }
+    for l in body.lines() { let t = expand_tabs(l); for r in wrap_cols(t, 0, t.len(), s.body_cols()) { out.push(t[r.0..r.1].clone()) } }
+    out
+}
+pub fn State.body_h(s: State) -> f32 {
+    let n = s.body_lines().len()
+    if n == 0 { 0.0 } else { std.num.min(n, BODY_LINES).to_f32() * BODY_LINE + 10.0 }
+}
+/// Everything about the change above its diff.
+pub fn State.about_h(s: State) -> f32 {
+    let acts = if s.dropped is .Some(_) { 0.0 } else { ACTS_H }
+    if s.draft() is .Some(_) { return 42.0 + BOX_LINES.to_f32() * BOX_LINE + BOX_PAD * 2.0 + acts }
+    64.0 + s.body_h() + acts
+}
+pub fn State.diff_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - s.about_h() - s.foot_h(), 40.0) }
+
+/// What the strip above the bottom bar says.
+pub fn State.strip_lines(s: State) -> Vec<str> {
+    match s.asks {
+        .Some(.Trouble(why)) => why.lines()
+        .Some(.UndoEdits(_)) => ["The last thing jj recorded is edits to your files. Undoing that puts those files back as they were on disk.", "Redo brings the edits back."]
+        .Some(.Push { lines, .. }) => lines.clone()
+        .None => []
+    }
+}
+pub fn State.strip_h(s: State) -> f32 {
+    if s.dropped is .Some(_) { return 76.0 }
+    if s.asks is .None { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0, 48.0) }
+}
+/// Everything below the two sides.
+pub fn State.foot_h(s: State) -> f32 { BAR_H + s.strip_h() }
+
+/// Columns of text in the description's box.
+pub fn State.box_cols(s: State) -> u64 { std.num.max<u64>(((s.diff_w() - 36.0 - BOX_PAD * 2.0 - 4.0) / MONO_W).to_u64(), 20) }
+pub fn box_id() -> ui.Id { ui.key("root").child("page").child("sides").child("change").child("about").child("box") }
+
+pub fn field_id() -> ui.Id { ui.key("root").child("page").child("sides").child("log").child("filter").child("revset") }
+
+/// Text that hugs its content.
+pub fn say(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {
+    v.text(key, text, v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) }))
+}
+
+/// Text cut with an ellipsis to fit `width` points, for one-line rows.
+pub fn clipped(mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, face: u8, color: u32) {
+    let font = ui.Font.sized(size, face)
+    // No font has 400 characters in this little room.
+    let whole = if text.len() > 400 { text[0..text.floor_char_boundary(400)].clone() } else { text.clone() }
+    if v.measure_text(whole, font) <= width { say(mut v, key, whole, size, face, color); return }
+    let lo: u64 = 0
+    let hi = whole.len()
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        let cut = whole.floor_char_boundary(mid)
+        if v.measure_text("${whole[0..cut]}…", font) <= width { lo = mid } else { hi = mid - 1 }
+    }
+    let cut = whole.floor_char_boundary(lo)
+    say(mut v, key, "${whole[0..cut]}…", size, face, color)
+}
+
+pub fn chip(mut v: ui.View<Msg>, key: str, text: str, color: u32) {
+    let st = v.style(ui.Style { bg: .Some(rgb(color).with_alpha(0.16)), pad: ui.Insets.xy(6.0, 1.0), radius: 5.0 })
+    v.row(key, ui.Box { w: .Hug, style: st }) { mut v => say(mut v, "t", text, 11.0, ui.FACE_MEDIUM, color) }
+}
+
+pub fn push(mut v: ui.View<Msg>, key: str, label: str, strong: bool, move msg: Msg) {
+    let base = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(12.0, 6.0), radius: 7.0 }
+    let st = if strong { ui.Style { bg: .Some(rgb(0x2F7DBD)), hover_bg: .Some(rgb(0x3A8DD0)), pressed_bg: .Some(rgb(0x276A9F)), color: .Some(rgb(0xFFFFFF)), ..base } } else { ui.Style { bg: .Some(rgb(RAISED)), hover_bg: .Some(rgb(0x2B3038)), pressed_bg: .Some(rgb(0x343A44)), color: .Some(rgb(TEXT)), ..base } }
+    v.button_styled(key, label, v.style(st), move msg)
+}
+
+pub const THUMB_W: f32 = 9.0
+
+/// Where a list is scrolled to, in a column beside it. It only shows: the wheel does the scrolling.
+pub fn thumb(mut v: ui.View<Msg>, l: ui.VList, total: f32, h: f32) {
+    let tall = std.num.max<f32>(h * h / std.num.max<f32>(total, 1.0), 28.0)
+    let top = if total <= h { 0.0 } else { ui.engine.points(l.offset()) / (total - h) * (h - tall) }
+    v.row("thumb", ui.Box { w: .Fixed(THUMB_W), h: .Fill, pad: ui.Insets { top, left: 2.0 } }) { mut v =>
+        if total > h { v.rect("t", ui.Box { w: .Fixed(5.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(rgb(0xFFFFFF).with_alpha(0.16)), corners: .Capsule }) }) }
+    }
+}
+
+pub fn plural(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+/// How long ago `at` was, in seconds since 1970.
+pub fn ago(now: i64, at: str) -> str {
+    let t = std.num.parse_i64(at) ?? return ""
+    let s = now - t
+    if s < 60 { return "just now" }
+    if s < 3600 { return "${s / 60}m ago" }
+    if s < 86_400 { return "${s / 3600}h ago" }
+    if s < 86_400 * 60 { return "${s / 86_400}d ago" }
+    if s < 86_400 * 700 { return "${s / (86_400 * 30)}mo ago" }
+    "${s / (86_400 * 365)}y ago"
+}

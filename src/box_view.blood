@@ -1,0 +1,103 @@
+/// Draws an `Edit` as a text box and turns its input into messages.
+namespace ukemi
+
+/// What a key does in the box, or `.None` to leave it to the window's shortcuts.
+priv fn box_key(key: ui.KeyIn, m: ui.Mods) -> Option<Msg> {
+    let extend = m.shift
+    match key {
+        .Enter => if m.cmd { .Some(.SaveText) } else { .Some(.Write(.Insert("\n"))) }
+        .Escape => .Some(.DropText)
+        .Space => .Some(.Write(.Insert(" ")))
+        .Backspace => .Some(.Write(if m.opt || m.cmd { .BackspaceWord } else { .Backspace }))
+        .Delete => .Some(.Write(.Delete))
+        .Left => .Some(.Write(if m.cmd { .LineStart { extend } } else if m.opt { .WordLeft { extend } } else { .Left { extend } }))
+        .Right => .Some(.Write(if m.cmd { .LineEnd { extend } } else if m.opt { .WordRight { extend } } else { .Right { extend } }))
+        .Up => .Some(.Write(.Up { extend }))
+        .Down => .Some(.Write(.Down { extend }))
+        .Home => .Some(.Write(.LineStart { extend }))
+        .End => .Some(.Write(.LineEnd { extend }))
+        .Char { ch } => {
+            if !m.cmd { return .None }
+            if ch == 'z' { return .Some(.Write(if m.shift { .Redo } else { .Undo })) }
+            if m.shift { return .None }
+            if ch == 'a' { return .Some(.Write(.SelectAll)) }
+            if ch == 'v' { return .Some(.Paste) }
+            if ch == 'c' { return .Some(.Copy { cut: false }) }
+            if ch == 'x' { return .Some(.Copy { cut: true }) }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn text_box(s: State, e: Edit, mut v: ui.View<Msg>) {
+    let cols = s.box_cols()
+    let cw = v.measure_text("0000000000", ui.Font.sized(12.0, ui.FACE_MONO)) / 10.0
+    let rows = e.rows(cols)
+    let (crow, ccol) = e.locate(rows, e.caret)
+    // The caret's row is always in sight.
+    let first = if crow >= BOX_LINES { crow + 1 - BOX_LINES } else { 0 }
+    let (lo, hi) = e.range()
+    let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(TEXT)), skip_text_measure: true })
+    let faint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(FAINT)) })
+    let caret = v.style(ui.Style { bg: .Some(rgb(ACCENT)) })
+    let sel = v.style(ui.Style { bg: .Some(rgb(ACCENT).with_alpha(0.35)) })
+    let frame = v.style(ui.Style { bg: .Some(rgb(SIDE)), border_w: 1.0, border: .Some(rgb(if s.typing { ACCENT } else { LINE })), radius: 7.0, pad: ui.Insets.all(BOX_PAD), clip_children: true })
+    v.col("box", ui.Box { h: .Fixed(BOX_LINES.to_f32() * BOX_LINE + BOX_PAD * 2.0), style: frame }) { mut v =>
+        for r in first..std.num.min(rows.len(), first + BOX_LINES) {
+            let (from, to) = rows[r]
+            v.stack_ix(r, ui.Box { h: .Fixed(BOX_LINE) }) { mut v =>
+                let a = std.num.max(lo, from)
+                let b = std.num.min(hi, to)
+                if lo < hi && a <= b {
+                    let x0 = e.locate(rows, a).1.to_f32() * cw
+                    let x1 = if b > a { x0 + width_of(e.text[a..b]).to_f32() * cw } else { x0 + 4.0 }
+                    v.row("sel", ui.Box { h: .Fill, pad: ui.Insets { left: x0 } }) { mut v => v.rect("on", ui.Box { w: .Fixed(std.num.max<f32>(x1 - x0, 4.0)), h: .Fill, style: sel }) }
+                }
+                if from < to { v.text_box("t", shown_tabs(e.text[from..to]), .Fill, .Fixed(BOX_LINE), mono) }
+                if e.text.is_empty() && e.composing.is_empty() { v.text_box("hint", "What does this change do?", .Fill, .Fixed(BOX_LINE), faint) }
+                if r == crow && s.typing {
+                    v.row("caret", ui.Box { h: .Fill, pad: ui.Insets { left: ccol.to_f32() * cw } }) { mut v =>
+                        if !e.composing.is_empty() { v.text("ime", e.composing, faint) }
+                        v.rect("at", ui.Box { w: .Fixed(2.0), h: .Fixed(16.0), style: caret })
+                    }
+                }
+            }
+        }
+    }
+    v.on_input { move ev =>
+        let row = first + (std.num.max<f32>(ev.y - BOX_PAD, 0.0) / BOX_LINE).to_u64()
+        let col = (std.num.max<f32>(ev.x - BOX_PAD, 0.0) / cw + 0.5).to_u64()
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(.Write(.Place { row, col, extend: ev.mods.shift }))
+            .Text { text } => .Send(.Write(.Insert(text.clone())))
+            .Composing { text, .. } => .Send(.Write(.Compose(text.clone())))
+            .Key { key: k, .. } => match box_key(k, ev.mods) { .Some(m) => .Send(m), .None => .Pass }
+            .Focus => .Send(.BoxFocus(true))
+            .Blur => .Send(.BoxFocus(false))
+            _ => .Pass
+        }
+    }
+    v.describe(0, e.text)
+    v.describe_click_label("Description")
+}
+
+priv fn width_of(t: str) -> u64 { let n: u64 = 0; for c in t.chars() { n += char_cols(c) }; n }
+
+/// Where the caret is in the window, while the box has the keyboard. macOS puts what it offers for
+/// accents, emoji and other languages next to it, and sends such text only when it knows this place.
+pub fn State.caret(s: State) -> Option<(f32, f32)> {
+    let .Some(d) = s.draft() else { return .None }
+    if !s.typing { return .None }
+    let rows = d.text.rows(s.box_cols())
+    let (row, col) = d.text.locate(rows, d.text.caret)
+    let shown = std.num.min(row, BOX_LINES - 1)
+    .Some((s.split + EDGE_W + 18.0 + BOX_PAD + col.to_f32() * MONO_W, TOP_H + 4.0 + ACTS_H + 4.0 + BOX_PAD + shown.to_f32() * BOX_LINE))
+}
+
+/// A tab takes two columns here.
+priv fn shown_tabs(s: str) -> str from {} {
+    let out: str = ""
+    for c in s.chars() { if c == '\t' { out.push("  ") } else { out.push_char(c) } }
+    out
+}

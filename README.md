@@ -1,0 +1,67 @@
+# Ukemi
+
+A native macOS app for [Jujutsu](https://github.com/jj-vcs/jj) (`jj`), written in
+[Blood](https://github.com/anomalyco/blood). *Ukemi* is the art of falling safely.
+
+Open a repository, see its graph and read the diff of a change. Describe changes, make new ones, abandon them,
+fetch and push. Drag a change onto another one to rebase or squash it: Ukemi shows what the repository would
+look like, conflicts included, and nothing happens until you apply it. Everything but a push can be undone.
+
+It runs the `jj` you installed (0.48 or newer), so your config, aliases and signing apply. Listing the
+graph records what changed in your files first, as any `jj` command in a terminal does.
+
+## Run it
+
+You need [mise](https://mise.jdx.dev), which installs Blood, and `jj`.
+
+```sh
+mise install
+mise run app:dev ~/code/thing   # a development build, on that repository
+mise run package                # build/Ukemi.app
+```
+
+An app opened from Finder doesn't have your shell's `PATH`. Ukemi looks for `jj` in the usual places and then
+asks your login shell. `UKEMI_JJ` overrides that.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| `⌘O` | Open a repository |
+| `⌘R` | Refresh. Coming back to the window does too. |
+| `↓` / `↑`, `J` / `K` | Next or previous change |
+| `@` | Go to the working copy |
+| `D` | Describe the change. `⌘Return` saves, `Esc` drops what you wrote. |
+| `N` | New change on top |
+| `E` | Edit the change: it becomes the working copy |
+| `⌘⌫` | Abandon the change |
+| `⌘Z` / `⇧⌘Z` | Undo or redo the last operation |
+| `⇧⌘F` / `⇧⌘P` | Fetch, or see what a push would send |
+| `Return` / `Esc` | Yes or no to a preview or a question |
+| `Space` / `⇧Space` | Page through the diff |
+| `/` | Type a revset. `Return` lists it, `Esc` puts the old one back, and an empty one is your own default. |
+
+## How it changes a repository
+
+- One command at a time runs, and a change is named by its change id, so a commit that was rewritten meanwhile is
+  never brought back.
+- A preview runs the real command with `--no-integrate-operation` and lists the result with `--at-operation`.
+  Applying it runs the command again. `jj op integrate` would add operations of its own, so that one undo isn't
+  enough, and can leave divergent changes when something else ran in between.
+- Applying, undoing and pushing first check that the last operation is still the one you were shown.
+- Undo is `jj undo`. When it would take back edits to your files, Ukemi asks first. It doesn't undo a push.
+
+## Work on it
+
+`mise run verify` checks, tests and lints. The tests in `src/jj_tests.blood` run the real `jj` in temporary
+repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `build/shots`.
+
+| File | Has |
+|---|---|
+| `src/jj.blood` | Every `jj` command, and reading what it answers |
+| `src/graph.blood` | Which lane each line of the graph runs in |
+| `src/patch.blood` | Reading a diff |
+| `src/edit.blood`, `src/box_view.blood` | The text box for descriptions |
+| `src/state.blood` | The state, and what each message does to it |
+| `src/*_view.blood`, `src/view.blood`, `src/look.blood` | Drawing |
+| `src/main.blood` | The window, the workers and the disk |

@@ -1,0 +1,97 @@
+/// Lays the history out in lanes. `jj` decides the order of the changes and which ancestors each one leads
+/// to; this only decides which lane every line runs in, one row at a time.
+namespace ukemi
+
+/// A line from one lane to another within half a row. A dashed one skips changes that aren't listed.
+@derive(Copy, Eq, Show) pub struct Edge { pub from: u64, pub to: u64, pub color: u64, pub dashed: bool }
+
+/// One row of the graph. `tops` run from its top to its middle, `bottoms` from its middle to its bottom.
+@derive(Eq, Show) pub struct Knot {
+    pub lane: u64
+    pub color: u64
+    pub tops: Vec<Edge>
+    pub bottoms: Vec<Edge>
+    /// Its history goes on, but nothing further down is listed.
+    pub cut: bool
+    /// Lanes that this row needs room for.
+    pub width: u64
+}
+
+/// What a change leads to: listed parents, and the nearest listed ancestors behind parents that aren't.
+pub struct Links { pub id: str, pub near: Vec<str>, pub far: Vec<str>, pub cut: bool }
+
+/// A lane that's taken: the row it's on its way to.
+@derive(Copy) priv struct Lane { to: u64, color: u64, dashed: bool }
+
+/// The first free lane, made if there's none.
+priv fn free_lane(mut lanes: Vec<Option<Lane>>) -> u64 {
+    for i in 0..lanes.len() { if lanes[i] is .None { return i } }
+    lanes.push(.None)
+    lanes.len() - 1
+}
+
+pub fn lay_graph(all: Vec<Links>) -> Vec<Knot> {
+    let rows: Map<str, u64> = Map.new()
+    for i in 0..all.len() { rows.insert(all[i].id.clone(), i) }
+    // Something past the end of a list that was cut short still has a lane, which runs off the bottom.
+    let past = all.len()
+    let out: Vec<Knot> = Vec.with_capacity(all.len())
+    let lanes: Vec<Option<Lane>> = []
+    let fresh: u64 = 0
+    for i in 0..all.len() {
+        let here: Option<u64> = .None
+        for k in 0..lanes.len() { if lanes[k] is .Some(l) { if l.to == i && here is .None { here = .Some(k) } } }
+        let at: u64 = 0
+        let color: u64 = fresh
+        if here is .Some(k) {
+            at = k
+            if lanes[k] is .Some(l) { color = l.color }
+        } else {
+            at = free_lane(mut lanes)
+            fresh += 1
+        }
+        let width = at + 1
+        let tops: Vec<Edge> = []
+        let bottoms: Vec<Edge> = []
+        for k in 0..lanes.len() {
+            let .Some(l) = lanes[k] else { continue }
+            width = std.num.max(width, k + 1)
+            if l.to == i {
+                tops.push(Edge { from: k, to: at, color: l.color, dashed: l.dashed })
+                lanes[k] = .None
+            } else {
+                tops.push(Edge { from: k, to: k, color: l.color, dashed: l.dashed })
+                bottoms.push(Edge { from: k, to: k, color: l.color, dashed: l.dashed })
+            }
+        }
+        let own = true
+        for n in 0..all[i].near.len() + all[i].far.len() {
+            let dashed = n >= all[i].near.len()
+            let id = if dashed { all[i].far[n - all[i].near.len()].clone() } else { all[i].near[n].clone() }
+            let to = rows.get_cloned(id) ?? { rows.insert(id.clone(), past); let p = past; past += 1; p }
+            if own {
+                // The first parent goes on in the change's own lane.
+                own = false
+                lanes[at] = .Some(Lane { to, color, dashed })
+                bottoms.push(Edge { from: at, to: at, color, dashed })
+                continue
+            }
+            let joined = false
+            for k in 0..lanes.len() {
+                let .Some(l) = lanes[k] else { continue }
+                if l.to != to || l.dashed != dashed || joined { continue }
+                bottoms.push(Edge { from: at, to: k, color: l.color, dashed })
+                joined = true
+            }
+            if joined { continue }
+            let k = free_lane(mut lanes)
+            lanes[k] = .Some(Lane { to, color: fresh, dashed })
+            bottoms.push(Edge { from: at, to: k, color: fresh, dashed })
+            width = std.num.max(width, k + 1)
+            fresh += 1
+        }
+        while lanes.len() > 0 && lanes[lanes.len() - 1] is .None { let _ = lanes.pop() ?? .None }
+        out.push(Knot { lane: at, color, tops: move tops, bottoms: move bottoms, cut: all[i].cut, width })
+    }
+    out
+}

@@ -1,0 +1,105 @@
+/// The whole window: the first page, or a repository.
+namespace ukemi
+
+/// Room for the window's close, minimize and zoom buttons.
+const LIGHTS_W: f32 = 88.0
+
+pub fn base_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' && i + 1 < path.len() { from = i + 1 } }
+    path[from..].clone()
+}
+
+priv fn top_bar(s: State, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { h: .Fixed(TOP_H), align: .Center, gap: 8.0, pad: ui.Insets { left: LIGHTS_W, right: 12.0 } }) { mut v =>
+        if s.root.is_empty() { return }
+        say(mut v, "name", base_name(s.root), 14.0, ui.FACE_SEMIBOLD, TEXT)
+        clipped(mut v, "path", s.root, std.num.max<f32>(s.w - 560.0, 60.0), 12.0, ui.FACE_REGULAR, FAINT)
+        v.space()
+        if s.doing == Doing.Listing || !s.diffing.is_empty() { say(mut v, "busy", "Working…", 12.0, ui.FACE_REGULAR, FAINT) }
+        push(mut v, "refresh", "Refresh", false, .Refresh)
+        push(mut v, "all", "Repositories", false, .Leave)
+    }
+}
+
+priv fn first_page(s: State, mut v: ui.View<Msg>) {
+    v.col("first", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(520.0), gap: 14.0 }) { mut v =>
+            say(mut v, "t", "Ukemi", 28.0, ui.FACE_SEMIBOLD, TEXT)
+            push(mut v, "open", if s.opening.is_empty() { "Open a repository…" } else { "Opening ${base_name(s.opening)}…" }, true, .Choose)
+            if !s.trouble.is_empty() {
+                let ls = s.trouble.lines()
+                v.col("bad", ui.Box { gap: 2.0 }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box {}) { mut v => clipped(mut v, "l", ls[i], 520.0, 12.5, ui.FACE_REGULAR, RED) } } }
+            }
+            if s.recent.is_empty() { return }
+            v.col("recent", ui.Box { gap: 2.0 }) { mut v =>
+                say(mut v, "h", "Recent", 12.0, ui.FACE_MEDIUM, FAINT)
+                for i in 0..s.recent.len() {
+                    let r = s.recent[i]
+                    v.row_ix(i, ui.Box { h: .Fixed(36.0), gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(rgb(BG)), hover_bg: .Some(rgb(RAISED)), radius: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+                        v.on_click(.Open(r.clone()))
+                        say(mut v, "n", base_name(r), 13.0, ui.FACE_MEDIUM, TEXT)
+                        clipped(mut v, "p", r, 300.0, 11.5, ui.FACE_REGULAR, FAINT)
+                        v.space()
+                        v.button_styled("x", "Remove", v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(rgb(FAINT)), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x343A44)), pad: ui.Insets.xy(8.0, 4.0), radius: 6.0 }), .Forget(r.clone()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The line between the two sides. Its strip is wider than what's drawn, so that it's easy to grab. It has a
+/// column of its own: with an overlay above both sides, clicks sent through accessibility missed what was below.
+priv fn edge(s: State, mut v: ui.View<Msg>) {
+    v.row("edge", ui.Box { w: .Fixed(EDGE_W), h: .Fill, justify: .Center }) { mut v =>
+        v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(if s.grabbed { ACCENT } else { LINE })) }) })
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { button: .Left, .. } => .Send(.Grab)
+                .Move if s.grabbed => .Send(.Split(ev.rect.x + ev.x - EDGE_W / 2.0))
+                .Up { .. } | .Cancel => .Send(.Drop)
+                _ => .Pass
+            }
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)), color: .Some(rgb(TEXT)) }) }) { mut v =>
+        v.key(.Char { ch: 'o' }, cmd, .Choose)
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            top_bar(s, mut v)
+            if s.root.is_empty() { first_page(s, mut v); return }
+            v.key(.Char { ch: 'r' }, cmd, .Refresh)
+            let up = ui.Mods { cmd: true, shift: true }
+            v.key(.Char { ch: 'f' }, up, .Fetch)
+            v.key(.Char { ch: 'p' }, up, .Push)
+            if !s.typing { letters(s, mut v) }
+            v.row("sides", ui.Box { h: .Fill }) { mut v => log_side(s, mut v); edge(s, mut v); change_side(s, mut v) }
+            foot(s, mut v)
+        }
+    }
+}
+
+/// The shortcuts that would get in the way of writing.
+priv fn letters(s: State, mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
+    v.key(.Escape, none, .No)
+    // Return answers a question only when there's one, so it can still press what has the keyboard.
+    if s.dropped is .Some(_) || s.asks is .Some(_) { v.key(.Enter, none, .Yes) }
+    v.key(.Char { ch: 'd' }, none, .Describe)
+    v.key(.Char { ch: 'n' }, none, .New)
+    v.key(.Char { ch: 'e' }, none, .EditHere)
+    v.key(.Backspace, ui.Mods { cmd: true }, .Abandon)
+    v.key(.Char { ch: '/' }, none, .FocusFilter)
+    v.key(.Char { ch: '@' }, none, .GoHere)
+    v.key(.Char { ch: '@' }, ui.Mods { shift: true }, .GoHere)
+    for k in [ui.KeyIn.Down, ui.KeyIn.Char { ch: 'j' }] { v.key(k, none, .Step { down: true }) }
+    for k in [ui.KeyIn.Up, ui.KeyIn.Char { ch: 'k' }] { v.key(k, none, .Step { down: false }) }
+    v.key(.Space, none, .Page { down: true })
+    v.key(.Space, ui.Mods { shift: true }, .Page { down: false })
+}

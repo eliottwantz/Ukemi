@@ -1,0 +1,125 @@
+/// The left side: the revset field and the graph.
+namespace ukemi
+
+/// The middle of a lane.
+priv fn lane_x(k: u64) -> f32 { 14.0 + std.num.min(k, LANES).to_f32() * LANE_W }
+
+priv fn edge_stroke(e: Edge) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: 1.75, ink: rgb(lane_ink(e.color)), dash_period: if e.dashed { 6.0 } else { 0.0 }, dash_duty: if e.dashed { 0.5 } else { 1.0 }, caps: if e.dashed { ui.CAP_DASH } else { 0 } } }
+
+/// Draws one row's part of the graph. Lines of neighboring rows meet at the rows' edges.
+priv fn paint_knot(mut c: ui.canvas.Ctx, k: Knot, ch: Change, back: ui.Color) {
+    let mid = ROW_H / 2.0
+    for e in k.tops { if e.from < LANES || e.to < LANES { curve(mut c, lane_x(e.from), 0.0, lane_x(e.to), mid, edge_stroke(e)) } }
+    for e in k.bottoms { if e.from < LANES || e.to < LANES { curve(mut c, lane_x(e.from), mid, lane_x(e.to), ROW_H, edge_stroke(e)) } }
+    let x = lane_x(k.lane)
+    let color = rgb(lane_ink(k.color))
+    if k.cut { c.line(ui.canvas.Pt.new(x, mid), ui.canvas.Pt.new(x, ROW_H - 4.0), ui.canvas.StrokeStyle { width: 1.75, ink: rgb(FAINT), dash_period: 4.0, dash_duty: 0.5, caps: ui.CAP_DASH }) }
+    let at = ui.canvas.Pt.new(x, mid)
+    if ch.torn { disc(mut c, at, 6.5, rgb(RED)); disc(mut c, at, 2.5, back) } else if ch.here { disc(mut c, at, 8.0, color); disc(mut c, at, 5.5, back); disc(mut c, at, 3.5, color) } else if ch.fixed { diamond(mut c, at, 6.0, color) } else {
+        disc(mut c, at, 5.5, color)
+        disc(mut c, at, 3.5, back)
+    }
+}
+
+priv fn curve(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
+    let (a, b) = (ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1))
+    if x0 == x1 { c.line(a, b, st); return }
+    let half = (y0 + y1) / 2.0
+    c.cubic_bezier(a, ui.canvas.Pt.new(x0, half), ui.canvas.Pt.new(x1, half), b, st)
+}
+
+/// A filled circle: an arc as wide as its radius.
+priv fn disc(mut c: ui.canvas.Ctx, at: ui.canvas.Pt, r: f32, ink: ui.Color) { c.arc(at, r / 2.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: r, ink }) }
+
+priv fn diamond(mut c: ui.canvas.Ctx, at: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    let (t, b) = (at.translate(0.0, -r), at.translate(0.0, r))
+    c.tri_solid(t, at.translate(r, 0.0), b, ink, 0)
+    c.tri_solid(t, b, at.translate(-r, 0.0), ink, 0)
+}
+
+/// A bookmark whose name ends in `*` has moved since the last push, and one in `??` has two places at once.
+priv fn mark_color(m: str) -> u32 { if m.ends_with("??") { RED } else if m.contains("@") { FAINT } else { VIOLET } }
+
+priv fn change_row(s: State, i: u64, mut v: ui.View<Msg>) {
+    let c = s.log.changes[i]
+    let k = s.log.knots[i]
+    let on = i == s.at
+    let over = s.over() == .Some(i)
+    let pulled = if s.pull is .Some(p) { p.far && p.row == i } else { false }
+    let back: u32 = if over { 0x2B4A6B } else if pulled { RAISED } else if on { PICKED } else { BG }
+    let st = v.style(ui.Style { bg: .Some(rgb(back)), hover_bg: if on || over || pulled { .None } else { .Some(rgb(HOVER)) }, clip_children: true })
+    v.row_ix(i, ui.Box { h: .Fixed(ROW_H), style: st }) { mut v =>
+        v.on_click(.Pick(i))
+        v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .Drag { row: i, x: ev.x, y: ev.y }, .End => .LetGo { row: i, done: true }, .Cancel => .LetGo { row: i, done: false } }) }
+        let wide = lane_x(std.num.min(k.width, LANES + 1) - 1) + 14.0
+        v.canvas_static("g", ui.Size { w: wide, h: ROW_H }) { mut x => paint_knot(mut x, k, c, rgb(back)) }
+        let room = s.split - wide - 24.0
+        v.col("t", ui.Box { h: .Fixed(ROW_H), justify: .Center, gap: 3.0 }) { mut v =>
+            v.row("a", ui.Box { h: .Fixed(18.0), gap: 6.0, align: .Center }) { mut v =>
+                let left = room
+                let names: Vec<(str, u32)> = []
+                if over { names.push(("Drop here", ACCENT)) }
+                if s.is_new(c.id) { names.push(("rewritten", ACCENT)) }
+                for n in c.spaces { if c.spaces.len() > 1 || !c.here { names.push(("$n@", GREEN)) } }
+                for m in c.marks { names.push((m.clone(), mark_color(m))) }
+                for t in c.tags { names.push((t.clone(), AMBER)) }
+                for n in 0..names.len() {
+                    // Names leave at least half of the row to the description.
+                    let w = v.measure_text(names[n].0, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + 18.0
+                    if left - w < room / 2.0 { let more = "+${names.len() - n}"; chip(mut v, "more", more, FAINT); left -= 34.0; break }
+                    chip(mut v, "n$n", names[n].0, names[n].1)
+                    left -= w
+                }
+                let title = c.title()
+                let color = if title.is_empty() || c.root { FAINT } else if c.fixed { MUTED } else { TEXT }
+                clipped(mut v, "d", if title.is_empty() { "(no description)" } else { title }, left, 13.0, if c.here { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color)
+            }
+            v.row("b", ui.Box { h: .Fixed(15.0), align: .Center }) { mut v =>
+                say(mut v, "i", c.head, 11.0, ui.FACE_MONO, if c.split { RED } else { VIOLET })
+                say(mut v, "r", c.rest, 11.0, ui.FACE_MONO, FAINT)
+                say(mut v, "gap", "  ", 11.0, ui.FACE_REGULAR, FAINT)
+                let bad: str = if c.torn && c.split { "conflict, divergent" } else if c.torn { "conflict" } else if c.split { "divergent" } else { "" }
+                if c.split { if c.offset is .Some(n) { bad.push(" /$n") } }
+                let bits: Vec<str> = []
+                if c.empty && !c.root { bits.push("empty") }
+                if !c.root { bits.push(c.author.clone()); bits.push(ago(s.now, c.at)) }
+                if !bad.is_empty() { say(mut v, "bad", "$bad  ·  ", 11.0, ui.FACE_MEDIUM, RED) }
+                clipped(mut v, "w", std.text.join(bits, "  ·  "), room - 66.0 - (if bad.is_empty() { 0.0 } else { v.measure_text("$bad  ·  ", ui.Font.sized(11.0, ui.FACE_MEDIUM)) }), 11.0, ui.FACE_REGULAR, FAINT)
+            }
+        }
+    }
+}
+
+priv fn filter_bar(s: State, mut v: ui.View<Msg>) {
+    v.row("filter", ui.Box { h: .Fixed(FILTER_H), align: .Center, pad: ui.Insets { left: 12.0, right: 12.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if s.field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.0, ui.FACE_MONO), pad: ui.Insets.xy(10.0, 0.0) })
+        // The label stands in the empty field, so it says what's listed without one.
+        let hint = if s.asked.is_empty() && !s.log.revset.is_empty() { s.log.revset.clone() } else { "Revset" }
+        v.text_field("revset", hint, s.field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .Type(move c) }
+        v.on_key(.Enter, ui.Mods {}, .Filter)
+        v.on_key(.Escape, ui.Mods {}, .Unfilter)
+    }
+}
+
+pub fn log_side(s: State, mut v: ui.View<Msg>) {
+    v.col("log", ui.Box { w: .Fixed(s.split), h: .Fill }) { mut v =>
+        filter_bar(s, mut v)
+        let said = s.said()
+        if !said.is_empty() {
+            v.col("said", ui.Box { h: .Fixed(s.error_h()), pad: ui.Insets.xy(14.0, 6.0) }) { mut v =>
+                let ls = said.lines()
+                for i in 0..ls.len() { v.row_ix(i, ui.Box { h: .Fixed(16.0) }) { mut v => clipped(mut v, "t", ls[i], s.split - 28.0, 11.5, ui.FACE_MONO, if s.log_error.is_empty() { AMBER } else { RED }) } }
+            }
+        }
+        if s.log.changes.is_empty() {
+            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", "No changes match", 13.0, ui.FACE_REGULAR, FAINT) }
+            return
+        }
+        v.row("rows", ui.Box { h: .Fixed(s.list_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let at = s.list.shown()
+            v.list("list", ui.Box { h: .Fill }, at) { mut v => for i in at.first..std.num.min(at.end, s.log.changes.len()) { change_row(s, i, mut v) } }
+            thumb(mut v, s.list, s.log.changes.len().to_f32() * ROW_H, s.list_h())
+        }
+        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { if s.pull is .Some(_) { .Take } else { .Send(.WheelLog(dy)) } } else { .Pass } }
+    }
+}
