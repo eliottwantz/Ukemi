@@ -193,12 +193,12 @@ test "a push says what it would send, sends it, and a fetch brings it to another
         let _ = std.sys.Process.run(git)?
         assert doing(at, .Act { args: ["git", "push"], on: "" }) is .Failed(_)
         let _ = jj(at, ["git", "remote", "add", "origin", far.clone()])?
-        assert doing(at, .Plan { args: [] }) is .Plan { lines: no, why: untracked, .. } && no.is_empty() && untracked.contains("jj bookmark track base@origin")
+        assert doing(at, .Plan { args: [], first: [] }) is .Plan { lines: no, why: untracked, .. } && no.is_empty() && untracked.contains("jj bookmark track base@origin")
         let _ = jj(at, ["bookmark", "track", "base@origin"])?
-        let .Plan { lines, on, .. } = doing(at, .Plan { args: [] }) else { assert false; return }
+        let .Plan { lines, on, .. } = doing(at, .Plan { args: [], first: [] }) else { assert false; return }
         assert lines.len() == 2 && lines[0] == "Changes to push to origin:" && lines[1].starts_with("bookmark: base [add to ")
         assert doing(at, .Act { args: ["git", "push"], on: move on }) is .Did(_)
-        if doing(at, .Plan { args: [] }) is .Plan { lines: none, why, .. } { std.test.assert_eq("lines", std.text.join(none, "|"), ""); std.test.assert_eq("why", why, "Nothing to push") } else { assert false }
+        if doing(at, .Plan { args: [], first: [] }) is .Plan { lines: none, why, .. } { std.test.assert_eq("lines", std.text.join(none, "|"), ""); std.test.assert_eq("why", why, "Nothing to push") } else { assert false }
         let l = log_of(at, "")
         assert last(l).starts_with("push ")
         let _ = jj(t.path(), ["git", "clone", far, two.clone()])?
@@ -257,6 +257,31 @@ test "bookmarks are made, moved, pushed, renamed, deleted and tracked" {
         assert op_on(at, .Move, "base@", "right") is .Did(b) && note_of(b).contains("sideways")
         assert op_on(at, .Push, "base@", "") is .Did(_)
 
+        // A second remote gets it only when it's asked to.
+        let far2 = "${t.path()}/far2.git"
+        let git2 = std.sys.command("git")
+        for a in ["init", "--bare", "--quiet", far2.clone()] { std.sys.arg(mut git2, a) }
+        let _ = std.sys.Process.run(git2)?
+        let _ = jj(at, ["git", "remote", "add", "spare", far2.clone()])?
+        let both = log_of(at, "")
+        assert both.remotes == ["origin", "spare"] && both.lacking(mark(both, "base@")) == ["spare"]
+        let args: Vec<str> = ["--bookmark=${exact("base")}", "--remote=${exact("spare")}"]
+        let first: Vec<str> = ["bookmark", "track", "${quoted("base")}@${quoted("spare")}"]
+        let .Plan { lines, on, .. } = doing(at, .Plan { args: args.clone(), first: first.clone() }) else { assert false; return }
+        assert lines.len() == 2 && lines[0] == "Changes to push to spare:"
+        // Looking at it tracks nothing.
+        let still = log_of(at, "")
+        assert still.ops[0].id == both.ops[0].id && on == both.ops[0].id && mark(still, "base@").far.len() == 1
+        assert doing(at, .Send { first: first.clone(), args: ["git", "push", args[0].clone(), args[1].clone()], on: "old" }) is .Moved
+        assert doing(at, .Send { first: move first, args: ["git", "push", args[0].clone(), args[1].clone()], on: move on }) is .Did(_)
+        std.test.assert_eq("both", mark(log_of(at, ""), "base@").stands(), "same on origin  ·  same on spare")
+        assert op_on(at, .Move, "base@", "both") is .Did(_)
+        assert mark(log_of(at, ""), "base@").push_args().len() == 3 && op_on(at, .Push, "base@", "") is .Did(_)
+        std.test.assert_eq("both again", mark(log_of(at, ""), "base@").stands(), "same on origin  ·  same on spare")
+        assert op_on(at, .Move, "base@", "right") is .Did(_)
+        assert op_on(at, .Push, "base@", "") is .Did(_)
+        let _ = jj(at, ["git", "remote", "remove", "spare"])?
+
         // The other clone doesn't follow a new bookmark until it's tracked.
         let _ = jj(t.path(), ["git", "clone", far, two.clone()])?
         std.test.assert_eq("create", act_on(at, ["bookmark", "create", quoted("feat/é-1"), "--revision=${titled(l, "left").rev()}"]), "ok")
@@ -271,7 +296,7 @@ test "bookmarks are made, moved, pushed, renamed, deleted and tracked" {
         // A new name leaves the old one on the remote until that's pushed.
         assert doing(at, .Act { args: ["bookmark", "rename", quoted("feat/é-1"), quoted("feat")], on: "" }) is .Did(r) && note_of(r).contains("old name")
         assert mark(log_of(at, ""), "feat@").place == Place.Here && mark(log_of(at, ""), "feat/é-1@origin").place == Place.Gone
-        assert op_on(at, .Push, "feat/é-1@origin", "") is .Did(_)
+        std.test.assert_eq("push deletion", match op_on(at, .Push, "feat/é-1@origin", "") { .Did(_) => "ok", .Failed(e) => e.clone(), .Moved => "moved", .Plan { why, .. } => "plan: $why", _ => "?" }, "ok")
         assert mark(log_of(at, ""), "feat/é-1@origin").name == "none"
         assert op_on(at, .Delete, "feat@", "") is .Did(_)
         assert mark(log_of(at, ""), "feat@").name == "none"
@@ -289,5 +314,40 @@ test "bookmarks are made, moved, pushed, renamed, deleted and tracked" {
         assert torn.torn && torn.at.len() == 2 && !torn.unsent()
         assert op_on(at, .Move, "base@", "theirs") is .Did(_)
         std.test.assert_eq("settled", mark(log_of(at, ""), "base@").stands(), "same on origin")
+    }
+}
+
+test "a fetch asks every remote, also when one can't be reached, unless you chose some" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/one"
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        let _ = jj(at, ["config", "set", "--repo", "git.sign-on-push", "false"])?
+        // Each remote has a bookmark that isn't here.
+        for r in ["origin", "spare"] {
+            let git = std.sys.command("git")
+            for a in ["init", "--bare", "--quiet", "${t.path()}/$r.git"] { std.sys.arg(mut git, a) }
+            let _ = std.sys.Process.run(git)?
+            let _ = jj(at, ["git", "remote", "add", r.clone(), "${t.path()}/$r.git"])?
+            let _ = jj(at, ["bookmark", "create", "on-$r", "-r", "base"])?
+            let _ = jj(at, ["bookmark", "track", "on-$r@$r"])?
+            let _ = jj(at, ["git", "push", "--bookmark=on-$r", "--remote=$r"])?
+        }
+        let two = "${t.path()}/two"
+        std.sys.Fs.make_dir_all(two)?
+        sample(two)?
+        for r in ["origin", "spare"] { let _ = jj(two, ["git", "remote", "add", r.clone(), "${t.path()}/$r.git"])? }
+        assert doing(two, .Fetch) is .Did(_)
+        let l = log_of(two, "")
+        assert mark(l, "on-origin@origin").place == Place.Far && mark(l, "on-spare@spare").place == Place.Far
+        std.test.assert_eq("undo", act_on(two, ["undo"]), "ok")
+        let _ = jj(two, ["git", "remote", "add", "dead", "${t.path()}/nope.git"])?
+        if doing(two, .Fetch) is .Failed(why) { assert why.starts_with("Couldn't fetch from dead: ") && why.contains("The rest is here: origin, spare") } else { assert false }
+        assert mark(log_of(two, ""), "on-spare@spare").place == Place.Far
+        // Your own choice stands.
+        let _ = jj(two, ["config", "set", "--repo", "git.fetch", "[\"spare\"]"])?
+        assert doing(two, .Fetch) is .Did(_)
     }
 }

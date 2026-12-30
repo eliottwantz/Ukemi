@@ -34,10 +34,13 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
         v.row("b", ui.Box { h: .Fixed(MARK_ACTS_H - 8.0), align: .Center, gap: 6.0 }) { mut v =>
             small(mut v, "show", "Show", m, .Show)
             if m.place is .Here {
-                if m.unsent() { small(mut v, "push", "Push…", m, .Push) }
+                let to = s.log.lacking(m)
+                if m.unsent() && (to.is_empty() || m.sent()) { small(mut v, "push", "Push…", m, .Push) }
+                // There's room for a few. The rest get theirs once these have it.
+                for n in 0..std.num.min(to.len(), 3) { push(mut v, "to$n", "Push to ${to[n]}…", false, .Mark { op: .PushTo, name: m.name.clone(), remote: to[n].clone() }) }
                 small(mut v, "name", "Rename", m, .Rename)
             }
-            if m.far.len() > 0 { small(mut v, "un", "Untrack", m, .Untrack) }
+            if m.sent() { small(mut v, "un", "Untrack", m, .Untrack) }
             if m.place is .Here { small(mut v, "del", "Delete", m, .Delete) }
         }
     }
@@ -65,8 +68,9 @@ pub fn marks_side(s: State, mut v: ui.View<Msg>) {
             }
             v.row("to", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
                 let on: str = if s.picked() is .Some(c) { let t = c.title(); if t.is_empty() { "${c.head}${c.rest}" } else { t } } else { "" }
-                let text = if !bad.is_empty() { bad.clone() } else if !s.renaming.is_empty() { if has && name != s.renaming { "There's already a bookmark of that name" } else { "Renaming ${s.renaming}" } } else { "New and moved bookmarks go on: $on" }
-                clipped(mut v, "t", text, w, 12.0, ui.FACE_REGULAR, if bad.is_empty() { MUTED } else { RED })
+                let (note, wrong) = s.name_note()
+                let text = if !note.is_empty() { note } else if !s.renaming.is_empty() { "Renaming ${s.renaming}" } else { "New and moved bookmarks go on: $on" }
+                clipped(mut v, "t", text, w, 12.0, ui.FACE_REGULAR, if wrong { RED } else { MUTED })
             }
         }
         if s.mark_rows.is_empty() {

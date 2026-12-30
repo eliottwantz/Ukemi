@@ -79,7 +79,7 @@ pub enum Msg {
     Squash
 }
 
-@derive(Copy, Eq, Show) pub enum MarkOp { Pick, Show, Move, Push, Rename, Track, Untrack, Delete }
+@derive(Copy, Eq, Show) pub enum MarkOp { Pick, Show, Move, Push, PushTo, Rename, Track, Untrack, Delete }
 
 /// A row of the list of bookmarks: the title of a group, or one of `Log.marks`.
 @derive(Copy, Eq, Show) pub enum MarkRow { Title(Place), Item(u64) }
@@ -103,7 +103,7 @@ pub struct Move {
 }
 
 /// What the strip above the bottom bar says or asks, when there's no preview.
-pub enum Ask { Trouble(str), UndoEdits(str), Push { lines: Vec<str>, on: str, args: Vec<str> } }
+pub enum Ask { Trouble(str), UndoEdits(str), Push { lines: Vec<str>, on: str, args: Vec<str>, first: Vec<str> } }
 
 /// A description you're writing. It stays with its change while you look at others.
 pub struct Draft { pub change: str, pub text: Edit }
@@ -201,6 +201,7 @@ pub struct State {
     pub goal: str = ""
     /// What the push that's being worked out is of.
     pub pushing: Vec<str> = []
+    pub push_first: Vec<str> = []
     pub split: f32 = 540.0
     pub grabbed: bool = false
 }
@@ -369,6 +370,7 @@ priv fn State.close(mut s: State) {
     s.naming = false
     s.goal = ""
     s.pushing.clear()
+    s.push_first.clear()
     s.typing = false
     s.pull = .None
     s.dropped = .None
@@ -595,7 +597,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             s.doing = .Nothing
             // The dry run recorded your edits first.
             s.again = true
-            if lines.is_empty() { if why == "Nothing to push" { s.note = move why } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone() }) }
+            if lines.is_empty() { if why == "Nothing to push" { s.note = move why } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone(), first: s.push_first.clone() }) }
             s.refit()
             s.next()
         }
@@ -725,8 +727,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let on = s.last_op()
             s.act(["redo"], on, "Redoing…")
         }
-        .Fetch => if s.idle() && s.dropped is .None { s.act(["git", "fetch"], "", "Fetching…") }
-        .Push => if s.idle() && s.dropped is .None { s.plan_push([]) }
+        .Fetch => if s.idle() && s.dropped is .None { s.run(.Fetch, .Acting, "Fetching…") }
+        .Push => if s.idle() && s.dropped is .None { s.plan_push([], []) }
         .Drag { row, x, y } => {
             if s.dropped is .Some(_) || row >= s.log.changes.len() || s.log.changes[row].fixed { return }
             match s.pull {
@@ -763,10 +765,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !s.idle() { return }
             match std.mem.take(mut s.asks) {
                 .Some(.UndoEdits(on)) => s.act(["undo"], on, "Undoing…")
-                .Some(.Push { on, args, .. }) => {
+                .Some(.Push { on, args, first, .. }) => {
                     let all: Vec<str> = ["git", "push"]
                     for a in args { all.push(a.clone()) }
-                    s.act(move all, on, "Pushing…")
+                    if first.is_empty() { s.act(move all, on, "Pushing…") } else { s.run(.Send { first: first.clone(), args: move all, on: on.clone() }, .Acting, "Pushing…") }
                 }
                 _ => s.refit()
             }
@@ -789,7 +791,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(if on { mark_field_id() } else { ui.Id.none() })
         }
         .WheelMarks(dy) => { let _ = s.mark_list.scroll_by(dy) }
-        .NameMark(c) => { let _ = s.mark_field.apply_change(c); s.remark() }
+        .NameMark(c) => {
+            let was = s.mark_field.value.clone()
+            let _ = s.mark_field.apply_change(c)
+            if s.mark_field.value == was { return }
+            s.remark()
+            // What matches starts at the top.
+            if s.renaming.is_empty() { let _ = s.mark_list.scroll_to(0) }
+        }
         .DropMark => {
             if s.renaming.is_empty() && s.mark_field.value.is_empty() { s.marking = false; cmds.focus(ui.Id.none()) }
             s.renaming = ""

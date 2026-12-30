@@ -53,8 +53,10 @@ asks your login shell. `UKEMI_JJ` overrides that.
   Applying it runs the command again. `jj op integrate` would add operations of its own, so that one undo isn't
   enough, and can leave divergent changes when something else ran in between.
 - Applying, undoing and pushing first check that the last operation is still the one you were shown.
-- Pushing one bookmark names it exactly, and tracks it if it's new. A bookmark that was renamed or deleted stays on the
+- Pushing one bookmark names it exactly, and tracks it if it's new. With several remotes you choose which one gets it first.
+  A bookmark that was renamed or deleted stays on the
   remote until you push its deletion, so the list keeps it until then.
+- Fetch asks every remote, unless you set `git.fetch`. When one can't be reached, the others are fetched anyway.
 - A bookmark that moves backwards or sideways moves, and the bottom bar says so. `jj` 0.48 only warns too.
 - Undo is `jj undo`. When it would take back edits to your files, Ukemi asks first. It doesn't undo a push.
 

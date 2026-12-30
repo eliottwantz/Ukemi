@@ -408,6 +408,16 @@ test "bookmarks say how they stand, and names that Git refuses are caught" {
     assert s.log.marks.len() == 4 && s.log.marks[0].stands() == "origin: 2 to push, 1 only there" && s.log.marks[1].stands() == "only here"
     assert s.log.marks[2].place == Place.Gone && s.log.marks[3].place == Place.Far
     assert s.log.marks[0].push_args() == ["--bookmark=exact:\"main\"", "--remote=exact:\"origin\""] && s.log.marks[1].push_args().len() == 1
+    // With several remotes, each one that lacks a bookmark is offered.
+    assert s.log.lacking(s.log.marks[1]).is_empty()
+    s.log.remotes = ["origin", "ssh"]
+    assert s.log.lacking(s.log.marks[0]) == ["ssh"] && s.log.lacking(s.log.marks[1]) == ["origin", "ssh"] && s.log.lacking(s.log.marks[3]).is_empty()
+    go(mut s, .Mark { op: .PushTo, name: "main", remote: "ssh" })
+    assert job(mut s).what is .Plan { args, first } && args == ["--bookmark=exact:\"main\"", "--remote=exact:\"ssh\""] && first == ["bookmark", "track", "\"main\"@\"ssh\""]
+    // It may be tracked before the remote has it.
+    let early = group_marks([Ref { name: "x", target: "a" }, Ref { name: "x", remote: "origin", tracked: true, present: false }, Ref { name: "gone", present: false }, Ref { name: "gone", remote: "origin", tracked: true, present: false }])
+    assert early.len() == 1 && early[0].stands() == "only here" && early[0].unsent() && early[0].push_args().len() == 1 && s.log.lacking(early[0]).len() == 2
+    std.test.assert_eq("reason", reason("Fetching from Git remotes: dead\nremote: Repository not found.\nError: Git process failed: External git program failed:\nfatal: repository 'x' not found\n"), "remote: Repository not found.\nfatal: repository 'x' not found")
     assert mine_first(["a@origin", "b*", "c"]) == ["b*", "c", "a@origin"]
     for n in ["a b", "a..b", "-a", "a/", "a.lock", "@", "a:b", "a//b", ".a"] { assert !name_trouble(n).is_empty() }
     for n in ["", "main", "feat/x-1", "é", "a.b", "v1@x"] { assert name_trouble(n).is_empty() }
@@ -490,4 +500,24 @@ test "the buttons of a bookmark reach it, and Escape closes the list last" {
     assert s.outbox.is_empty() && !s.can_mark()
     go(mut s, .No)
     assert !s.marking
+}
+
+test "finding among many bookmarks starts at the top, and only a new name is judged" {
+    let s = opened([("1", "a")])
+    s.log.marks = group_marks([Ref { name: "team/topic-$i", remote: "origin", target: "z" } for i in 0..800])
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'b' } }, draw, on)
+    show(mut w, s)
+    go(mut s, .WheelMarks(9000.0))
+    assert s.mark_list.offset() > 0
+    typed(mut s, mut w, "team/")
+    assert s.mark_list.offset() == 0 && s.mark_rows.len() == 801 && s.name_note() == ("", false)
+    s.mark_field.set("new/")
+    s.remark()
+    assert s.name_note().1
+    s.mark_field.set("team/topic-7")
+    s.remark()
+    assert s.name_note().0.starts_with("origin has") && !s.name_note().1
 }

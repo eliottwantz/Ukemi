@@ -72,6 +72,7 @@ pub struct Log {
     pub ops: Vec<Op> = []
     /// Every bookmark. Empty for a preview.
     pub marks: Vec<Mark> = []
+    pub remotes: Vec<str> = []
 }
 
 /// One entry of `jj op log`.
@@ -133,10 +134,14 @@ pub enum What {
     Diff { id: str, op: str }
     /// Changes the repository. If `on` isn't empty, only when that's still its last operation.
     Act { args: Vec<str>, on: str }
+    /// Every remote, or those that your own `git.fetch` names.
+    Fetch
     /// What the repository would look like after that. Nothing in it changes.
     Try { args: Vec<str>, revset: str }
-    /// What a push with these arguments would send.
-    Plan { args: Vec<str> }
+    /// What a push with these arguments would send, if `first` had run. Without that it's empty.
+    Plan { args: Vec<str>, first: Vec<str> }
+    /// Runs `first` and then `args`, if `on` is still the last operation.
+    Send { first: Vec<str>, args: Vec<str>, on: str }
 }
 
 pub enum Found {
@@ -201,6 +206,8 @@ pub fn reason(err: str) -> str {
     for l in err.lines() {
         let t = l.trim()
         if t.is_empty() || t.starts_with("Hint:") || t.starts_with("Warning:") { continue }
+        // How `jj` got there. What Git said is on the lines around it.
+        if t.starts_with("Fetching from Git remotes: ") || t.ends_with("External git program failed:") { continue }
         out.push(if t.starts_with("Error: ") { t[7..].clone() } else { move t })
         if out.len() == 6 { break }
     }
@@ -270,7 +277,8 @@ priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs 
             let links: Vec<Links> = [c.links() for c in changes]
             let ops = if op.is_empty() { run_ops(jj, root, OPS) } else { [] }
             let marks: Vec<Mark> = if op.is_empty() { run_marks(jj, root) } else { [] }
-            .Ok(Log { marks: move marks, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
+            let remotes: Vec<str> = if op.is_empty() { run_remotes(jj, root) } else { [] }
+            .Ok(Log { marks: move marks, remotes: move remotes, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
         }
     }
 }
@@ -296,27 +304,57 @@ priv fn act(jj: Jj, at: str, args: Vec<str>, on: str) -> Found needs { std.sys.P
     match run_jj(jj, at, args) { .Ok(o) => .Did(o.err.trim()), .Err(e) => .Failed(plainer(e)) }
 }
 
+/// One remote that can't be reached makes `jj` fetch none of them, so then each is asked by itself.
+priv fn fetch(jj: Jj, at: str) -> Found needs { std.sys.Process } {
+    let own = match run_jj(jj, at, ["config", "list", "git.fetch", "--ignore-working-copy"]) { .Ok(o) => !o.out.trim().is_empty(), .Err(_) => false }
+    if own { return act(jj, at, ["git", "fetch"], "") }
+    let all = act(jj, at, ["git", "fetch", "--all-remotes"], "")
+    if !(all is .Failed(_)) { return move all }
+    let remotes = run_remotes(jj, at)
+    if remotes.len() < 2 { return move all }
+    let good: Vec<str> = []
+    let bad: Vec<str> = []
+    for r in remotes {
+        match act(jj, at, ["git", "fetch", "--remote=${exact(r)}"], "") {
+            .Failed(e) => bad.push("Couldn't fetch from $r: ${e.replace("\n", " ")}")
+            _ => good.push(r.clone())
+        }
+    }
+    if bad.is_empty() { return .Did("") }
+    if good.len() > 0 { bad.push("The rest is here: ${std.text.join(good, ", ")}") }
+    .Failed(std.text.join(bad, "\n"))
+}
+
 /// The same command, on an operation that never joins the repository's history. Its files, its bookmarks in Git
 /// and its operation log stay as they are. Applying it runs the command again rather than integrating this one,
 /// because `jj op integrate` adds operations of its own, and then one undo isn't enough.
 priv fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process } {
     let on = match settle(jj, at) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
+    let op = match aside(jj, at, args) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
+    match move run_log(jj, at, revset, op) { .Ok(l) => .Tried { log: move l, op: move op, on: move on }, .Err(e) => .Failed(move e) }
+}
+
+/// Runs a command beside the repository's history, and gives the operation that has its result.
+priv fn aside(jj: Jj, at: str, args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
     // Signing could ask you for a key, for commits nobody keeps.
     let all = args.clone()
     for a in ["--no-integrate-operation", "--ignore-working-copy", "--config=signing.behavior=\"drop\""] { all.push(a.clone()) }
-    let said = match run_jj(jj, at, all) { .Ok(o) => o.err.clone(), .Err(e) => return .Failed(plainer(e)) }
+    let said = match run_jj(jj, at, all) { .Ok(o) => o.err.clone(), .Err(e) => return .Err(plainer(e)) }
     let mark = "--no-integrate-operation was requested: "
-    let from = said.find(mark) ?? return .Failed("That changes nothing")
+    let from = said.find(mark) ?? return .Err("That changes nothing")
     let op = said[from + mark.len()..].trim()
     let end = op.find("\n") ?? op.len()
-    op = op[0..end].trim()
-    match move run_log(jj, at, revset, op) { .Ok(l) => .Tried { log: move l, op: move op, on: move on }, .Err(e) => .Failed(move e) }
+    .Ok(op[0..end].trim())
 }
 
 priv fn plainer(e: str) -> str { if e.contains("expected 1 revisions (got 0)") { "That change isn't in the repository anymore" } else { e.clone() } }
 
-priv fn plan(jj: Jj, at: str, args: Vec<str>) -> Found needs { std.sys.Process } {
+priv fn plan(jj: Jj, at: str, args: Vec<str>, first: Vec<str>) -> Found needs { std.sys.Process } {
     let all: Vec<str> = ["git", "push", "--dry-run"]
+    if !first.is_empty() {
+        if settle(jj, at) is .Err(e) { return .Failed(e.clone()) }
+        match aside(jj, at, first) { .Ok(op) => all.push("--at-operation=$op"), .Err(e) => return .Failed(e.clone()) }
+    }
     for a in args { all.push(a.clone()) }
     let said = match run_jj(jj, at, all) { .Ok(o) => o.err.clone(), .Err(e) => return .Failed(e.clone()) }
     let (lines, why) = read_plan(said)
@@ -352,9 +390,11 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process } {
                 .Err(e) => .BadDiff { id: id.clone(), why: e.clone() }
             }
         }
+        .Fetch => fetch(jj, job.at)
         .Act { args, on } => act(jj, job.at, args, on)
         .Try { args, revset } => attempt(jj, job.at, args, revset)
-        .Plan { args } => plan(jj, job.at, args)
+        .Plan { args, first } => plan(jj, job.at, args, first)
+        .Send { first, args, on } => match move act(jj, job.at, first, on) { .Did(_) => act(jj, job.at, args, ""), other => move other }
     }
     Answer { seq: job.seq, got: move got }
 }
