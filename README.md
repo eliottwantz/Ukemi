@@ -154,6 +154,9 @@ asks your login shell. `UKEMI_JJ` overrides that.
 `mise run verify` checks, tests and lints. The tests in `src/jj_tests.blood` run the real `jj` in temporary
 repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `build/shots`.
 
+The icon is `assets/AppIcon.icon`, which Icon Composer opens. Packaging builds it with Xcode's `actool`, so that takes
+Xcode 26 or later.
+
 | File | Has |
 |---|---|
 | `src/jj.blood` | Every `jj` command, and reading what it answers |

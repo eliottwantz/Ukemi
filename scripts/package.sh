@@ -19,6 +19,14 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Ukemi"
 MIN=$(otool -l "$BIN" | awk '/minos/ {print $2; exit}')
+# Assets.car has the layers, for macOS 26 and later, and AppIcon.icns is for the ones before.
+if ! xcrun actool assets/AppIcon.icon --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target "$MIN" \
+  --app-icon AppIcon --output-partial-info-plist build/icon.plist --warnings --errors >build/icon.log 2>&1 ||
+  [[ ! -f "$APP/Contents/Resources/Assets.car" || ! -f "$APP/Contents/Resources/AppIcon.icns" ]]; then
+  cat build/icon.log >&2
+  echo "couldn't build the icon, which takes Xcode 26 or later" >&2
+  exit 1
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -27,6 +35,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Ukemi</string>
   <key>CFBundleIdentifier</key><string>$ID</string>
   <key>CFBundleExecutable</key><string>Ukemi</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>

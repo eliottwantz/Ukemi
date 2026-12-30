@@ -47,4 +47,4 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - Dragging over lines to split them doesn't scroll the diff.
 - A change in conflict, or with a diff too large to show whole, can't be split.
 - A bookmark can't be dragged in the graph.
-- There's no light theme and no app icon.
+- There's no light theme.
