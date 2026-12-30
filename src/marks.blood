@@ -191,6 +191,27 @@ pub fn State.can_mark(s: State) -> bool { if s.picked() is .Some(c) { !c.root &&
 /// The list is shown. A preview takes its place, since that's of the diff.
 pub fn State.shows_marks(s: State) -> bool { s.marking && s.dropped is .None }
 
+/// The remotes that lack a bookmark, in lines that fit in `w`, when there are several. One alone goes with the other buttons.
+pub fn push_lines(to: Vec<str>, w: f32) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    if to.len() < 2 { return out }
+    let x: f32 = 0.0
+    for r in to {
+        // About as wide as the button is, and rather a bit more.
+        let need = r.len().to_f32() * 8.0 + 42.0
+        if out.is_empty() || x + need > w - PUSH_TO_W { out.push([]); x = 0.0 }
+        out[out.len() - 1].push(r.clone())
+        x += need
+    }
+    out
+}
+
+/// How high a bookmark's row is: the one that's open has its buttons too.
+pub fn State.mark_h(s: State, m: Mark) -> f32 {
+    if m.key() != s.mark_at { return MARK_H }
+    MARK_H + MARK_ACTS_H + push_lines(s.log.lacking(m), s.diff_w() - 36.0).len().to_f32() * PUSH_LINE_H
+}
+
 /// Lays the list of bookmarks out again, for what's in the field.
 pub fn State.remark(mut s: State) {
     let keep = s.mark_list.offset()
@@ -203,7 +224,7 @@ pub fn State.remark(mut s: State) {
         if !part.is_empty() && !m.name.lower().contains(part) { continue }
         if group != .Some(m.place) { group = .Some(m.place); rows.push(.Title(m.place)); heights.push(ui.engine.units(MARK_TITLE_H)) }
         rows.push(.Item(i))
-        heights.push(ui.engine.units(if m.key() == s.mark_at { MARK_H + MARK_ACTS_H } else { MARK_H }))
+        heights.push(ui.engine.units(s.mark_h(m)))
     }
     let n = rows.len()
     s.mark_rows = move rows

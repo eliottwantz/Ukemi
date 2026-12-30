@@ -193,7 +193,7 @@ test "a push says what it would send, sends it, and a fetch brings it to another
         let _ = std.sys.Process.run(git)?
         assert doing(at, .Act { args: ["git", "push"], on: "" }) is .Failed(_)
         let _ = jj(at, ["git", "remote", "add", "origin", far.clone()])?
-        assert doing(at, .Plan { args: [], first: [] }) is .Plan { lines: no, why: untracked, .. } && no.is_empty() && untracked.contains("jj bookmark track base@origin")
+        assert doing(at, .Plan { args: [], first: [] }) is .Plan { lines: no, why: untracked, .. } && no.is_empty() && untracked.starts_with("base isn't on origin yet")
         let _ = jj(at, ["bookmark", "track", "base@origin"])?
         let .Plan { lines, on, .. } = doing(at, .Plan { args: [], first: [] }) else { assert false; return }
         assert lines.len() == 2 && lines[0] == "Changes to push to origin:" && lines[1].starts_with("bookmark: base [add to ")

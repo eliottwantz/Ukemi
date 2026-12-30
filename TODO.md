@@ -2,20 +2,11 @@
 
 Paths that work as far as the tests go, or were never tried. Take one off once it's been seen working in the app.
 
-## Only covered by automated tests, not seen in the real window
-
-- [ ] Refresh when you come back to the window
-- [ ] Copying what's selected, and selecting text in the panes for conflicts
-- [ ] Triple clicks on text
-- [ ] The list of files going away side by side, in a window under 1100 points
-- [ ] Absorbing from a merge, and restoring a moment from before joined operations
-
 ## Never tried
 
 - [ ] VoiceOver. Only the accessibility tree and clicks sent through it were checked.
 - [ ] Choosing a valid repository in the Open panel. The panel opened, and a folder without one gave its error.
 - [ ] An SSH key with a passphrase, and a security key: their questions are tested only as text
-- [ ] More than three remotes that lack a bookmark, in a narrow window
 
 ## Known limits
 

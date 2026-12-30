@@ -461,6 +461,9 @@ pub fn State.diff(s: State) -> Option<view Diff> {
     .None
 }
 
+/// Return and Escape in a field with nothing in it are for the question that's shown, not for the field.
+pub fn State.answers_first(s: State, text: str) -> bool { s.asks is .Some(_) && text.is_empty() && s.renaming.is_empty() && s.space_was.is_empty() }
+
 /// Lays the graph's rows out again, at the same place.
 pub fn State.relist(mut s: State) {
     let keep = s.list.offset()
@@ -1144,7 +1147,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Grab => s.grabbed = true
-        .Split(x) => { s.split = s.split_fit(x); s.split_goal = s.split; s.reflow(false) }
+        .Split(x) => { s.split = s.split_fit(x); s.split_goal = s.split; s.reflow(false); if s.marking { s.remark() } }
         .Drop => s.grabbed = false
         .Describe => {
             if !s.can_write() || s.shows_solve() { return }
@@ -1477,12 +1480,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.renaming.is_empty() { let _ = s.mark_list.scroll_to(0) }
         }
         .DropMark => {
+            if s.answers_first(s.mark_field.value) { update(mut s, .No, mut cmds); return }
             if s.renaming.is_empty() && s.mark_field.value.is_empty() { s.marking = false; s.spacing = false; cmds.focus(ui.Id.none()) }
             s.renaming = ""
             s.mark_field.set("")
             s.remark()
         }
         .SaveMark => {
+            if s.answers_first(s.mark_field.value) { update(mut s, .Yes, mut cmds); return }
             let name = s.mark_field.value.trim()
             if !s.can_mark() || name.is_empty() || !name_trouble(name).is_empty() { return }
             let rev: str = if s.picked() is .Some(c) { c.rev() } else { return }
@@ -1505,8 +1510,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .WheelSpaces(dy) => { let _ = s.space_list.scroll_by(dy) }
         .NameSpace(c) => { let _ = s.space_field.apply_change(c) }
-        .SaveSpace => if s.save_space() { cmds.focus(ui.Id.none()) }
+        .SaveSpace => if s.answers_first(s.space_field.value) { update(mut s, .Yes, mut cmds) } else if s.save_space() { cmds.focus(ui.Id.none()) }
         .DropSpace => {
+            if s.answers_first(s.space_field.value) { update(mut s, .No, mut cmds); return }
             if s.space_was.is_empty() && s.space_field.value.is_empty() { s.spacing = false; cmds.focus(ui.Id.none()) }
             s.end_space()
         }

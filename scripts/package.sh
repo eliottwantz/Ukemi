@@ -19,12 +19,13 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Ukemi"
 MIN=$(otool -l "$BIN" | awk '/minos/ {print $2; exit}')
-# Assets.car has the layers, for macOS 26 and later, and AppIcon.icns is for the ones before.
-if ! xcrun actool assets/AppIcon.icon --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target "$MIN" \
-  --app-icon AppIcon --output-partial-info-plist build/icon.plist --warnings --errors >build/icon.log 2>&1 ||
+# Assets.car has the layers, for macOS 26 and later, and AppIcon.icns is for the ones before. The paths are whole ones:
+# a helper of Xcode's that may have been started from another folder does the work.
+if ! xcrun actool "$PWD/assets/AppIcon.icon" --compile "$PWD/$APP/Contents/Resources" --platform macosx --minimum-deployment-target "$MIN" \
+  --app-icon AppIcon --output-partial-info-plist "$PWD/build/icon.plist" --warnings --errors >build/icon.log 2>&1 ||
   [[ ! -f "$APP/Contents/Resources/Assets.car" || ! -f "$APP/Contents/Resources/AppIcon.icns" ]]; then
   cat build/icon.log >&2
-  echo "couldn't build the icon, which takes Xcode 26 or later" >&2
+  echo "couldn't build the icon. It takes Xcode 26 or later." >&2
   exit 1
 fi
 cat > "$APP/Contents/Info.plist" <<PLIST

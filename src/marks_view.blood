@@ -5,6 +5,8 @@ priv fn title_of(p: Place) -> str { match p { .Here => "Here", .Gone => "Deleted
 
 priv fn small(mut v: ui.View<Msg>, key: str, label: str, m: Mark, op: MarkOp) { push(mut v, key, label, false, .Mark { op, name: m.name.clone(), remote: m.remote.clone() }) }
 
+priv fn push_to(mut v: ui.View<Msg>, m: Mark, r: str, label: str) { push(mut v, "to $r", label, false, .Mark { op: .PushTo, name: m.name.clone(), remote: r.clone() }) }
+
 priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
     let m = s.log.marks[i]
     let open = m.key() == s.mark_at
@@ -13,7 +15,7 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
     let on = m.at.contains(spot)
     let back: u32 = if open { HOVER } else { BG }
     let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if open { .None } else { .Some(rgb(v, HOVER)) } })
-    v.col_ix(r, ui.Box { h: .Fixed(if open { MARK_H + MARK_ACTS_H } else { MARK_H }), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+    v.col_ix(r, ui.Box { h: .Fixed(s.mark_h(m)), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
         v.on_click(.Mark { op: .Pick, name: m.name.clone(), remote: m.remote.clone() })
         v.row("a", ui.Box { h: .Fixed(MARK_H), align: .Center, gap: 8.0 }) { mut v =>
             v.col("t", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
@@ -31,17 +33,23 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
             }
         }
         if !open { return }
+        let to = s.log.lacking(m)
+        let lines = push_lines(to, w - 36.0)
         v.row("b", ui.Box { h: .Fixed(MARK_ACTS_H - 8.0), align: .Center, gap: 6.0 }) { mut v =>
             small(mut v, "show", "Show", m, .Show)
             if m.place is .Here {
-                let to = s.log.lacking(m)
                 if m.unsent() && (to.is_empty() || m.sent()) { small(mut v, "push", "Push…", m, .Push) }
-                // There's room for a few. The rest get theirs once these have it.
-                for n in 0..std.num.min(to.len(), 3) { push(mut v, "to$n", "Push to ${to[n]}…", false, .Mark { op: .PushTo, name: m.name.clone(), remote: to[n].clone() }) }
+                if to.len() == 1 { push_to(mut v, m, to[0], "Push to ${to[0]}…") }
                 small(mut v, "name", "Rename", m, .Rename)
             }
             if m.sent() { small(mut v, "un", "Untrack", m, .Untrack) }
             if m.place is .Here { small(mut v, "del", "Delete", m, .Delete) }
+        }
+        for n in 0..lines.len() {
+            v.row_ix(n, ui.Box { h: .Fixed(PUSH_LINE_H), align: .Center, gap: 6.0 }) { mut v =>
+                v.row("w", ui.Box { w: .Fixed(PUSH_TO_W - 6.0) }) { mut v => if n == 0 { say(mut v, "t", "Push to", 12.0, ui.FACE_REGULAR, MUTED) } }
+                for far in lines[n] { push_to(mut v, m, far, "$far…") }
+            }
         }
     }
 }
@@ -88,7 +96,7 @@ pub fn marks_side(s: State, mut v: ui.View<Msg>) {
                 }
             }
             let total: f32 = 0.0
-            for r in s.mark_rows { total += match r { .Title(_) => MARK_TITLE_H, .Item(i) => if s.log.marks[i].key() == s.mark_at { MARK_H + MARK_ACTS_H } else { MARK_H } } }
+            for r in s.mark_rows { total += match r { .Title(_) => MARK_TITLE_H, .Item(i) => s.mark_h(s.log.marks[i]) } }
             thumb(mut v, s.mark_list, total, s.marks_h())
         }
         v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelMarks(dy)) } else { .Pass } }

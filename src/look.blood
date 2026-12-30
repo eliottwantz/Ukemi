@@ -20,6 +20,9 @@ pub const MARKS_TOP_H: f32 = 108.0
 pub const MARK_TITLE_H: f32 = 30.0
 pub const MARK_H: f32 = 48.0
 pub const MARK_ACTS_H: f32 = 40.0
+/// A line of remotes to push a bookmark to, and the room for the words before them.
+pub const PUSH_LINE_H: f32 = 34.0
+pub const PUSH_TO_W: f32 = 58.0
 /// The timeline: what's above it, and an operation in it.
 pub const TIMES_TOP_H: f32 = 66.0
 pub const TIME_H: f32 = 34.0

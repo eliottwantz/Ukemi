@@ -481,19 +481,33 @@ priv fn plan(jj: Jj, at: str, args: Vec<str>, first: Vec<str>) -> Found needs { 
     .Plan { lines: move lines, why: move why, on: if ops.is_empty() { "" } else { ops[0].id.clone() } }
 }
 
+const NEW_MARK: str = "Warning: Refusing to create new remote bookmark "
+
 /// What `jj git push --dry-run` would send, or its reason for sending nothing.
 pub fn read_plan(said: str) -> (Vec<str>, str) {
     let lines: Vec<str> = []
     let why: Vec<str> = []
+    // New bookmarks that a push leaves alone, and the remote.
+    let new: Vec<str> = []
+    let far: str = ""
     let on = false
     for l in said.lines() {
+        if l.starts_with(NEW_MARK) {
+            let key = l[NEW_MARK.len()..].trim()
+            let at = key.rfind("@") ?? key.len()
+            new.push(key[0..at].clone())
+            far = if at < key.len() { key[at + 1..].clone() } else { "the remote" }
+            continue
+        }
+        if l.starts_with("Hint: Run `jj bookmark track ") { continue }
         if l.starts_with("Changes to push to ") { on = true; lines.push(l.trim()) } else if on && l.starts_with("  ") { lines.push(l.trim()) } else {
             on = false
             if l.starts_with("Warning: ") && !l.contains("No bookmarks/tags found") && !l.starts_with("Warning: Deprecated ") && !l.starts_with("Warning: Failed to export ") { why.push(l[9..].clone()) }
-            // It says how to push a new bookmark for the first time.
             if l.starts_with("Hint: ") && why.len() > 0 { why.push(l[6..].clone()) }
         }
     }
+    if new.len() == 1 { why.push("${new[0]} isn't on $far yet. Open Bookmarks to push it there.") }
+    if new.len() > 1 { why.push("${std.text.join(new, ", ")} aren't on $far yet. Open Bookmarks to push them there.") }
     (move lines, if why.is_empty() { "Nothing to push" } else { std.text.join(why, "\n") })
 }
 
