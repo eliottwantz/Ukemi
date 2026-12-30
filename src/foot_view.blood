@@ -135,7 +135,7 @@ priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
         }
         v.space()
         push(mut v, "no", if bad { "Close" } else { "Cancel" }, false, .No)
-        match a { .UndoEdits(_) => push(mut v, "yes", "Undo the edits", true, .Yes), .Push { .. } => push(mut v, "yes", "Push", true, .Yes), .Trouble(_) => {} }
+        match a { .UndoFar { .. } => push(mut v, "yes", "Undo it", true, .Yes), .UndoEdits(_) => push(mut v, "yes", "Undo the edits", true, .Yes), .Push { .. } => push(mut v, "yes", "Push", true, .Yes), .Remove { .. } => push(mut v, "yes", "Remove", true, .Yes), .Trouble(_) => {} }
     }
 }
 
@@ -147,7 +147,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
             let still = s.dropped is .None
             if still && next_undo(ops) is .Some(_) { push(mut v, "undo", "Undo", false, .Undo) }
             if still && can_redo(ops) { push(mut v, "redo", "Redo", false, .Redo) }
-            let room = std.num.max<f32>(s.w - 620.0, 60.0)
+            let room = std.num.max<f32>(s.w - 730.0, 60.0)
             if s.doing != Doing.Nothing && s.doing != Doing.Listing { say(mut v, "doing", s.label, 12.0, ui.FACE_REGULAR, TEXT) } else if !s.note.is_empty() { clipped(mut v, "note", s.note, room, 12.0, ui.FACE_REGULAR, TEXT) } else if ops.len() > 0 {
                 let last = ops[0]
                 let text = "Last: ${last.said()}  ·  ${ago(s.now, last.at)}"
@@ -156,7 +156,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
                 clipped(mut v, "last", text, room, 12.0, ui.FACE_REGULAR, MUTED)
             }
             v.space()
-            if still { push(mut v, "times", "Timeline", false, .Times(!s.timing)); push(mut v, "marks", "Bookmarks", false, .Marks(!s.marking)); push(mut v, "fetch", "Fetch", false, .Fetch); push(mut v, "push", "Push…", false, .Push) }
+            if still { push(mut v, "times", "Timeline", false, .Times(!s.timing)); push(mut v, "marks", "Bookmarks", false, .Marks(!s.marking)); push(mut v, "spaces", "Workspaces", false, .Spaces(!s.spacing)); push(mut v, "fetch", "Fetch", false, .Fetch); push(mut v, "push", "Push…", false, .Push) }
         }
     }
 }

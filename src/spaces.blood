@@ -1,0 +1,177 @@
+/// Workspaces: reading them, and what you can do with one. Each is a folder with a working copy of its own.
+namespace ukemi
+
+/// One line of `jj workspace list`.
+@derive(std.Json) pub struct Space {
+    /// As `jj` writes it in front of `@`: in quotes if it has to be.
+    pub name: str
+    /// Empty if `jj` doesn't know where it is.
+    pub root: str = ""
+    /// The commit its working copy is on, and that one's change and title.
+    pub id: str = ""
+    pub change: str = ""
+    pub text: str = ""
+    /// Its folder isn't there.
+    pub gone: bool = false
+    /// The repository itself is in its folder, so it can't be removed.
+    pub main: bool = false
+}
+
+@derive(Copy, Eq, Show) pub enum SpaceOp { Pick, Open, Show, Rename, Forget, Remove }
+
+/// The name without its quotes, as commands take it.
+pub fn Space.bare(w: Space) -> str { bare_name(w.name) }
+pub fn bare_name(name: str) -> str { if name.starts_with("\"") { std.json.decode<str>(name.clone()) ?? name.clone() } else { name.clone() } }
+
+/// Every workspace. None of them if they can't be read: the graph still shows.
+pub fn run_spaces(jj: Jj, at: str) -> Vec<Space> needs { std.sys.Process, std.sys.Fs } {
+    let t = "json({\"name\" => stringify(name), \"root\" => stringify(root), \"id\" => stringify(target.commit_id()), \"change\" => stringify(target.change_id().shortest(8)), \"text\" => target.description().first_line()}) ++ \"\\n\""
+    let .Ok(o) = run_jj(jj, at, ["workspace", "list", "--template=$t", "--ignore-working-copy"]) else { return [] }
+    let out: Vec<Space> = []
+    for l in o.out.lines() {
+        if !l.starts_with("{") { continue }
+        let w = try { std.json.decode<Space>(l.clone())? } catch { std.json.Bad { .. } => continue }
+        w.gone = w.root.is_empty() || !(std.sys.Fs.exists(w.root) ?? false)
+        // In the others, that's a file which says where the repository is.
+        w.main = try { std.sys.Fs.stat("${w.root}/.jj/repo")?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+        out.push(move w)
+    }
+    out
+}
+
+/// More than this isn't counted.
+const LOST: u64 = 200
+
+/// What's in a folder that `jj` doesn't have. A folder in which it has nothing is one of them, with a `/`.
+priv fn lost_in(root: str, dir: str, has: Set<str>, dirs: Set<str>, mut out: Vec<str>) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(if dir.is_empty() { root } else { "$root/$dir" }) ?? [] {
+        if out.len() >= LOST { return }
+        if dir.is_empty() && (e.name == ".jj" || e.name == ".git") { continue }
+        let path = if dir.is_empty() { e.name.clone() } else { "$dir/${e.name}" }
+        if e.kind is .Dir { if dirs.contains(path) { lost_in(root, path, has, dirs, mut out) } else { out.push("$path/") } } else if !has.contains(path) { out.push(move path) }
+    }
+}
+
+/// Records the edits in a workspace, and finds what would be lost with its folder.
+pub fn run_leaving(jj: Jj, at: str, name: str, root: str) -> Found needs { std.sys.Process, std.sys.Fs } {
+    if !(std.sys.Fs.exists(root) ?? false) { return .Failed("Its folder isn't there anymore. Forget it instead.") }
+    if run_jj(jj, root, ["util", "snapshot"]) is .Err(e) { return .Failed(if e.contains("working copy is stale") { "That workspace is stale, so its latest edits aren't recorded.\nOpen it and update it first." } else { e.clone() }) }
+    let files = match run_jj(jj, root, ["file", "list", "--ignore-working-copy", "--template=path ++ \"\\n\""]) { .Ok(o) => if o.cut { return .Failed("It has too many files to check what would be lost") } else { o.out.clone() }, .Err(e) => return .Failed(e.clone()) }
+    let has: Set<str> = Set.new()
+    let dirs: Set<str> = Set.new()
+    for f in files.lines() {
+        for i in 0..f.len() { if f.byte(i) == '/' { dirs.insert(f[0..i].clone()) } }
+        has.insert(f.clone())
+    }
+    let lost: Vec<str> = []
+    lost_in(root, "", has, dirs, mut lost)
+    lost.sort()
+    let ops = run_ops(jj, at, 1)
+    if ops.is_empty() { return .Failed("Couldn't read jj's operation log") }
+    .Leaving { name: name.clone(), root: root.clone(), lost: move lost, on: ops[0].id.clone() }
+}
+
+/// What to know before a workspace is removed.
+pub fn leaving_said(name: str, root: str, lost: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["Removing “$name” deletes its folder: $root"]
+    if lost.is_empty() { out.push("Everything in there is recorded, so nothing is lost.") } else {
+        let some = std.text.join([lost[i].clone() for i in 0..std.num.min(lost.len(), 6)], ", ")
+        let more = lost.len() - std.num.min(lost.len(), 6)
+        out.push("jj doesn't have these, and Undo can't bring them back: $some${if more == 0 { "" } else if lost.len() >= LOST { " and many more" } else { " and $more more" }}")
+    }
+    out.push("Its changes stay in the repository.")
+    out
+}
+
+/// The workspace you're in.
+pub fn State.space(s: State) -> Option<view Space> { let l = s.space_log(); for i in 0..l.spaces.len() { if l.spaces[i].root == l.root { return l.spaces.get_view(i) } }; .None }
+/// The workspaces, also while the graph shows a preview.
+priv fn State.space_log(s: State) -> view Log { if s.previews() { s.real } else { s.log } }
+
+pub fn State.is_space(s: State, name: str) -> bool { if s.space() is .Some(w) { w.bare() == name } else { false } }
+
+/// Takes back the last operation, or the two that made a workspace.
+pub fn State.undo(mut s: State, move args: Vec<str>, on: str) {
+    let made = unmakes(s.log.ops)
+    if made.is_empty() { s.act(move args, on, "Undoing…"); return }
+    s.run(.Send { first: args.clone(), args: move args, on: on.clone() }, .Acting, "Undoing…")
+    for w in s.log.spaces { if w.bare() == made && !w.gone { s.to_say = "Its folder is still there: ${w.root}" } }
+}
+
+/// Where a new workspace goes: next to the folder of the repository itself.
+pub fn State.space_place(s: State, name: str) -> str {
+    let base = s.log.root.clone()
+    for w in s.log.spaces { if w.main { base = w.root.clone() } }
+    "$base-$name"
+}
+
+pub fn State.has_space(s: State, name: str) -> bool { for w in s.log.spaces { if w.bare() == name { return true } }; false }
+
+/// Why a workspace can't have this name, or nothing.
+pub fn State.space_trouble(s: State, name: str) -> str {
+    if name.is_empty() || name == s.space_was { return "" }
+    for i in 0..name.len() { if name.byte(i) <= ' ' || name.byte(i) == 127 { return "A name can't have spaces" } }
+    // It's part of a folder's name, and it's written in front of an `@`.
+    for p in ["/", "\\", "@", "\"", "'", ":"] { if name.contains(p) { return "A name can't have “$p” in it" } }
+    for p in [".", "-"] { if name.starts_with(p) { return "A name can't start with “$p”" } }
+    if s.has_space(name) { return "There's already a workspace of that name" }
+    ""
+}
+
+pub fn State.shows_spaces(s: State) -> bool { s.spacing && s.dropped is .None }
+
+/// Lays the list of workspaces out again, at the same place.
+pub fn State.respace(mut s: State) {
+    let keep = s.space_list.offset()
+    let hs: Vec<i64> = [ui.engine.units(s.space_h(w)) for w in s.log.spaces]
+    let n = hs.len()
+    s.space_list = ui.VList.from(n, 0, hs, Vec.filled(n, false), s.spaces_h(), MARK_H * 6.0)
+    let _ = s.space_list.scroll_to(keep)
+}
+pub fn State.space_h(s: State, w: Space) -> f32 { if w.name == s.space_at { MARK_H + MARK_ACTS_H } else { MARK_H } }
+
+/// Makes a workspace of the name in the field, or gives one that name.
+pub fn State.save_space(mut s: State) -> bool {
+    let name = s.space_field.value.trim()
+    if name.is_empty() || !s.idle() || s.dropped is .Some(_) || !s.space_trouble(name).is_empty() || name == s.space_was { return false }
+    if !s.space_was.is_empty() {
+        let root: str = ""
+        for w in s.log.spaces { if w.bare() == s.space_was { root = w.root.clone() } }
+        if root.is_empty() { return false }
+        // `jj` renames only the workspace that it runs in.
+        s.act(["--repository=$root", "workspace", "rename", "--", name.clone()], "", "Renaming…")
+    } else {
+        let rev: str = if s.picked() is .Some(c) { c.rev() } else { return false }
+        let to = s.space_place(name)
+        s.act(["workspace", "add", "--name=$name", "--revision=$rev", "--", move to], "", "Making a workspace…")
+    }
+    s.space_saving = true
+    s.space_at = move name
+    true
+}
+
+pub fn State.on_space(mut s: State, op: SpaceOp, name: str, mut cmds: ui.Cmds<Msg>) {
+    if op == SpaceOp.Pick { s.space_at = if s.space_at == name { "" } else { name.clone() }; s.respace(); return }
+    let found: Option<Space> = .None
+    for w in s.log.spaces { if w.name == name { found = .Some(w.clone()) } }
+    let .Some(w) = found else { return }
+    if s.dropped is .Some(_) { return }
+    let mine = w.root == s.root
+    match op {
+        .Show => s.show_commit(w.id)
+        .Open => if !mine && !w.gone { update(mut s, .Open(w.root.clone()), mut cmds) }
+        .Rename => {
+            if w.gone { return }
+            s.space_was = w.bare()
+            s.space_field.set(w.bare())
+            s.space_field.select_all()
+            cmds.focus(space_field_id())
+        }
+        .Forget => if !mine && s.idle() {
+            s.act(["workspace", "forget", "--", w.bare()], "", "Forgetting…")
+            if !w.gone { s.to_say = "Its folder is still there: ${w.root}" }
+        }
+        .Remove => if !mine && !w.main && !w.gone && s.idle() { s.run(.Leave { name: w.bare(), root: w.root.clone() }, .Planning, "Looking at what's in it…") }
+        .Pick => {}
+    }
+}

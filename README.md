@@ -40,6 +40,11 @@ before it, with the one you have now, or with any other. *Last push* shows what'
 between adds nothing to these diffs, only what you changed yourself does. An earlier version's files can be put back, with
 a preview first.
 
+Workspaces give you another folder to work in, with the same changes. The list makes one on the change that's picked, in a
+folder next to the repository's, and opens, renames, forgets or removes them. Before a folder is deleted, the edits in it are
+recorded, and Ukemi names the files that `jj` doesn't have, since those can't come back. A workspace that went stale is
+brought up to date with a button.
+
 The timeline lists every operation. Pick one and the graph shows the repository as it was then, with what's different
 now marked. Look around in it, and restore it if that's where you want to be.
 
@@ -88,6 +93,7 @@ asks your login shell. `UKEMI_JJ` overrides that.
 | `E` | Edit the change: it becomes the working copy |
 | `T` | Timeline. `↓` / `↑` go to older and newer moments, `Return` restores the one you're at, `Esc` comes back to now. |
 | `B` | Bookmarks. Type a name and `Return` puts it on the change; `Esc` closes the list. |
+| `W` | Workspaces. Type a name and `Return` makes one on the change; `Esc` closes the list. |
 | `⌘⌫` | Abandon the change |
 | `⌘Z` / `⇧⌘Z` | Undo or redo the last operation |
 | `⇧⌘F` / `⇧⌘P` | Fetch, or see what a push would send |
@@ -121,6 +127,11 @@ asks your login shell. `UKEMI_JJ` overrides that.
 - Versions come from `jj evolog`, and are compared with `jj interdiff`, which leaves out what a rebase brought in.
   Putting back a version's files is `jj restore --from`. The description stays, and changes on top are rebased.
 - Undo is `jj undo`. When it would take back edits to your files, Ukemi asks first. It doesn't undo a push.
+  `jj` refuses to undo what was done in another workspace, so Ukemi says what it was and asks. Making a workspace is two
+  operations, and one Undo takes back both. Its folder stays.
+- Removing a workspace is `jj workspace remove`. Forgetting one leaves its folder alone.
+- When a workspace is updated while it has edits that weren't recorded, `jj` keeps those as another version of the same
+  change. Ukemi says so when it happens.
 
 ## Work on it
 
@@ -143,6 +154,7 @@ repositories. `mise run shots FOLDER [REVSET]` draws the app off screen into `bu
 | `src/edit.blood`, `src/box_view.blood` | The text box for descriptions and results |
 | `src/marks.blood`, `src/marks_view.blood` | Bookmarks, and the list of them |
 | `src/ages.blood`, `src/ages_view.blood` | Versions of a change |
+| `src/spaces.blood`, `src/spaces_view.blood` | Workspaces, and the list of them |
 | `src/times_view.blood` | The timeline |
 | `src/state.blood` | The state, and what each message does to it |
 | `src/*_view.blood`, `src/view.blood`, `src/look.blood` | Drawing |

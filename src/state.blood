@@ -60,6 +60,16 @@ pub enum Msg {
     DropMark
     /// Something about a bookmark, by name: the list may be another one by the time you click.
     Mark { op: MarkOp, name: str, remote: str }
+    /// Opens or closes the list of workspaces.
+    Spaces(bool)
+    WheelSpaces(f32)
+    /// The name in its field, which makes a workspace or gives one another name.
+    NameSpace(ui.FieldChange)
+    SaveSpace
+    DropSpace
+    Space { op: SpaceOp, name: str }
+    /// Brings the files of a stale workspace up to date.
+    Renew
     /// Opens or closes the timeline: the list of operations.
     Times(bool)
     WheelTimes(f32)
@@ -216,7 +226,7 @@ pub struct Move {
 }
 
 /// What the strip above the bottom bar says or asks, when there's no preview.
-pub enum Ask { Trouble(str), UndoEdits(str), Push { lines: Vec<str>, on: str, args: Vec<str>, first: Vec<str> } }
+pub enum Ask { Trouble(str), UndoEdits(str), UndoFar { on: str, space: str, said: str }, Remove { name: str, root: str, lost: Vec<str>, on: str }, Push { lines: Vec<str>, on: str, args: Vec<str>, first: Vec<str> } }
 
 /// A description you're writing. It stays with its change while you look at others.
 pub struct Draft { pub change: str, pub text: Edit }
@@ -304,6 +314,19 @@ pub struct State {
     pub mark_field: ui.TextField = ui.TextField {}
     pub mark_rows: Vec<MarkRow> = []
     pub mark_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
+    /// The list of workspaces is open there: the one whose buttons show, the one that gets another name, whether the
+    /// name in the field is being saved, and the folder that's being removed.
+    pub spacing: bool = false
+    pub space_field: ui.TextField = ui.TextField {}
+    pub space_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
+    pub space_at: str = ""
+    pub space_was: str = ""
+    pub space_saving: bool = false
+    pub leaving: str = ""
+    /// The files of a stale workspace are being updated.
+    pub renewing: bool = false
+    /// What to say if what's running works.
+    pub to_say: str = ""
     /// The timeline is open there instead.
     pub timing: bool = false
     pub time_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
@@ -407,6 +430,7 @@ pub fn State.relist(mut s: State) {
     s.list = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(ROW_H)), Vec.filled(n, false), s.list_h(), ROW_H * 6.0)
     let _ = s.list.scroll_to(keep)
     s.remark()
+    s.respace()
     s.retime()
     s.reage()
     s.resolve_rows()
@@ -550,8 +574,13 @@ priv fn State.close(mut s: State) {
     s.note = ""
     s.drafts.clear()
     s.saving = ""
-    s.marking = false
+    s.marking = false; s.spacing = false
     s.timing = false
+    s.end_space()
+    s.space_at = ""
+    s.leaving = ""
+    s.renewing = false
+    s.to_say = ""
     s.mark_field.set("")
     s.mark_at = ""
     s.renaming = ""
@@ -585,6 +614,13 @@ priv fn State.close(mut s: State) {
     s.seek_field.set("")
     s.relist()
     s.reflow(true)
+}
+
+/// Forgets the name that was being written.
+priv fn State.end_space(mut s: State) {
+    s.space_field.set("")
+    s.space_was = ""
+    s.space_saving = false
 }
 
 /// Forgets the versions.
@@ -645,6 +681,11 @@ priv fn State.take_log(mut s: State, move l: Log) {
         if s.solve is .Some(v) { gone = true; for c in s.log.changes { if c.id == v.id { gone = false } else if c.change == v.change && c.torn && !c.fixed { newer = c.id.clone() } } }
         if gone && newer.is_empty() { s.end_solve(); s.note = "The conflicts you were resolving are gone" }
         if !gone { newer = "" }
+    }
+    if s.renewing && s.dropped is .None {
+        s.renewing = false
+        // `jj` keeps edits it hadn't recorded as another version of the same change.
+        if here < s.log.changes.len() && s.log.changes[here].here && s.log.changes[here].split { s.note = "Up to date. Your edits from before are in another version of this change." }
     }
     let moved = kept != s.at || s.to_here
     s.to_here = false
@@ -811,6 +852,14 @@ priv fn State.end_move(mut s: State) {
     s.next()
 }
 
+/// What ran didn't work, so nothing comes after it. The name stays in its field.
+priv fn State.stop_space(mut s: State) {
+    s.space_saving = false
+    s.leaving = ""
+    s.renewing = false
+    s.to_say = ""
+}
+
 /// An answer from a worker.
 pub fn State.take(mut s: State, move a: Answer) {
     let Answer { seq, got } = move a
@@ -850,6 +899,11 @@ pub fn State.take(mut s: State, move a: Answer) {
             if !s.saving.is_empty() { let done = std.mem.take(mut s.saving); s.drafts.retain { d => d.change != done }; s.typing = false }
             if s.naming { s.naming = false; s.renaming = ""; s.mark_field.set("") }
             s.note = note_of(said)
+            let more = std.mem.take(mut s.to_say)
+            if !more.is_empty() { s.note = move more }
+            if s.space_saving { s.end_space() }
+            let left = std.mem.take(mut s.leaving)
+            if !left.is_empty() { s.recent.retain { r => r != left }; s.save_recent = true }
             if s.dropped is .Some(m) { if m.cut is .Some(_) {
                 let was: Set<str> = Set.new()
                 for c in s.real.changes { was.insert(c.change.clone()) }
@@ -869,6 +923,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             if seq != s.seq { return }
             s.doing = .Nothing
             s.naming = false
+            s.stop_space()
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
@@ -888,6 +943,7 @@ pub fn State.take(mut s: State, move a: Answer) {
             if s.reread { s.end_solve() }
             s.saving = ""
             s.naming = false
+            s.stop_space()
             s.to_here = false
             if s.dropped is .Some(m) {
                 let next = m.clone()
@@ -930,7 +986,7 @@ pub fn State.take(mut s: State, move a: Answer) {
                     s.note = if lost == 0 { "The change was rewritten. What you chose is still here." } else { "The change was rewritten, and ${plural(lost, "conflict")} you resolved ${if lost == 1 { "isn't" } else { "aren't" }} the same anymore" }
                     // The box stays with its conflict.
                     if std.mem.take(mut s.own) is .Some(b) { for n in now { if n.0 == (b.file, b.piece) { s.own = .Some(Own { file: n.1.0, piece: n.1.1, text: b.text.clone(), top: b.top }) } }; if s.own is .None { s.typing = false } }
-                } else { s.own = .None; s.marking = false; s.timing = false }
+                } else { s.own = .None; s.marking = false; s.spacing = false; s.timing = false }
                 s.solve = .Some(move next)
             }
             s.refit()
@@ -943,6 +999,15 @@ pub fn State.take(mut s: State, move a: Answer) {
             // The dry run recorded your edits first.
             s.again = true
             if lines.is_empty() { if why == "Nothing to push" { s.note = move why } else { s.asks = .Some(.Trouble(move why)) } } else { s.asks = .Some(.Push { lines: move lines, on: move on, args: s.pushing.clone(), first: s.push_first.clone() }) }
+            s.refit()
+            s.next()
+        }
+        .Leaving { name, root, lost, on } => {
+            if seq != s.seq { return }
+            s.doing = .Nothing
+            // Its edits were recorded first.
+            s.again = true
+            s.asks = .Some(.Remove { name: move name, root: move root, lost: move lost, on: move on })
             s.refit()
             s.next()
         }
@@ -1014,7 +1079,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Describe => {
             if !s.can_write() || s.shows_solve() { return }
             s.beside = false
-            s.marking = false
+            s.marking = false; s.spacing = false
             s.timing = false
             if s.aging { s.end_ages(); s.show() }
             if s.draft() is .None { if s.picked() is .Some(c) { s.drafts.push(Draft { change: c.change.clone(), text: Edit.of(c.text.trim()) }) } }
@@ -1070,13 +1135,18 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let on = s.last_op()
             let (snapshot, push): (bool, bool) = if next_undo(s.log.ops) is .Some(o) { (o.snapshot, o.text.starts_with("push ")) } else { return }
             if push { s.asks = .Some(.Trouble("The last thing you did was a push, and undoing that here doesn't take it back from the remote.\nIt would only leave bookmarks in conflict, so Ukemi doesn't.")); s.refit(); return }
+            // `jj` refuses this without being told, since it may not be what you meant.
+            let far: Option<(str, str)> = if next_undo(s.log.ops) is .Some(o) { if !o.space.is_empty() && !s.is_space(o.space) { .Some((o.space.clone(), o.said())) } else { .None } } else { .None }
+            if far is .Some(f) { s.asks = .Some(.UndoFar { on: move on, space: f.0, said: f.1 }); s.refit(); return }
             if snapshot { s.asks = .Some(.UndoEdits(move on)); s.refit(); return }
-            s.act(["undo"], on, "Undoing…")
+            s.undo(["undo"], on)
         }
         .Redo => {
             if !s.idle() || s.dropped is .Some(_) || !can_redo(s.log.ops) { return }
             let on = s.last_op()
-            s.act(["redo"], on, "Redoing…")
+            // What was undone elsewhere is what you see gone, so there's nothing to ask.
+            let args: Vec<str> = ["redo", "--allow-cross-workspace"]
+            if remakes(s.log.ops) { s.run(.Send { first: args.clone(), args: move args, on: move on }, .Acting, "Redoing…") } else { s.act(move args, on, "Redoing…") }
         }
         .Fetch => if s.idle() && s.dropped is .None { s.run(.Fetch, .Acting, "Fetching…") }
         .Push => if s.idle() && s.dropped is .None { s.plan_push([], []) }
@@ -1122,6 +1192,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !s.idle() { return }
             match std.mem.take(mut s.asks) {
                 .Some(.UndoEdits(on)) => s.act(["undo"], on, "Undoing…")
+                .Some(.UndoFar { on, .. }) => s.undo(["undo", "--allow-cross-workspace"], on)
+                .Some(.Remove { name, root, on, .. }) => {
+                    let args: Vec<str> = ["workspace", "remove", "--", name.clone()]
+                    s.leaving = root.clone()
+                    s.act(move args, on, "Removing…")
+                }
                 .Some(.Push { on, args, first, .. }) => {
                     let all: Vec<str> = ["git", "push"]
                     for a in args { all.push(a.clone()) }
@@ -1138,7 +1214,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.asks is .None && s.shows_twin() { update(mut s, .Beside, mut cmds); return }
             // One thing at a time: what's asked comes before the list behind it.
             if s.asks is .None && s.shows_ages() { update(mut s, .Ages(false), mut cmds); return }
-            if s.asks is .None { s.marking = false; s.timing = false }
+            if s.asks is .None { s.marking = false; s.spacing = false; s.timing = false }
             s.asks = .None
             s.note = ""
             s.refit()
@@ -1146,6 +1222,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Marks(on) => {
             if s.root.is_empty() || s.dropped is .Some(_) { return }
             s.marking = on
+            s.spacing = false
             s.timing = false
             s.renaming = ""
             s.mark_field.set("")
@@ -1154,7 +1231,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Solve => {
             if !s.idle() || s.shows_solve() || !s.can_solve() { return }
-            s.marking = false
+            s.marking = false; s.spacing = false
             s.timing = false
             // What was chosen before is still there.
             if s.shows_solve() { s.refit(); return }
@@ -1196,14 +1273,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Absorb => {
             if !s.idle() || s.cuts() || !s.can_absorb() { return }
             let c = s.log.changes[s.at].clone()
-            s.marking = false
+            s.marking = false; s.spacing = false
             s.timing = false
             s.dropped = .Some(Move { from: c.clone(), onto: c.clone(), how: .Absorb })
             s.try_move()
         }
         .Cut => {
             if s.cuts() || !s.can_cut() { return }
-            s.marking = false
+            s.marking = false; s.spacing = false
             s.timing = false
             if s.cut_of != s.drawn {
                 s.picks = if s.diff() is .Some(d) { no_picks(d.files) } else { return }
@@ -1237,7 +1314,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.root.is_empty() || s.dropped is .Some(_) || s.cuts() || s.draft() is .Some(_) { return }
             if on { if s.picked() is .Some(c) { if c.root { return } } }
             s.end_ages()
-            s.marking = false
+            s.marking = false; s.spacing = false
             s.timing = false
             s.aging = on
             s.show()
@@ -1302,7 +1379,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.renaming.is_empty() { let _ = s.mark_list.scroll_to(0) }
         }
         .DropMark => {
-            if s.renaming.is_empty() && s.mark_field.value.is_empty() { s.marking = false; cmds.focus(ui.Id.none()) }
+            if s.renaming.is_empty() && s.mark_field.value.is_empty() { s.marking = false; s.spacing = false; cmds.focus(ui.Id.none()) }
             s.renaming = ""
             s.mark_field.set("")
             s.remark()
@@ -1319,9 +1396,27 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
         }
         .Mark { op, name, remote } => s.on_mark(op, name, remote, mut cmds)
+        .Spaces(on) => {
+            if s.root.is_empty() || s.dropped is .Some(_) { return }
+            s.marking = false
+            s.timing = false
+            s.spacing = on
+            s.end_space()
+            s.refit()
+            cmds.focus(if on { space_field_id() } else { ui.Id.none() })
+        }
+        .WheelSpaces(dy) => { let _ = s.space_list.scroll_by(dy) }
+        .NameSpace(c) => { let _ = s.space_field.apply_change(c) }
+        .SaveSpace => if s.save_space() { cmds.focus(ui.Id.none()) }
+        .DropSpace => {
+            if s.space_was.is_empty() && s.space_field.value.is_empty() { s.spacing = false; cmds.focus(ui.Id.none()) }
+            s.end_space()
+        }
+        .Space { op, name } => s.on_space(op, name, mut cmds)
+        .Renew => if s.idle() && s.dropped is .None && s.log.stale { s.act(["workspace", "update-stale"], "", "Updating the files…"); s.renewing = true }
         .Times(on) => {
             if s.root.is_empty() || (s.dropped is .Some(_) && !s.in_past()) { return }
-            s.marking = false
+            s.marking = false; s.spacing = false
             s.timing = on
             s.refit()
             cmds.focus(ui.Id.none())

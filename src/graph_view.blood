@@ -113,10 +113,12 @@ pub fn log_side(s: State, mut v: ui.View<Msg>) {
         filter_bar(s, mut v)
         let said = s.said()
         if !said.is_empty() {
-            v.col("said", ui.Box { h: .Fixed(s.error_h()), pad: ui.Insets.xy(14.0, 6.0) }) { mut v =>
+            // It can be solved with a button.
+            let old = s.log_error.is_empty() && s.log.stale
+            v.row("said", ui.Box { h: .Fixed(s.error_h()), align: .Center, pad: ui.Insets.xy(14.0, 6.0) }) { mut v => v.col("ls", ui.Box { w: .Hug }) { mut v =>
                 let ls = said.lines()
-                for i in 0..ls.len() { v.row_ix(i, ui.Box { h: .Fixed(16.0) }) { mut v => clipped(mut v, "t", ls[i], s.split - 28.0, 11.5, ui.FACE_MONO, if s.log_error.is_empty() { AMBER } else { RED }) } }
-            }
+                for i in 0..ls.len() { v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(16.0) }) { mut v => clipped(mut v, "t", ls[i], s.split - (if old { 110.0 } else { 28.0 }), 11.5, ui.FACE_MONO, if s.log_error.is_empty() { AMBER } else { RED }) } }
+            }; v.space(); if old { push(mut v, "renew", "Update", true, .Renew) } }
         }
         if s.log.changes.is_empty() {
             v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", "No changes match", 13.0, ui.FACE_REGULAR, FAINT) }

@@ -20,6 +20,7 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - [ ] A click on the map of a file
 - [ ] Copying what's selected, and selecting text in the panes for conflicts
 - [ ] Double and triple clicks on text
+- [ ] Renaming and forgetting a workspace
 - [ ] ⌘G and ⇧⌘G, and the keys for versions
 - [ ] The three panes giving way to the list in a narrow window
 
@@ -27,7 +28,6 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 
 - [ ] VoiceOver. Only the accessibility tree and clicks sent through it were checked.
 - [ ] Choosing a valid repository in the Open panel. The panel opened, and a folder without one gave its error.
-- [ ] A stale working copy
 - [ ] Previews of a drag in a very large repository
 - [ ] A graph of thousands of changes
 - [ ] A remote that wants a password, or an SSH host that isn't known yet: there's no terminal to answer in
@@ -46,9 +46,11 @@ Paths that work as far as the tests go, or were never tried. Take one off once i
 - A drag doesn't scroll the graph, so both changes must be in sight.
 - The timeline lists the last 1000 operations, and shows a moment only if your revset worked then.
 - Dragging over lines to split them works in one column only.
-- Dragging to select text doesn't scroll the diff. For more than fits, scroll and `⇧` click where it should end.
 - Side by side, ⌘F looks through the file that's open. In the panes for conflicts there's no search.
 - A version's files can be put back only if it had the same parents as the change has now.
+- A new workspace goes in a folder next to the repository's. To put it elsewhere, use `jj workspace add`.
+- The list doesn't say which other workspaces are stale or have edits that aren't recorded. Opening one does.
+- With `snapshot.auto-update-stale` on, `jj` updates a stale workspace by itself, and Ukemi can't say that it did.
 - A change shows its last 500 versions.
 - An image that changed is only said to be binary.
 - A file whose whole diff is over 32 MB shows only what's around its edits side by side.

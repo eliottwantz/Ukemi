@@ -15,6 +15,7 @@ priv fn top_bar(s: State, mut v: ui.View<Msg>) {
         if s.root.is_empty() { return }
         say(mut v, "name", base_name(s.root), 14.0, ui.FACE_SEMIBOLD, TEXT)
         clipped(mut v, "path", s.root, std.num.max<f32>(s.w - 860.0, 60.0), 12.0, ui.FACE_REGULAR, FAINT)
+        if s.log.spaces.len() > 1 || s.real.spaces.len() > 1 { if s.space() is .Some(w) { chip(mut v, "space", "${w.name}@", GREEN) } }
         v.space()
         if s.doing == Doing.Listing || !s.diffing.is_empty() { say(mut v, "busy", "Working…", 12.0, ui.FACE_REGULAR, FAINT) }
         if s.can_seek() { seek_bar(s, mut v) }
@@ -99,7 +100,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(.Char { ch: 'f' }, up, .Fetch)
             v.key(.Char { ch: 'p' }, up, .Push)
             if !s.typing { letters(s, mut v) }
-            v.row("sides", ui.Box { h: .Fill }) { mut v => if s.panes is .Some(p) && s.shows_solve() { merge_side(s, p, mut v); return }; if s.shows_twin() { twin_side(s, mut v); return }; log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_solve() { solve_side(s, mut v) } else { change_side(s, mut v) } }
+            v.row("sides", ui.Box { h: .Fill }) { mut v => if s.panes is .Some(p) && s.shows_solve() { merge_side(s, p, mut v); return }; if s.shows_twin() { twin_side(s, mut v); return }; log_side(s, mut v); edge(s, mut v); if s.shows_marks() { marks_side(s, mut v) } else if s.shows_spaces() { spaces_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_solve() { solve_side(s, mut v) } else { change_side(s, mut v) } }
             foot(s, mut v)
         }
     }
@@ -124,6 +125,7 @@ priv fn letters(s: State, mut v: ui.View<Msg>) {
     age_keys(s, mut v)
     v.key(.Char { ch: 'n' }, none, .New)
     v.key(.Char { ch: 'b' }, none, .Marks(true))
+    v.key(.Char { ch: 'w' }, none, .Spaces(true))
     v.key(.Char { ch: 't' }, none, .Times(!s.shows_times()))
     v.key(.Char { ch: 'e' }, none, .EditHere)
     v.key(.Backspace, ui.Mods { cmd: true }, .Abandon)

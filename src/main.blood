@@ -65,7 +65,8 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         7 => .Some(([.Beside], "versions-beside"))
         8 => .Some(([.Beside, .Ages(false), .WheelLog(2000.0), .WheelDiff(100000.0)], "ends"))
         9 => .Some(([.Filter], "filtered"))
-        10 => .Some(([.Leave], "first"))
+        10 => .Some(([.Spaces(true)], "spaces"))
+        11 => .Some(([.Leave], "first"))
         _ => .None
     }
 }

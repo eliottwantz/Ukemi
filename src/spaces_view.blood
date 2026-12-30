@@ -1,0 +1,73 @@
+/// The list of workspaces, in the place of the diff. A new one goes on what's picked in the graph beside it.
+namespace ukemi
+
+priv fn does(mut v: ui.View<Msg>, key: str, label: str, w: Space, op: SpaceOp) { push(mut v, key, label, false, .Space { op, name: w.name.clone() }) }
+
+priv fn space_row(s: State, i: u64, w: Space, mut v: ui.View<Msg>) {
+    let open = w.name == s.space_at
+    let mine = w.root == s.root
+    let room = s.diff_w()
+    let st = v.style(ui.Style { bg: .Some(rgb(if open { HOVER } else { BG })), hover_bg: if open { .None } else { .Some(rgb(HOVER)) } })
+    v.col_ix(i, ui.Box { h: .Fixed(s.space_h(w)), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+        v.on_click(.Space { op: .Pick, name: w.name.clone() })
+        v.row("a", ui.Box { h: .Fixed(MARK_H), align: .Center, gap: 8.0 }) { mut v =>
+            v.col("t", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                v.row("n", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    clipped(mut v, "n", w.bare(), (room - 190.0) * 0.4, 13.0, ui.FACE_MEDIUM, TEXT)
+                    if mine { chip(mut v, "on", "You're here", GREEN) }
+                    clipped(mut v, "c", if w.text.is_empty() { w.change } else { w.text }, (room - 190.0) * 0.6 - 90.0, 12.0, ui.FACE_REGULAR, MUTED)
+                }
+                clipped(mut v, "s", if w.gone { if w.root.is_empty() { "Its folder isn't there" } else { "Its folder isn't there: ${w.root}" } } else { w.root }, room - 130.0, 11.5, ui.FACE_REGULAR, if w.gone { AMBER } else { FAINT })
+            }
+            v.space()
+            if !mine && !w.gone { does(mut v, "open", "Open", w, .Open) }
+        }
+        if !open { return }
+        v.row("b", ui.Box { h: .Fixed(MARK_ACTS_H - 8.0), align: .Center, gap: 6.0 }) { mut v =>
+            does(mut v, "show", "Show", w, .Show)
+            if !w.gone { does(mut v, "name", "Rename", w, .Rename) }
+            if !mine && !w.main { does(mut v, "forget", "Forget", w, .Forget) }
+            if !mine && !w.main && !w.gone { does(mut v, "remove", "Remove…", w, .Remove) }
+        }
+    }
+}
+
+pub fn spaces_side(s: State, mut v: ui.View<Msg>) {
+    v.col("spaces", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(BG)) }) }) { mut v =>
+        let name = s.space_field.value.trim()
+        let bad = s.space_trouble(name)
+        let naming = !s.space_was.is_empty()
+        v.col("top", ui.Box { h: .Fixed(MARKS_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
+                say(mut v, "t", "Workspaces", 16.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                push(mut v, "x", "Close", false, .Spaces(false))
+            }
+            v.row("f", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
+                let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 7.0, color: .Some(rgb(if s.space_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+                v.text_field("name", if naming { "New name" } else { "Name a new workspace" }, s.space_field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .NameSpace(move c) }
+                v.on_key(.Enter, ui.Mods {}, .SaveSpace)
+                v.on_key(.Escape, ui.Mods {}, .DropSpace)
+                if naming { push(mut v, "keep", "Cancel", false, .DropSpace) }
+                if !name.is_empty() && bad.is_empty() && name != s.space_was { push(mut v, "save", if naming { "Rename" } else { "Create" }, true, .SaveSpace) }
+            }
+            v.row("to", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+                let on: str = if s.picked() is .Some(c) { named(c) } else { "" }
+                let text = if !bad.is_empty() { bad } else if naming { "Renaming ${s.space_was}. Its folder keeps its name." } else if name.is_empty() { "Another folder to work in, with the same changes. It starts on: $on" } else { "In ${s.space_place(name)}, on: $on" }
+                clipped(mut v, "t", text, s.diff_w() - 36.0, 12.0, ui.FACE_REGULAR, if bad.is_empty() { MUTED } else { RED })
+            }
+        }
+        if s.log.spaces.is_empty() {
+            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", "The workspaces couldn't be read", 13.0, ui.FACE_REGULAR, FAINT) }
+            return
+        }
+        v.row("rows", ui.Box { h: .Fixed(s.spaces_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let at = s.space_list.shown()
+            v.list("list", ui.Box { h: .Fill }, at) { mut v => for i in at.first..std.num.min(at.end, s.log.spaces.len()) { space_row(s, i, s.log.spaces[i], mut v) } }
+            let total: f32 = 0.0
+            for w in s.log.spaces { total += s.space_h(w) }
+            thumb(mut v, s.space_list, total, s.spaces_h())
+        }
+        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelSpaces(dy)) } else { .Pass } }
+    }
+}

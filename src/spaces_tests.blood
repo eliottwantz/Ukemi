@@ -1,0 +1,241 @@
+/// Workspaces: against the real `jj`, and in the window.
+namespace ukemi
+
+priv fn space_of(l: Log, name: str) -> Space { for w in l.spaces { if w.name == name { return w.clone() } }; Space { name: "" } }
+priv fn names_of(l: Log) -> str { std.text.join([w.name.clone() for w in l.spaces], " ") }
+
+test "workspaces are made, renamed, forgotten and removed, and what jj doesn't have is told first" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/main"
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        let l = log_of(at, "")
+        assert l.spaces.len() == 1 && l.spaces[0].main && !l.spaces[0].gone && l.spaces[0].root == l.root
+        // What the app asks for, for the name in its field.
+        let s = State {}
+        s.take(Answer { seq: 0, got: .Log(l.clone()) })
+        for i in 0..l.changes.len() { if l.changes[i].title() == "left" { s.at = i } }
+        s.outbox.clear()
+        s.space_field.set("side")
+        assert s.save_space()
+        let made = s.outbox[0].what.clone()
+        assert doing(at, made) is .Did(_)
+        let side = "${l.root}-side"
+        let l2 = log_of(at, "")
+        let w = space_of(l2, "side")
+        assert names_of(l2) == "default side" && w.root == side && !w.main && !w.gone
+        // It's on the change that was picked.
+        for c in l2.changes { if c.id == w.id { assert c.spaces == ["side"] && c.parents == [titled(l2, "left").id] } }
+        assert last(l2).contains("workspace")
+        // Seen from there, it's the one you're in.
+        let l3 = log_of(side, "")
+        assert l3.root == side && names_of(l3) == "default side" && space_of(l3, "default").main
+
+        // Edits there are recorded before the question, and what jj ignores is named: a folder as one.
+        std.sys.write_text("$side/new.txt", "mine\n")?
+        std.sys.write_text("$side/.gitignore", ".env\nout\n/in/*.log\n")?
+        std.sys.write_text("$side/.env", "secret\n")?
+        for d in ["out/deep", "in"] { std.sys.Fs.make_dir_all("$side/$d")? }
+        for f in ["out/deep/a", "out/b", "in/kept", "in/x.log"] { std.sys.write_text("$side/$f", "x\n")? }
+        let on = ""
+        if doing(at, .Leave { name: "side", root: side.clone() }) is .Leaving { lost, on: o, .. } { on = o.clone(); std.test.assert_eq("lost", std.text.join(lost, " "), ".env in/x.log out/") }
+        assert !on.is_empty() && log_of(at, "").ops[0].id == on
+        // Something happens in between, so the answer to the question doesn't count.
+        let _ = jj(at, ["describe", "-m", "other"])?
+        assert doing(at, .Act { args: ["workspace", "remove", "--", "side"], on: on.clone() }) is .Moved && std.sys.Fs.exists(side)?
+        std.test.assert_eq("rename", act_on(at, ["--repository=$side", "workspace", "rename", "--", "blue"]), "ok")
+        assert names_of(log_of(at, "")) == "blue default"
+        assert doing(at, .Leave { name: "blue", root: side.clone() }) is .Leaving { on: o2, .. } && doing(at, .Act { args: ["workspace", "remove", "--", "blue"], on: o2.clone() }) is .Did(_)
+        assert !std.sys.Fs.exists(side)? && names_of(log_of(at, "")) == "default"
+        // Its edits are still in the repository.
+        assert jj(at, ["log", "--no-graph", "-r", "files(\"new.txt\")", "-T", "\"x\""])? == "x"
+        // Undo brings back the workspace without its folder, and then it can only be forgotten.
+        let _ = act_on(at, ["undo"])
+        assert space_of(log_of(at, ""), "blue").gone
+        assert doing(at, .Leave { name: "blue", root: side.clone() }) is .Failed(_)
+        std.test.assert_eq("forget", act_on(at, ["workspace", "forget", "--", "blue"]), "ok")
+        assert names_of(log_of(at, "")) == "default"
+    }
+}
+
+/// Runs what the app asks for, and lists what comes of it.
+priv fn run_it(mut s: State, at: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    let j = job(mut s)
+    let got = doing(at, j.what)
+    assert got is .Did(_)
+    s.take(Answer { seq: j.seq, got: move got })
+    let l = job(mut s)
+    s.take(Answer { seq: l.seq, got: doing(at, l.what) })
+    s.outbox.clear()
+    s.diffing = ""
+}
+
+test "making a workspace is undone and redone as one thing, and what another one did is asked about" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/main"
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        let _ = jj(at, ["config", "set", "--repo", "snapshot.auto-update-stale", "false"])?
+        let _ = jj(at, ["workspace", "add", "--name=side", "-r", "@", "${t.path()}/side"])?
+        let was = log_of(at, "")
+        let parent = space_of(was, "side").id
+        assert last(was) == "make workspace side"
+        let s = State {}
+        s.take(Answer { seq: 0, got: .Log(move was) })
+        s.outbox.clear()
+        s.diffing = ""
+        go(mut s, .Undo)
+        run_it(mut s, at)
+        assert names_of(s.log) == "default" && s.note.contains("still there")
+        go(mut s, .Redo)
+        run_it(mut s, at)
+        assert names_of(s.log) == "default side" && space_of(s.log, "side").id == parent
+        // Something in the other one: `jj` would refuse, so it's a question.
+        let _ = jj("${t.path()}/side", ["describe", "-m", "from there"])?
+        s.take(Answer { seq: s.seq, got: .Log(log_of(at, "")) })
+        s.outbox.clear()
+        s.diffing = ""
+        assert act_on(at, ["undo"]).contains("Refusing")
+        go(mut s, .Undo)
+        assert s.outbox.is_empty() && s.strip_lines()[0].contains("“side”: describe")
+        go(mut s, .Yes)
+        run_it(mut s, at)
+        assert titled(s.log, "from there").id.is_empty() && names_of(s.log) == "default side"
+    }
+}
+
+test "a stale workspace is brought up to date, and edits in it aren't lost" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/main"
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        // Your own config may have it done without asking.
+        let _ = jj(at, ["config", "set", "--repo", "snapshot.auto-update-stale", "false"])?
+        let side = "${t.path()}/side"
+        let _ = jj(at, ["workspace", "add", "--name=side", "-r", "@", side.clone()])?
+        std.sys.write_text("$at/a.txt", "from here\n")?
+        assert !log_of(at, "").stale
+        // The change under it was rewritten, and there are edits that nothing has recorded.
+        std.sys.write_text("$side/mine.txt", "mine\n")?
+        let l = log_of(side, "")
+        assert l.stale && l.changes.len() > 0
+        assert doing(at, .Leave { name: "side", root: side.clone() }) is .Failed(e) && e.contains("stale")
+        let s = State {}
+        s.take(Answer { seq: 0, got: .Log(move l) })
+        s.outbox.clear()
+        s.diffing = ""
+        assert s.said().contains("somewhere else")
+        let c = ui.Cmds.new<Msg>()
+        update(mut s, .Renew, mut c)
+        let j = s.outbox[0].clone()
+        let got = doing(side, j.what)
+        assert got is .Did(_)
+        s.take(Answer { seq: j.seq, got: move got })
+        assert std.sys.Fs.read_text("$side/a.txt")? == "from here\n"
+        let now = log_of(side, "")
+        assert !now.stale
+        s.take(Answer { seq: s.seq, got: .Log(move now) })
+        assert s.note.contains("another version") && !s.renewing
+        assert jj(side, ["log", "--no-graph", "-r", "files(\"mine.txt\")", "-T", "\"x\""])? == "x"
+    }
+}
+
+/// Two workspaces, and one whose folder is gone. You're in the first.
+priv fn spaced() -> State needs { std.test.Asserts } {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    s.log.spaces = [Space { name: "default", root: "/r", id: "a", main: true }, Space { name: "side", root: "/r-side", id: "c", text: "Side work" }, Space { name: "\"o'dd\"", root: "/x", id: "zz", gone: true }]
+    s.relist()
+    s
+}
+
+test "the list of workspaces makes, renames, opens and removes them" {
+    let s = spaced()
+    go(mut s, .Pick(1))
+    s.outbox.clear()
+    s.diffing = ""
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Char { ch: 'w' } }, draw, on)
+    show(mut w, s)
+    assert s.shows_spaces()
+    // Letters go into the field.
+    typed(mut s, mut w, "fix")
+    assert s.space_field.value == "fix"
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let j = job(mut s)
+    std.test.assert_eq("add", args_of(j), "workspace add --name=fix --revision=exactly(change_id(c2), 1) -- /r-fix")
+    // It fails: the name is still there to correct.
+    s.take(Answer { seq: j.seq, got: .Failed("No") })
+    assert s.space_field.value == "fix" && !s.space_saving
+    s.outbox.clear()
+    s.doing = .Nothing
+    for bad in ["a b", "a/b", "-x", "..", "side", "a@b"] { assert !s.space_trouble(bad).is_empty() }
+    assert s.space_trouble("fix-2").is_empty()
+    go(mut s, .DropSpace)
+    show(mut w, s)
+
+    // The row of the second one: its buttons, and then "Show".
+    let y = TOP_H + MARKS_TOP_H + MARK_H
+    click(mut w, mut s, s.split + 60.0, y + MARK_H / 2.0)
+    assert s.space_at == "side" && s.outbox.is_empty()
+    show(mut w, s)
+    click(mut w, mut s, s.split + EDGE_W + 40.0, y + MARK_H + MARK_ACTS_H / 2.0 - 4.0)
+    assert s.at == 2
+    s.outbox.clear()
+    s.diffing = ""
+    go(mut s, .Space { op: .Rename, name: "side" })
+    s.space_field.set("blue")
+    go(mut s, .SaveSpace)
+    let r = job(mut s)
+    std.test.assert_eq("rename", args_of(r), "--repository=/r-side workspace rename -- blue")
+    s.take(Answer { seq: r.seq, got: .Did("") })
+    assert s.space_field.value.is_empty() && s.space_was.is_empty() && s.space_at == "blue"
+    s.outbox.clear()
+    s.doing = .Nothing
+
+    // One that's gone can only be forgotten, and the one you're in can't be.
+    for op in [SpaceOp.Open, SpaceOp.Rename, SpaceOp.Remove] { go(mut s, .Space { op, name: "\"o'dd\"" }) }
+    for op in [SpaceOp.Open, SpaceOp.Forget, SpaceOp.Remove] { go(mut s, .Space { op, name: "default" }) }
+    assert s.outbox.is_empty() && s.root == "/r" && s.space_was.is_empty()
+    go(mut s, .Space { op: .Forget, name: "\"o'dd\"" })
+    std.test.assert_eq("forget", args_of(job(mut s)), "workspace forget -- o'dd")
+    s.doing = .Nothing
+
+    // Removing asks first, with what would be lost.
+    s.recent = ["/r", "/r-side"]
+    go(mut s, .Space { op: .Remove, name: "side" })
+    let k = job(mut s)
+    assert k.what is .Leave { name, root } && name == "side" && root == "/r-side"
+    s.take(Answer { seq: k.seq, got: .Leaving { name: "side", root: "/r-side", lost: [".env", "out/"], on: "op9" } })
+    assert s.strip_lines()[1].contains(".env, out/") && s.recent.len() == 2
+    show(mut w, s)
+    s.outbox.clear()
+    s.doing = .Nothing
+    go(mut s, .Yes)
+    let y2 = job(mut s)
+    std.test.assert_eq("remove", args_of(y2), "workspace remove -- side")
+    assert y2.what is .Act { on: o, .. } && o == "op9"
+    s.take(Answer { seq: y2.seq, got: .Did("") })
+    assert s.recent == ["/r"]
+    // No does nothing.
+    s.outbox.clear()
+    s.doing = .Nothing
+    s.asks = .Some(.Remove { name: "side", root: "/r-side", lost: [], on: "op9" })
+    assert s.strip_lines()[1].contains("nothing is lost")
+    go(mut s, .No)
+    assert s.outbox.is_empty() && s.asks is .None && s.shows_spaces()
+    go(mut s, .Space { op: .Open, name: "side" })
+    assert job(mut s).at == "/r-side" && s.root.is_empty()
+}
+
+test "many things that would be lost are cut short" {
+    let said = leaving_said("a", "/a", ["f$i" for i in 0..9])
+    assert said[1].ends_with("f5 and 3 more")
+}

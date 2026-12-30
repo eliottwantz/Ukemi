@@ -73,6 +73,8 @@ pub struct Log {
     /// Every bookmark. Empty for a preview.
     pub marks: Vec<Mark> = []
     pub remotes: Vec<str> = []
+    /// Every workspace. Empty for a preview.
+    pub spaces: Vec<Space> = []
     /// The commits that took lines in, in the preview of an absorb.
     pub into: Vec<str> = []
 }
@@ -84,6 +86,8 @@ pub struct Log {
     pub snapshot: bool = false
     pub root: bool = false
     pub at: str = "0"
+    /// The workspace it was done in, if any.
+    pub space: str = ""
 }
 /// How many of them are listed. Reading a thousand takes a few hundredths of a second.
 pub const OPS: u64 = 1000
@@ -96,6 +100,25 @@ pub fn next_undo(ops: Vec<Op>) -> Option<view Op> {
         while i < ops.len() && ops[i].id != to { i += 1 }
     }
     .None
+}
+
+/// `jj` makes a workspace in two operations: this is the start of what the second one is called, and of the first.
+const MADE_SPACE: str = "create initial working-copy commit in workspace "
+const ADDED_SPACE: str = "add workspace '"
+
+/// The workspace that the next undo takes back the making of. That takes two of them.
+pub fn unmakes(ops: Vec<Op>) -> str {
+    let id: str = if next_undo(ops) is .Some(o) { if !o.text.starts_with(MADE_SPACE) { return "" }; o.id.clone() } else { return "" }
+    for i in 0..ops.len() { if ops[i].id == id { return if i + 1 < ops.len() && ops[i + 1].text.starts_with(ADDED_SPACE) { ops[i].text[MADE_SPACE.len()..].clone() } else { "" } } }
+    ""
+}
+
+/// Whether one redo would bring back only half of a new workspace.
+pub fn remakes(ops: Vec<Op>) -> bool {
+    if ops.len() < 2 || !ops[0].text.starts_with("undo: ") || !ops[1].text.starts_with("undo: ") { return false }
+    let to = went_to(ops[1].text) ?? return false
+    for o in ops { if o.id == to { return o.text.starts_with(ADDED_SPACE) } }
+    false
 }
 
 /// Whether there's an undo to take back.
@@ -119,6 +142,7 @@ pub fn Op.said(o: Op) -> str {
     if o.snapshot { return "edited files" }
     if o.text.starts_with("undo: ") { return "undo" }
     if o.text.starts_with("redo: ") { return "redo" }
+    if o.text.starts_with(MADE_SPACE) { return "make workspace ${o.text[MADE_SPACE.len()..]}" }
     let words: Vec<str> = []
     for w in o.text.split(" ") { words.push(if is_id(w) { w[0..8].clone() } else { w.clone() }) }
     std.text.join(words, " ")
@@ -154,6 +178,8 @@ pub enum What {
     Mend { mend: Mend, revset: str, on: str }
     /// What a push with these arguments would send, if `first` had run. Without that it's empty.
     Plan { args: Vec<str>, first: Vec<str> }
+    /// What would be lost with the folder of a workspace.
+    Leave { name: str, root: str }
     /// Runs `first` and then `args`, if `on` is still the last operation.
     Send { first: Vec<str>, args: Vec<str>, on: str }
 }
@@ -176,6 +202,8 @@ pub enum Found {
     Tried { log: Log, op: str, on: str }
     /// `more` files weren't read.
     Torn { id: str, files: Vec<Torn>, more: u64 }
+    /// What's in a workspace's folder that `jj` doesn't have, and the last operation once its edits are recorded.
+    Leaving { name: str, root: str, lost: Vec<str>, on: str }
     /// `lines` is empty when there's nothing to push, and `why` says so.
     Plan { lines: Vec<str>, why: str, on: str }
 }
@@ -287,7 +315,7 @@ pub fn run_raw(jj: Jj, at: str, args: Vec<str>) -> Result<Vec<u8>, str> needs { 
 }
 
 /// Lists the repository, or what it is after the operation `op`.
-priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs { std.sys.Process } {
+priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs { std.sys.Process, std.sys.Fs } {
     // `jj` runs inside the folder, so it calls it ".", which says nothing to someone who just picked it.
     let root = match run_jj(jj, at, ["root", "--ignore-working-copy"]) { .Ok(o) => o.out.trim(), .Err(e) => return .Err(e.replace("in \".\"", "in $at")) }
     let revset = asked.trim()
@@ -316,17 +344,22 @@ priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs 
             let ops = if op.is_empty() { run_ops(jj, root, OPS) } else { [] }
             let marks: Vec<Mark> = if op.is_empty() { run_marks(jj, root, "") } else { unstar(mut changes, run_marks(jj, root, op)); [] }
             let remotes: Vec<str> = if op.is_empty() { run_remotes(jj, root) } else { [] }
-            .Ok(Log { marks: move marks, remotes: move remotes, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
+            .Ok(Log { marks: move marks, spaces: if op.is_empty() { run_spaces(jj, root) } else { [] }, remotes: move remotes, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops })
         }
     }
 }
 
 /// The last operations. None of them if they can't be read: then there's no undo, and the graph still shows.
-priv fn run_ops(jj: Jj, at: str, most: u64) -> Vec<Op> needs { std.sys.Process } {
-    let t = "json({\"id\" => id, \"text\" => description, \"snapshot\" => snapshot, \"root\" => root, \"at\" => time.end().format(\"%s\")}) ++ \"\\n\""
+pub fn run_ops(jj: Jj, at: str, most: u64) -> Vec<Op> needs { std.sys.Process } {
+    let t = "json({\"id\" => id, \"text\" => description, \"snapshot\" => snapshot, \"root\" => root, \"space\" => workspace_name, \"at\" => time.end().format(\"%s\")}) ++ \"\\n\""
     let .Ok(o) = run_jj(jj, at, ["op", "log", "--no-graph", "--limit=$most", "--template=$t", "--ignore-working-copy"]) else { return [] }
     let out: Vec<Op> = []
-    for l in o.out.lines() { if l.starts_with("{") { out.push(try { std.json.decode<Op>(l.clone())? } catch { std.json.Bad { .. } => return [] }) } }
+    for l in o.out.lines() { if l.starts_with("{") { 
+        let o = try { std.json.decode<Op>(l.clone())? } catch { std.json.Bad { .. } => return [] }
+        // It's written as in a revset: `name@`, in quotes if it has to be.
+        if o.space.ends_with("@") { let name = o.space[0..o.space.len() - 1].clone(); o.space = bare_name(name) }
+        out.push(move o)
+    } }
     out
 }
 
@@ -366,7 +399,7 @@ priv fn fetch(jj: Jj, at: str) -> Found needs { std.sys.Process } {
 /// The same command, on an operation that never joins the repository's history. Its files, its bookmarks in Git
 /// and its operation log stay as they are. Applying it runs the command again rather than integrating this one,
 /// because `jj op integrate` adds operations of its own, and then one undo isn't enough.
-pub fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process } {
+pub fn attempt(jj: Jj, at: str, args: Vec<str>, revset: str) -> Found needs { std.sys.Process, std.sys.Fs } {
     let on = match settle(jj, at) { .Ok(o) => o.clone(), .Err(e) => return .Failed(e.clone()) }
     let absorbs = args.len() > 0 && args[0] == "absorb"
     let restores = args.len() > 1 && args[0] == "op"
@@ -464,6 +497,7 @@ pub fn run(jj: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std.
         }
         .Ages { id } => run_ages(jj, job.at, id)
         .Fetch => fetch(jj, job.at)
+        .Leave { name, root } => run_leaving(jj, job.at, name, root)
         .Act { args, on } => act(jj, job.at, args, on)
         .Try { args, revset } => attempt(jj, job.at, args, revset)
         .Cut { cut, how, revset, on } => run_cut(jj, job.at, cut, how, revset, on)

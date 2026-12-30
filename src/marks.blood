@@ -202,6 +202,17 @@ pub fn State.remark(mut s: State) {
     let _ = s.mark_list.scroll_to(keep)
 }
 
+/// Goes to a commit. If it isn't listed it joins what is. The field says so, and emptying that goes back.
+pub fn State.show_commit(mut s: State, id: str) {
+    for i in 0..s.log.changes.len() { if s.log.changes[i].id == id { s.pick(i); return } }
+    s.goal = id.clone()
+    s.asked = "(${s.log.revset}) | commit_id($id)"
+    let revset = s.asked.clone()
+    s.field.set(revset)
+    let root = s.root.clone()
+    s.ask(root)
+}
+
 /// Works out a push of only this, or of what `jj` pushes by itself.
 /// `first` is what `jj` needs before it can.
 pub fn State.plan_push(mut s: State, move args: Vec<str>, move first: Vec<str>) {
@@ -227,13 +238,7 @@ pub fn State.on_mark(mut s: State, op: MarkOp, name: str, remote: str, mut cmds:
     if op == MarkOp.Show {
         if m.at.is_empty() || s.dropped is .Some(_) { return }
         for a in m.at { for i in 0..s.log.changes.len() { if s.log.changes[i].id == a { s.pick(i); return } } }
-        // It isn't listed, so it joins what is. The field says so, and emptying that goes back.
-        s.goal = m.at[0].clone()
-        s.asked = "(${s.log.revset}) | commit_id(${m.at[0]})"
-        let revset = s.asked.clone()
-        s.field.set(revset)
-        let root = s.root.clone()
-        s.ask(root)
+        s.show_commit(m.at[0])
         return
     }
     if !s.idle() || s.dropped is .Some(_) { return }
