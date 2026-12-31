@@ -580,7 +580,7 @@ pub fn State.can_write(s: State) -> bool { if s.picked() is .Some(c) { !c.fixed 
 /// The row under a drag, if the change can be dropped there.
 pub fn State.over(s: State) -> Option<u64> {
     let .Some(p) = s.pull else { return .None }
-    let top = TOP_H + FILTER_H + s.error_h()
+    let top = kin.TOP_H + FILTER_H + s.error_h()
     if !p.far || p.x > s.split || p.y < top || p.y >= top + s.list_h() { return .None }
     let i = ((p.y - top + ui.engine.points(s.list.offset())) / s.row_h()).to_u64()
     if i >= s.log.changes.len() || i == p.row || (!s.pull_mark.is_empty() && s.log.changes[i].root) { .None } else { .Some(i) }
@@ -740,12 +740,12 @@ priv fn State.take_more(mut s: State, revset: str, op: str, move changes: Vec<Ch
 /// What goes on by itself: a drag near an edge scrolls, and a fetch may be due.
 pub fn State.wake(mut s: State) {
     if s.pull is .Some(p) { if p.far && p.x <= s.split {
-        let top = TOP_H + FILTER_H + s.error_h()
+        let top = kin.TOP_H + FILTER_H + s.error_h()
         let by = edge_pull(p.y, top, top + s.list_h())
         if by != 0.0 { let _ = s.list.scroll_by(by) }
     } }
     if s.cut_from is .Some(_) { if s.cut_pull is .Some(c) {
-        let top = TOP_H + s.about_h()
+        let top = kin.TOP_H + s.about_h()
         let by = edge_pull(c.1, top, top + s.diff_h())
         if by != 0.0 { let _ = s.diff_list.scroll_by(by); s.take_over(c.0, c.1) }
     } }

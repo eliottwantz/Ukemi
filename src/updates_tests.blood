@@ -57,7 +57,7 @@ test "the toast is in the corner, and only takes the clicks on itself" {
     let .Some(r) = w.rect_of(toast_id()) else { assert false; return }
     // Above the bar, and nothing moved for it.
     assert r.y + r.h == s.h - s.foot_h() - 14.0 && r.x + r.w == s.w - 14.0 && r.w < 700.0
-    click(mut w, mut s, 200.0, TOP_H + FILTER_H + ROW_H * 1.5)
+    click(mut w, mut s, 200.0, kin.TOP_H + FILTER_H + ROW_H * 1.5)
     assert s.at == 1 && s.up.stage() is .Found
     click(mut w, mut s, r.x + r.w - 70.0, r.y + r.h / 2.0)
     assert s.up.stage() is .Getting && s.orders == [updater.Order.Install] && s.at == 1

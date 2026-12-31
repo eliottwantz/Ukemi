@@ -117,12 +117,12 @@ pub fn State.caret(s: State) -> Option<(f32, f32)> {
     if s.panes is .Some(p) && s.writes_own() {
         let first = if s.own is .Some(o) { o.first() } else { 0 }
         let y = p.tops[1][p.box_row()] - ui.engine.points(p.lists[1].offset()) + OWN_ROW_H + BOX_PAD + (row - std.num.min(first, row)).to_f32() * BOX_LINE
-        return .Some((s.pane_w() + GUT_W + PANE_PAD + BOX_PAD + col.to_f32() * MONO_W, TOP_H + MERGE_TOP_H + y))
+        return .Some((s.pane_w() + kin.RIBBON_W + PANE_PAD + BOX_PAD + col.to_f32() * MONO_W, kin.TOP_H + MERGE_TOP_H + y))
     }
     let top = if s.writes_own() { SOLVE_TOP_H + OWN_TOP_H } else { ABOUT_PAD }
     let first = if s.writes_own() { if s.own is .Some(o) { o.first() } else { 0 } } else { first_row(e, s.box_cols()) }
     let shown = row - std.num.min(first, row)
-    .Some((s.split + EDGE_W + 18.0 + BOX_PAD + col.to_f32() * MONO_W, TOP_H + top + BOX_PAD + shown.to_f32() * BOX_LINE))
+    .Some((s.split + EDGE_W + 18.0 + BOX_PAD + col.to_f32() * MONO_W, kin.TOP_H + top + BOX_PAD + shown.to_f32() * BOX_LINE))
 }
 
 /// A tab takes two columns here.

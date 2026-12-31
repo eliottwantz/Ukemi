@@ -52,6 +52,18 @@ pub fn in_light(v: ui.View<Msg>) -> bool { v.decl.styles.len() > 1 && v.decl.sty
 pub fn tone(light: bool, c: u32) -> ui.Color { ui.Color.from_rgb(if light { light_of(c) } else { c }, 1.0) }
 pub fn rgb(v: ui.View<Msg>, c: u32) -> ui.Color { tone(in_light(v), c) }
 
+/// The same colors, for the pieces that Oxblood has too.
+pub fn skin(v: ui.View<Msg>) -> kin.Theme {
+    let picked = rgb(v, PICKED)
+    kin.Theme {
+        is_light: in_light(v), side: rgb(v, SIDE), page: rgb(v, BG), panel: rgb(v, PANEL), field: rgb(v, FIELD)
+        raised: rgb(v, RAISED), hover: rgb(v, 0x2B3038), pressed: rgb(v, 0x343A44), line: rgb(v, LINE), rim: rgb(v, RIM)
+        text: rgb(v, TEXT), muted: rgb(v, MUTED), faint: rgb(v, FAINT)
+        accent: rgb(v, DEEP), accent_hover: rgb(v, 0x3A8DD0), accent_pressed: rgb(v, 0x276A9F), picked, picked_hover: picked
+        off: rgb(v, OFF), box_edge: rgb(v, 0x4C5560), hint: rgb(v, 0x2D323B), hint_rim: rgb(v, 0x474F5B), good: rgb(v, GREEN), bad: rgb(v, RED)
+    }
+}
+
 /// Over something else, such as a list you scroll: a touch of white, or of black in a light window.
 pub const SHINE: u32 = 0xFFFFFE
 /// Text on what's found, which is bright in both.

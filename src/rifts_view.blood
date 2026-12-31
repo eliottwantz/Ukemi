@@ -48,7 +48,7 @@ pub fn rifts_top(s: State, c: Change, mut v: ui.View<Msg>) {
             v.row("none", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => clipped(mut v, "t", why, s.diff_w() - 36.0, 12.5, ui.FACE_REGULAR, if s.rift_error.is_empty() { FAINT } else { RED }) }
             return
         }
-        v.scroll("rows", ui.Box { h: .Fixed(s.rifts_h()), pad: ui.Insets.xy(ROW_IN, 0.0) }) { mut v => for i in 0..s.rifts.len() { rift_row(s, s.rifts[i], i, mut v) } }
+        v.scroll("rows", ui.Box { h: .Fixed(s.rifts_h()), pad: ui.Insets.xy(kin.ROW_IN, 0.0) }) { mut v => for i in 0..s.rifts.len() { rift_row(s, s.rifts[i], i, mut v) } }
         v.row("do", ui.Box { h: .Fixed(40.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             let keep = s.settle_trouble(.Keep)
             if keep.is_empty() { push(mut v, "keep", if s.rifts.len() == 2 { "Keep this one…" } else { "Keep only this one…" }, .Strong, .Settle(.Keep)) }

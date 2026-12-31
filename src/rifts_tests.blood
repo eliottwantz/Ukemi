@@ -401,7 +401,7 @@ test "the versions of a divergent change are picked, compared and settled in the
 
     // Keeping one drops both others. A click on its button previews that.
     s.outbox.clear()
-    click(mut w, mut s, s.split + EDGE_W + 70.0, TOP_H + 36.0 + RIFT_H * 3.0 + 20.0)
+    click(mut w, mut s, s.split + EDGE_W + 70.0, kin.TOP_H + 36.0 + RIFT_H * 3.0 + 20.0)
     let j = job(mut s)
     assert j.what is .Settle { settle, on, .. } && settle.how == Settling.Keep && settle.keep == "a" && settle.drop == ["c", "z"] && on.is_empty()
     show(mut w, s)

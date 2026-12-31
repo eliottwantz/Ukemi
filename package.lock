@@ -25,6 +25,16 @@ Lock {
       path: "pkg/gpu"
     }
     LockedDep {
+      name: "kin"
+      url: "https://github.com/eliottwantz/blood-kin.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "3993f3a80c93cf69be3895fe672fdcc73f676f43"
+      hash: "blake3:c1c583d88931ec82c7d639eadcd519b7b8686f5a51c557a7fa255af66f4edb15"
+      path: "kin"
+      deps: ["ui"]
+    }
+    LockedDep {
       name: "motion"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

@@ -129,10 +129,10 @@ test "clicks and keys reach the graph, the files, the divider and the field" {
     let w2 = ui.Scene.open<Msg>(4096, s.w, s.h)
     w2.prefer(.Instant)
     show(mut w2, s)
-    click(mut w2, mut s, s.split + 60.0, TOP_H + s.about_h() + HEAD_H + FILE_ROW_H * 1.5)
+    click(mut w2, mut s, s.split + 60.0, kin.TOP_H + s.about_h() + HEAD_H + FILE_ROW_H * 1.5)
     assert s.diff_list.offset() > 0
 
-    click(mut w, mut s, 200.0, TOP_H + FILTER_H + ROW_H * 1.5)
+    click(mut w, mut s, 200.0, kin.TOP_H + FILTER_H + ROW_H * 1.5)
     assert s.at == 1
     w.input_with(mut s, .Key { key: .Down }, draw, on)
     assert s.at == 2
@@ -149,7 +149,7 @@ test "clicks and keys reach the graph, the files, the divider and the field" {
     show(mut w, s)
 
     // Letters go into the field, and don't move the pick.
-    click(mut w, mut s, 200.0, TOP_H + FILTER_H / 2.0)
+    click(mut w, mut s, 200.0, kin.TOP_H + FILTER_H / 2.0)
     w.input_with(mut s, .Commit { text: "j" }, draw, on)
     assert s.field.value == "j" && s.at == 1
     s.outbox.clear()
@@ -166,7 +166,7 @@ test "without room beside the diff, its files are listed above it" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    click(mut w, mut s, s.split + EDGE_W + 60.0, TOP_H + s.about_h() + SUM_H + FILE_H * 1.5)
+    click(mut w, mut s, s.split + EDGE_W + 60.0, kin.TOP_H + s.about_h() + SUM_H + FILE_H * 1.5)
     assert s.diff_list.offset() > 0
     s.w = 1400.0
     s.reflow(true)
@@ -182,9 +182,9 @@ test "clicks reach rows in lists long enough to scroll" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    click(mut w, mut s, s.split + EDGE_W + 60.0, TOP_H + s.about_h() + HEAD_H + FILE_ROW_H * 1.5)
+    click(mut w, mut s, s.split + EDGE_W + 60.0, kin.TOP_H + s.about_h() + HEAD_H + FILE_ROW_H * 1.5)
     assert s.diff_list.offset() > 0
-    click(mut w, mut s, 200.0, TOP_H + FILTER_H + ROW_H * 1.5)
+    click(mut w, mut s, 200.0, kin.TOP_H + FILTER_H + ROW_H * 1.5)
     assert s.at == 1
 }
 
@@ -238,8 +238,8 @@ test "a change dropped on one that's on top of it moves alone" {
         s.dropped = .None
         s.doing = .Nothing
         s.held = .None
-        let y = TOP_H + FILTER_H + ROW_H * (x.1.to_f32() + 0.5)
-        go(mut s, .Drag { row: x.0, x: 60.0, y: TOP_H + FILTER_H + ROW_H * (x.0.to_f32() + 0.5) })
+        let y = kin.TOP_H + FILTER_H + ROW_H * (x.1.to_f32() + 0.5)
+        go(mut s, .Drag { row: x.0, x: 60.0, y: kin.TOP_H + FILTER_H + ROW_H * (x.0.to_f32() + 0.5) })
         go(mut s, .Drag { row: x.0, x: 60.0, y })
         go(mut s, .LetGo { row: x.0, done: true })
         assert s.dropped is .Some(m) && m.how == x.2
@@ -343,7 +343,7 @@ test "dropping a change previews it, and only a yes to what's shown applies it" 
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    let top = TOP_H + FILTER_H
+    let top = kin.TOP_H + FILTER_H
     w.input_with(mut s, .Move { x: 200.0, y: top + 10.0 }, draw, on)
     w.input_with(mut s, .Down { x: 200.0, y: top + 10.0 }, draw, on)
     show(mut w, s)
@@ -395,7 +395,7 @@ test "dropping a change previews it, and only a yes to what's shown applies it" 
 test "no to a preview brings the graph back, also before it's here" {
     let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
     go(mut s, .Drag { row: 0, x: 200.0, y: 110.0 })
-    go(mut s, .Drag { row: 0, x: 200.0, y: TOP_H + FILTER_H + ROW_H * 2.5 })
+    go(mut s, .Drag { row: 0, x: 200.0, y: kin.TOP_H + FILTER_H + ROW_H * 2.5 })
     go(mut s, .LetGo { row: 0, done: true })
     let j = job(mut s)
     go(mut s, .No)
@@ -403,7 +403,7 @@ test "no to a preview brings the graph back, also before it's here" {
     s.take(Answer { seq: j.seq, got: .Tried { log: moved(), op: "t", on: "o" } })
     assert s.log.changes[0].id == "a" && !s.previews()
     go(mut s, .Drag { row: 0, x: 200.0, y: 110.0 })
-    go(mut s, .Drag { row: 0, x: 200.0, y: TOP_H + FILTER_H + ROW_H * 2.5 })
+    go(mut s, .Drag { row: 0, x: 200.0, y: kin.TOP_H + FILTER_H + ROW_H * 2.5 })
     go(mut s, .LetGo { row: 0, done: true })
     let j2 = job(mut s)
     s.take(Answer { seq: j2.seq, got: .Tried { log: moved(), op: "t", on: "o" } })
@@ -442,7 +442,7 @@ test "undo in the revset field is not the repository's" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    click(mut w, mut s, 200.0, TOP_H + FILTER_H / 2.0)
+    click(mut w, mut s, 200.0, kin.TOP_H + FILTER_H / 2.0)
     w.input_with(mut s, .Commit { text: "abc" }, draw, on)
     w.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, on)
     w.input_with(mut s, .Key { key: .Backspace, mods: ui.Mods { cmd: true } }, draw, on)
@@ -498,7 +498,7 @@ test "every remote that lacks a bookmark can be pushed to, in a narrow window to
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    let y = TOP_H + MARKS_TOP_H + MARK_TITLE_H + MARK_H + MARK_H + MARK_ACTS_H + PUSH_LINE_H * (lines.len().to_f32() - 0.5)
+    let y = kin.TOP_H + MARKS_TOP_H + MARK_TITLE_H + MARK_H + MARK_H + MARK_ACTS_H + PUSH_LINE_H * (lines.len().to_f32() - 0.5)
     s.outbox.clear()
     click(mut w, mut s, s.split + EDGE_W + 18.0 + PUSH_TO_W + 20.0, y)
     let last = lines[lines.len() - 1][0].clone()
@@ -529,7 +529,7 @@ test "three quick clicks take the line" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    let (x, y) = (s.code_x() + 160.0, TOP_H + s.about_h() + HEAD_H + HUNK_H + CODE_H * 1.5)
+    let (x, y) = (s.code_x() + 160.0, kin.TOP_H + s.about_h() + HEAD_H + HUNK_H + CODE_H * 1.5)
     let took: Vec<u64> = []
     for n in 0..3 { click(mut w, mut s, x, y); took.push(if s.sel is .Some(l) { l.b.1 - l.a.1 } else { 0 }) }
     // Nothing, then a word, then all of `second line here`.
@@ -579,7 +579,7 @@ test "the buttons of a bookmark reach it, and Escape closes the list last" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    let y = TOP_H + MARKS_TOP_H + MARK_TITLE_H
+    let y = kin.TOP_H + MARKS_TOP_H + MARK_TITLE_H
     // "Move here", on main.
     click(mut w, mut s, s.w - 18.0 - THUMB_W - 40.0, y + MARK_H / 2.0)
     std.test.assert_eq("move", args_of(job(mut s)), "bookmark move exact:\"main\" --to=exactly(change_id(c1), 1)")
@@ -646,7 +646,7 @@ test "lines, hunks and files are picked by clicking them, and Escape forgets the
     assert s.cuts() && s.cut_count() == (0, 5)
     // one.txt: a hunk with one line gone and two that came.
     // Below the hunk's own row.
-    let code = TOP_H + s.about_h() + HEAD_H + HUNK_H
+    let code = kin.TOP_H + s.about_h() + HEAD_H + HUNK_H
     let x = s.code_x() + 200.0
     click(mut w, mut s, x, code + CODE_H * 1.5)
     assert s.cut_count() == (1, 5) && s.picks[0][2] && s.hunk_much(0, 0) == Much.Some
@@ -760,7 +760,7 @@ test "the timeline shows earlier moments, and only a yes goes back to one" {
     assert s.shows_times() && s.outbox.is_empty() && s.time_at() == 0
     show(mut w, s)
     // The third row.
-    click(mut w, mut s, s.split + 200.0, TOP_H + TIMES_TOP_H + TIME_H * 2.5)
+    click(mut w, mut s, s.split + 200.0, kin.TOP_H + TIMES_TOP_H + TIME_H * 2.5)
     let j = job(mut s)
     std.test.assert_eq("args", args_of(j), "op restore op2 --what=repo")
     assert s.time_at() == 2 && !s.previews()
@@ -1042,7 +1042,7 @@ test "three panes show both files and the result, and scroll so that a conflict 
     // The box is in the middle pane, and its caret is known to macOS.
     go(mut s, .WriteHere)
     show(mut w, s)
-    assert s.writes_own() && s.caret() is .Some(c) && c.0 > s.pane_w() && c.0 < s.pane_w() * 2.0 + GUT_W
+    assert s.writes_own() && s.caret() is .Some(c) && c.0 > s.pane_w() && c.0 < s.pane_w() * 2.0 + kin.RIBBON_W
     go(mut s, .Write(.Insert("\nmine")))
     go(mut s, .SaveText)
     assert told_pane(s, 1).contains("!6 mine|=7 line 0|")

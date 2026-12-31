@@ -6,39 +6,20 @@ const PREFS_TOP_H: f32 = 44.0
 
 /// Settings that belong together, on a card with their name above it.
 priv fn group(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
-    v.col("group $name", ui.Box { gap: 8.0, pad: ui.Insets { top: 18.0 } }) { mut v =>
-        say(mut v, "h", name, 13.0, ui.FACE_SEMIBOLD, MUTED)
-        v.describe_heading()
-        v.col("card", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(v, PANEL)), radius: 10.0, pad: ui.Insets.xy(16.0, 4.0) }) }) { mut v => body(mut v) }
-    }
+    v.col("group $name", ui.Box { pad: ui.Insets { top: 18.0 } }) { mut v => kin.group(mut v, "g", name, skin(v), body) }
 }
 
 /// Buttons in a row of which one is on.
 priv fn choices(mut v: ui.View<Msg>, all: Vec<(str, bool, Msg)>) {
-    v.row("pick", ui.Box { w: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 9.0, pad: ui.Insets.all(2.0) }) }) { mut v => for x in all { segment(mut v, x.0, x.0, x.1, x.2.clone()) } }
+    kin.segments(mut v, "pick", skin(v)) { mut v => for x in all { segment(mut v, x.0, x.0, x.1, x.2.clone()) } }
 }
 priv fn pick_one(mut v: ui.View<Msg>, all: Vec<(str, bool, Settings)>) { choices(mut v, [(x.0.clone(), x.1, .Set(x.2.clone())) for x in all]) }
 
 /// A setting: what it is on the left, and what to choose from on the right.
-priv fn pref(mut v: ui.View<Msg>, name: str, about: str, right: |mut ui.View<Msg>| -> ()) {
-    v.row(name, ui.Box { align: .Center, gap: 16.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
-        v.col("t", ui.Box { gap: 3.0 }) { mut v =>
-            say(mut v, "n", name, 13.0, ui.FACE_MEDIUM, TEXT)
-            v.text_box("a", about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(rgb(v, FAINT)) }))
-        }
-        right(mut v)
-    }
-}
+priv fn pref(mut v: ui.View<Msg>, name: str, about: str, right: |mut ui.View<Msg>| -> ()) { kin.setting(mut v, name, name, about, skin(v), right) }
 
 /// A switch, for what's either on or off.
-priv fn toggle(mut v: ui.View<Msg>, label: str, on: bool, move to: Settings) {
-    let st = v.style(ui.Style { corners: .Capsule, bg: .Some(rgb(v, if on { DEEP } else { OFF })), pad: ui.Insets.all(2.0) })
-    v.row("sw", ui.Box { w: .Fixed(36.0), h: .Fixed(20.0), align: .Center, justify: if on { .End } else { .Start }, style: st }) { mut v =>
-        v.on_click(.Set(move to))
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
-        v.rect("k", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0xFFFFFF)), corners: .Circle }) })
-    }
-}
+priv fn toggle(mut v: ui.View<Msg>, label: str, on: bool, move to: Settings) { kin.switch(mut v, "sw", label, on, skin(v), .Set(move to)) }
 
 priv fn general(s: State, mut v: ui.View<Msg>) {
     let p = s.prefs
@@ -132,7 +113,7 @@ pub fn prefs_side(s: State, mut v: ui.View<Msg>) {
     v.col("prefs", ui.Box { h: .Fill, align: .Center }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Prefs(false))
         v.row("head", ui.Box { w: .Fixed(PREFS_W), h: .Fixed(PREFS_TOP_H), align: .Center, gap: 8.0 }) { mut v =>
-            v.row("tabs", ui.Box { w: .Hug, gap: 2.0 }) { mut v => tab_button(0, "General", !s.key_tab, .PrefsKeys(false), mut v); tab_button(1, "Shortcuts", s.key_tab, .PrefsKeys(true), mut v) }
+            v.row("tabs", ui.Box { w: .Hug, gap: 2.0 }) { mut v => kin.tab(mut v, 0, "General", !s.key_tab, skin(v), .PrefsKeys(false)); kin.tab(mut v, 1, "Shortcuts", s.key_tab, skin(v), .PrefsKeys(true)) }
             v.space()
             if !s.key_tab { return }
             if s.sure { say(mut v, "s", "Every key goes back to how it came.", 12.0, ui.FACE_REGULAR, MUTED); push(mut v, "no", "Cancel", .Quiet, .Sure(false)); push(mut v, "yes", "Reset all", .Strong, .ResetKeys); return }
@@ -141,7 +122,7 @@ pub fn prefs_side(s: State, mut v: ui.View<Msg>) {
             v.text_field("find", "Find a command or a key", s.key_field, ui.FieldSpec { w: .Fixed(220.0), h: .Fixed(32.0), style: st }) { move c => .FindKey(move c) }
             v.on_key(.Escape, ui.Mods {}, .Prefs(false))
         }
-        v.scroll(if s.key_tab { "keys" } else { "page" }, ui.Box { h: .Fixed(std.num.max<f32>(s.h - TOP_H - PREFS_TOP_H, 40.0)) }) { mut v =>
+        v.scroll(if s.key_tab { "keys" } else { "page" }, ui.Box { h: .Fixed(std.num.max<f32>(s.h - kin.TOP_H - PREFS_TOP_H, 40.0)) }) { mut v =>
             v.row("mid", ui.Box { justify: .Center }) { mut v => v.col("in", ui.Box { w: .Fixed(PREFS_W) }) { mut v => if s.key_tab { key_page(s, mut v) } else { general(s, mut v) }; v.spacer("end", .Fill, .Fixed(24.0)) } }
         }
     }

@@ -104,7 +104,7 @@ pub fn State.take_lines(mut s: State, file: u64, from: u64, to: u64) {
 
 /// The row of the diff at this height in the window.
 priv fn State.row_at(s: State, y: f32) -> Option<u64> {
-    let at = y - TOP_H - s.about_h() + ui.engine.points(s.diff_list.offset())
+    let at = y - kin.TOP_H - s.about_h() + ui.engine.points(s.diff_list.offset())
     if at < 0.0 { return .None }
     let top: f32 = 0.0
     for i in 0..s.heights.len() { top += s.heights[i]; if at < top { return .Some(i) } }

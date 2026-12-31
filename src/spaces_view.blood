@@ -7,7 +7,7 @@ priv fn space_row(s: State, i: u64, w: Space, mut v: ui.View<Msg>) {
     let open = w.name == s.space_at
     let mine = w.root == s.root
     let room = s.diff_w()
-    let st = v.style(ui.Style { bg: .Some(if open { rgb(v, PANEL) } else { ui.Color.clear() }), hover_bg: if open { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, pad: ui.Insets.xy(18.0 - ROW_IN, 0.0) })
+    let st = v.style(ui.Style { bg: .Some(if open { rgb(v, PANEL) } else { ui.Color.clear() }), hover_bg: if open { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, pad: ui.Insets.xy(18.0 - kin.ROW_IN, 0.0) })
     v.col_ix(i, ui.Box { h: .Fixed(s.space_h(w)), style: st }) { mut v =>
         v.on_click(.Space { op: .Pick, name: w.name.clone() })
         v.on_right_click(.Pop(.Space(w.name.clone())))

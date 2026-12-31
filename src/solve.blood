@@ -364,7 +364,7 @@ pub fn State.write_own(mut s: State, file: u64, piece: u64) {
 /// Rows of text in the box for a result: as many as it has, if there's room.
 pub fn State.own_lines(s: State) -> u64 {
     let .Some(o) = s.own else { return 0 }
-    let most = std.num.max<u64>(((s.h - TOP_H - SOLVE_TOP_H - BAR_H - 48.0) * 0.45 / BOX_LINE).to_u64(), 5)
+    let most = std.num.max<u64>(((s.h - kin.TOP_H - SOLVE_TOP_H - BAR_H - 48.0) * 0.45 / BOX_LINE).to_u64(), 5)
     std.num.clamp<u64>(o.text.rows(s.box_cols()).len() + 1, 5, most)
 }
 

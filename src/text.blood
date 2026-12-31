@@ -76,14 +76,14 @@ pub fn State.spot_at(s: State, area: Area, x: f32, y: f32, cw: Grid, stay: Optio
         }
         .Twin => {
             let .Some(t) = s.twin else { return .None }
-            let k: u64 = stay ?? (if x > s.twin_w() + GUT_W { 1 } else if x < s.twin_w() { 0 } else { return .None })
-            let left = TWIN_LEAD + (if k == 0 { 0.0 } else { s.twin_w() + GUT_W })
+            let k: u64 = stay ?? (if x > s.twin_w() + kin.RIBBON_W { 1 } else if x < s.twin_w() { 0 } else { return .None })
+            let left = TWIN_LEAD + (if k == 0 { 0.0 } else { s.twin_w() + kin.RIBBON_W })
             (k, left, t.panes.tops[k].clone(), ui.engine.points(t.panes.lists[k].offset()))
         }
         .Merge => {
             let .Some(p) = s.panes else { return .None }
-            let k: u64 = stay ?? { let k = std.num.min<u64>((x / (s.pane_w() + GUT_W)).to_u64(), 2); if x > k.to_f32() * (s.pane_w() + GUT_W) + s.pane_w() { return .None }; k }
-            let left = k.to_f32() * (s.pane_w() + GUT_W) + (if k == 0 { PANE_PAD } else { PANE_NUM_W })
+            let k: u64 = stay ?? { let k = std.num.min<u64>((x / (s.pane_w() + kin.RIBBON_W)).to_u64(), 2); if x > k.to_f32() * (s.pane_w() + kin.RIBBON_W) + s.pane_w() { return .None }; k }
+            let left = k.to_f32() * (s.pane_w() + kin.RIBBON_W) + (if k == 0 { PANE_PAD } else { PANE_NUM_W })
             (k, left, p.tops[k].clone(), ui.engine.points(p.lists[k].offset()))
         }
     }

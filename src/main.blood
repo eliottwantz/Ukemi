@@ -237,7 +237,7 @@ pub fn main() -> u8 {
                     let _ = r.send(mut s, ui.app.MAIN, .Update(.Updater { event: e.clone() }), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
                 }
                 if s.icons.is_empty() {
-                    let _ = r.with_window(ui.app.MAIN) { mut w => for x in ukemi.ICONS {
+                    let _ = r.with_window(ui.app.MAIN) { mut w => for x in kin.ICONS {
                         let id = ui.ImageId.none()
                         // Twice the 16 points they're drawn at, for sharp screens.
                         if (try svg.render(std.bytes.of_str(x), 32, 32)) is .Ok(p) { id = w.upload_image(p.pixels, p.width, p.height) }

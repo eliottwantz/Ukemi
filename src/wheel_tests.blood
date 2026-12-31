@@ -52,7 +52,7 @@ test "the wheel scrolls bookmarks, workspaces, the timeline and versions" {
     go(mut s, .Times(false))
     go(mut s, .Ages(true))
     s.take(Answer { seq: 0, got: .Ages { id: "i0", ages: [Age { id: "g$i", change: "c0", op: "snapshot", from: ["g${i + 1}"], parents: ["p"], at: "1" } for i in 0..100u64] } })
-    roll(mut w, mut s, x, TOP_H + 100.0)
+    roll(mut w, mut s, x, kin.TOP_H + 100.0)
     assert went(s.age_list) == 80.0
 }
 

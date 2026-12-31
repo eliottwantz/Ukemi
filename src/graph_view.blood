@@ -71,7 +71,7 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
         let wide = lane_x(std.num.min(k.width, LANES + 1) - 1) + 13.0
         let light = in_light(v)
         v.canvas_static("g", ui.Size { w: wide, h: high }) { mut x => paint_knot(mut x, k, c, tone(light, back), light, high) }
-        let room = s.split - wide - ROW_IN - THUMB_W - 8.0
+        let room = s.split - wide - kin.ROW_IN - THUMB_W - 8.0
         v.col("t", ui.Box { h: .Fixed(high), justify: .Center, gap: 3.0 }) { mut v =>
             v.row("a", ui.Box { h: .Fixed(18.0), gap: 6.0, align: .Center }) { mut v =>
                 // On one line, the id and the time go to the right.
@@ -88,7 +88,7 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
                 for t in c.tags { names.push((t.clone(), AMBER)) }
                 for n in 0..names.len() {
                     // Names leave at least half of the row to the description.
-                    let w = v.measure_text(names[n].0, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + CHIP_PAD * 2.0 + 6.0
+                    let w = v.measure_text(names[n].0, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + kin.CHIP_PAD * 2.0 + 6.0
                     if left - w < room / 2.0 { let more = "+${names.len() - n}"; chip(mut v, "more", more, FAINT); left -= 38.0; break }
                     chip(mut v, "n$n", names[n].0, names[n].1)
                     if n >= mine && n < marks { let (name, remote) = mark_of(names[n].0); v.on_right_click(.Pop(.Mark { name, remote })) }

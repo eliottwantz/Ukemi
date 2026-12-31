@@ -14,6 +14,7 @@ Package {
         Dep { name: "svg", source: .Blood }
         Dep { name: "updater", source: .Git { url: "https://github.com/eliottwantz/blood-updater.git", tag: "v0.4.0", path: "updater" }, caps: [.Fs, .Process, .Env, .Clock, .Stdio], allow_ffi: true }
         Dep { name: "updater_ui", source: .Git { url: "https://github.com/eliottwantz/blood-updater.git", tag: "v0.4.0", path: "updater_ui" }, caps: [.Fs, .Process, .Env, .Clock, .Stdio] }
+        Dep { name: "kin", source: .Git { url: "https://github.com/eliottwantz/blood-kin.git", tag: "v0.1.0", path: "kin" } }
         Dep { name: "toast", source: .Git { url: "https://github.com/eliottwantz/blood-toast.git", tag: "v0.1.1", path: "toast" } }
     ]
     ffi: Ffi {

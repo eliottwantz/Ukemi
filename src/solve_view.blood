@@ -186,7 +186,7 @@ priv fn which_of(t: Solve, o: Own) -> str {
 pub fn solving(s: State, mut v: ui.View<Msg>) {
     let .Some(t) = s.solve else { return }
     let (n, of) = t.count()
-    v.row("solving", ui.Box { h: .Fixed(s.strip_h() - GAP), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
+    v.row("solving", ui.Box { h: .Fixed(s.strip_h() - kin.GAP), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         chip(mut v, "p", "Resolve", ACCENT)
         say(mut v, "n", "$n of $of resolved", 12.5, ui.FACE_SEMIBOLD, TEXT)
         if n > 0 && n < of { say(mut v, "y", "The rest stays in conflict", 12.0, ui.FACE_REGULAR, MUTED) }

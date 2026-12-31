@@ -182,7 +182,7 @@ test "the list of workspaces makes, renames, opens and removes them" {
     show(mut w, s)
 
     // The row of the second one: its buttons, and then "Show".
-    let y = TOP_H + MARKS_TOP_H + MARK_H
+    let y = kin.TOP_H + MARKS_TOP_H + MARK_H
     click(mut w, mut s, s.split + 60.0, y + MARK_H / 2.0)
     assert s.space_at == "side" && s.outbox.is_empty()
     show(mut w, s)

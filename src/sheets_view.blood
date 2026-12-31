@@ -15,13 +15,13 @@ priv fn sheet(mut v: ui.View<Msg>, top: f32, w: f32, move away: Msg, body: |mut 
         v.rect("back", ui.Box { h: .Fill })
         v.on_click(move away)
         v.describe_click_label("Close")
-        v.col("hold", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v => v.col("card", ui.Box { w: .Fixed(w), style: v.style(ui.Style { bg: .Some(rgb(v, PANEL)), radius: 12.0, border_w: 1.0, border: .Some(rgb(v, RIM)), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, clip_children: true }) }) { mut v => v.on_click(.Hold); body(mut v) } }
+        v.col("hold", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v => v.col("card", ui.Box { w: .Fixed(w), style: v.style(ui.Style { clip_children: true, ..skin(v).sheet_style() }) }) { mut v => v.on_click(.Hold); body(mut v) } }
     }
 }
 
 priv fn pal_row(s: State, c: Offer, i: u64, mut v: ui.View<Msg>) {
     let on = i == s.pal_at
-    v.row_ix(i, ui.Box { h: .Fixed(PAL_ROW_H), align: .Center, gap: 12.0, style: v.style(row_style(v, on, 10.0 + ROW_IN)) }) { mut v =>
+    v.row_ix(i, ui.Box { h: .Fixed(PAL_ROW_H), align: .Center, gap: 12.0, style: v.style(row_style(v, on, 10.0 + kin.ROW_IN)) }) { mut v =>
         v.on_click(.PalGo(.Some(i)))
         clipped(mut v, "n", c.name, PAL_W - 180.0, 13.0, ui.FACE_REGULAR, TEXT)
         v.space()
@@ -44,7 +44,7 @@ priv fn palette(s: State, mut v: ui.View<Msg>) {
         for d in deeds() { if d.id == "palette" { for k in s.keys_of(d) { if chord_key(k) is .Some(c) { v.on_key(c.0, c.1, .Palette(false)) } } } }
     }
     v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(v, LINE)) }) })
-    v.col("rows", ui.Box { pad: ui.Insets.all(ROW_IN) }) { mut v =>
+    v.col("rows", ui.Box { pad: ui.Insets.all(kin.ROW_IN) }) { mut v =>
         if all.is_empty() { v.row("none", ui.Box { h: .Fixed(PAL_ROW_H), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => say(mut v, "t", "Nothing by that name can be done here now", 13.0, ui.FACE_REGULAR, FAINT) } }
         for i in s.pal_top..std.num.min(all.len(), s.pal_top + PAL_ROWS) { pal_row(s, all[i], i, mut v) }
     }

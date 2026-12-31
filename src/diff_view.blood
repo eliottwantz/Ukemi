@@ -146,16 +146,7 @@ priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, 
     }
 }
 
-pub fn counts(mut v: ui.View<Msg>, adds: u64, dels: u64) {
-    if adds > 0 { say(mut v, "a", "+$adds", 12.0, ui.FACE_MEDIUM, GREEN) }
-    if dels > 0 { say(mut v, "x", "−$dels", 12.0, ui.FACE_MEDIUM, RED) }
-}
-
-/// How wide `counts` is.
-pub fn counts_w(mut v: ui.View<Msg>, adds: u64, dels: u64) -> f32 {
-    let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
-    (if adds > 0 { v.measure_text("+$adds", font) + 8.0 } else { 0.0 }) + (if dels > 0 { v.measure_text("−$dels", font) + 8.0 } else { 0.0 })
-}
+pub fn counts(mut v: ui.View<Msg>, adds: u64, dels: u64) { kin.counts(mut v, adds, dels, skin(v)) }
 
 /// The mark that picks a whole file. The rest of its row goes to it.
 priv fn file_pick(s: State, i: u64, mut v: ui.View<Msg>) { v.row("cut", ui.Box { w: .Fixed(18.0), h: .Fill, align: .Center }) { mut v => v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) } }
@@ -172,10 +163,10 @@ pub fn files_pane(s: State, d: Diff, here: u64, mut v: ui.View<Msg>) {
         }
         let at = s.twin_list.shown()
         let twin = s.shows_twin()
-        v.row("in", ui.Box { h: .Fixed(s.files_h()), pad: ui.Insets.xy(ROW_IN, 0.0) }) { mut v => v.list("list", ui.Box { h: .Fill }, at) { mut v =>
+        v.row("in", ui.Box { h: .Fixed(s.files_h()), pad: ui.Insets.xy(kin.ROW_IN, 0.0) }) { mut v => v.list("list", ui.Box { h: .Fill }, at) { mut v =>
             for i in at.first..std.num.min(at.end, d.files.len()) {
                 let f = d.files[i]
-                v.row_ix(i, ui.Box { h: .Fixed(FILE_ROW_H), align: .Center, gap: 8.0, style: v.style(row_style(v, i == here, 6.0 + ROW_IN)) }) { mut v =>
+                v.row_ix(i, ui.Box { h: .Fixed(FILE_ROW_H), align: .Center, gap: 8.0, style: v.style(row_style(v, i == here, 6.0 + kin.ROW_IN)) }) { mut v =>
                     v.on_click(if twin { .TwinFile(i) } else { .Jump(i) })
                     v.on_right_click(.Pop(.File(i)))
                     v.describe(if i == here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
@@ -184,8 +175,8 @@ pub fn files_pane(s: State, d: Diff, here: u64, mut v: ui.View<Msg>) {
                     v.row("m", ui.Box { w: .Fixed(10.0), justify: .Center }) { mut v => say(mut v, "t", mark, 11.0, ui.FACE_BOLD, color) }
                     let path = shown_path(f.path)
                     let name = base_name(path)
-                    file_icon(s, mut v, "i", icon_of(name), 16.0)
-                    let room = FILES_W - 80.0 - counts_w(mut v, f.adds, f.dels) - (if s.cuts() { 26.0 } else { 0.0 })
+                    file_icon(s, mut v, "i", kin.icon_of(name), 16.0)
+                    let room = FILES_W - 80.0 - kin.counts_w(mut v, f.adds, f.dels, 8.0) - (if s.cuts() { 26.0 } else { 0.0 })
                     v.col("p", ui.Box { gap: 1.0 }) { mut v =>
                         let dir = path[0..path.len() - name.len()].clone()
                         clipped(mut v, "n", name, room, 12.5, ui.FACE_MEDIUM, TEXT)
@@ -222,7 +213,7 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
         .File(i) => {
             let f = d.files[i]
             let (mark, color) = fate_mark(f.fate)
-            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, style: v.style(row_style(v, false, 18.0 + ROW_IN)) }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, style: v.style(row_style(v, false, 18.0 + kin.ROW_IN)) }) { mut v =>
                 v.on_click(.Jump(i))
                 v.on_right_click(.Pop(.File(i)))
                 if s.cuts() { file_pick(s, i, mut v) }

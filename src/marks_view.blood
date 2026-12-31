@@ -13,7 +13,7 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
     let w = s.diff_w()
     let spot: str = if s.picked() is .Some(c) { c.id.clone() } else { "" }
     let on = m.at.contains(spot)
-    let st = v.style(ui.Style { bg: .Some(if open { rgb(v, PANEL) } else { ui.Color.clear() }), hover_bg: if open { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, pad: ui.Insets.xy(18.0 - ROW_IN, 0.0) })
+    let st = v.style(ui.Style { bg: .Some(if open { rgb(v, PANEL) } else { ui.Color.clear() }), hover_bg: if open { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, pad: ui.Insets.xy(18.0 - kin.ROW_IN, 0.0) })
     v.col_ix(r, ui.Box { h: .Fixed(s.mark_h(m)), style: st }) { mut v =>
         v.on_click(.Mark { op: .Pick, name: m.name.clone(), remote: m.remote.clone() })
         v.on_right_click(.Pop(.Mark { name: m.name.clone(), remote: m.remote.clone() }))
@@ -88,7 +88,7 @@ pub fn marks_side(s: State, mut v: ui.View<Msg>) {
             v.list("list", ui.Box { h: .Fill }, at) { mut v =>
                 for r in at.first..std.num.min(at.end, s.mark_rows.len()) {
                     match s.mark_rows[r] {
-                        .Title(p) => v.row_ix(r, ui.Box { h: .Fixed(MARK_TITLE_H), align: .Center, pad: ui.Insets.xy(18.0 - ROW_IN, 0.0) }) { mut v => say(mut v, "t", title_of(p), 11.5, ui.FACE_SEMIBOLD, MUTED) }
+                        .Title(p) => v.row_ix(r, ui.Box { h: .Fixed(MARK_TITLE_H), align: .Center, pad: ui.Insets.xy(18.0 - kin.ROW_IN, 0.0) }) { mut v => say(mut v, "t", title_of(p), 11.5, ui.FACE_SEMIBOLD, MUTED) }
                         .Item(i) => mark_row(s, r, i, mut v)
                     }
                 }

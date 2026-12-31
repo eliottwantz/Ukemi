@@ -13,25 +13,13 @@ pub struct Tool {
 /// What the pointer is on, and where that is in the window.
 @derive(Eq) pub struct Tip { pub label: str, pub key: str, pub at: ui.Rect }
 
-const TOOL_W: f32 = 28.0
-const TOOL_H: f32 = 28.0
-/// How long the pointer rests on a button before its name shows, and how high that is.
+/// How long the pointer rests on a button before its name shows.
 const HINT_WAIT_MS: i64 = 500
-const HINT_H: f32 = 26.0
-/// Between a button and its hint, and between a hint and the edge of the window.
-const TIP_GAP: f32 = 5.0
-const TIP_EDGE: f32 = 8.0
 /// After a hint is gone, the next button has its own at once for this long.
 const TIP_WARM_MS: i64 = 300
 
 pub fn tool(s: State, mut v: ui.View<Msg>, key: str, t: Tool, move msg: Msg) {
-    let (rest, over, down) = if t.on { (rgb(v, DEEP).with_alpha(0.3), rgb(v, DEEP).with_alpha(0.36), rgb(v, DEEP).with_alpha(0.44)) } else { (ui.Color.clear(), rgb(v, RAISED), rgb(v, 0x343A44)) }
-    let st = v.style(ui.Style { bg: .Some(rest), hover_bg: .Some(over), pressed_bg: .Some(down), radius: 6.0 })
-    v.row(key, ui.Box { w: .Fixed(TOOL_W), h: .Fixed(TOOL_H), align: .Center, justify: .Center, style: st }) { mut v =>
-        v.on_click(move msg)
-        v.describe(if t.on { ui.SELECTED } else { 0 }, t.label)
-        v.system_symbol("i", t.icon, 20.0, 14.5, 2, .Color { color: rgb(v, if t.on { TEXT } else { MUTED }) })
-    }
+    kin.tool(mut v, key, t.icon, t.label, kin.Tool { lit: if t.on { .Some(true) } else { .None } }, skin(v), move msg)
     let known = if s.tip is .Some(x) { x.label == t.label } else { false }
     let k = if t.id.is_empty() { "" } else { s.key_said(t.id) }
     v.on_input { move ev => match ev.kind {
@@ -63,25 +51,5 @@ pub fn State.end_tip(mut s: State) {
     s.tip_seq += 1
 }
 
-/// The hint, below its button or above one at the bottom. This is a row without a height at the top, since an
-/// overlay over the whole window would hide what's below it from accessibility.
-pub fn tip(s: State, mut v: ui.View<Msg>) {
-    if !s.tip_on { return }
-    let .Some(t) = s.tip else { return }
-    let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
-    let wide = v.measure_text(t.label, font) + (if t.key.is_empty() { 0.0 } else { v.measure_text(t.key, font) + 8.0 }) + 20.0
-    let left = std.num.clamp<f32>(t.at.x + (t.at.w - wide) / 2.0, TIP_EDGE, std.num.max<f32>(s.w - wide - TIP_EDGE, TIP_EDGE))
-    let under = t.at.y + t.at.h + TIP_GAP + HINT_H
-    let end = if under < s.h { under } else { t.at.y - TIP_GAP }
-    v.row("tip", ui.Box { h: .Fixed(0.0), align: .Start, pad: ui.Insets { left } }) { mut v =>
-        v.col("over", ui.Box { w: .Hug, h: .Fixed(std.num.max<f32>(end, HINT_H)), justify: .End, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-            let look = v.style(ui.Style { bg: .Some(rgb(v, 0x2D323B)), border_w: 1.0, border: .Some(rgb(v, 0x474F5B)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
-            v.row("t", ui.Box { w: .Hug, h: .Fixed(HINT_H), align: .Center, gap: 8.0, style: look }) { mut v =>
-                say(mut v, "t", t.label, 12.0, ui.FACE_MEDIUM, TEXT)
-                if !t.key.is_empty() { say(mut v, "k", t.key, 12.0, ui.FACE_MEDIUM, MUTED) }
-            }
-            // The button already says this to screen readers.
-            v.decorative()
-        }
-    }
-}
+/// The hint, below its button or above one at the bottom.
+pub fn tip(s: State, mut v: ui.View<Msg>) { if s.tip_on { if s.tip is .Some(t) { kin.hint(mut v, t.label, t.key, t.at, ui.Size { w: s.w, h: s.h }, skin(v)) } } }

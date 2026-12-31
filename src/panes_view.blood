@@ -26,32 +26,6 @@ priv fn hue(t: Solve, file: u64, kin: Kin, pane: u64) -> Option<Hue> {
     }
 }
 
-/// Fills what's between two stretches, one on either edge, along curves. `inks` are for the ground and the edges.
-pub fn ribbon(mut c: ui.canvas.Ctx, w: f32, a: (f32, f32), b: (f32, f32), inks: (ui.Color, ui.Color), strong: bool) {
-    let ink = inks.0
-    if a.0 == b.0 && a.1 == b.1 {
-        let y = (a.0 + a.1) / 2.0
-        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), ui.canvas.StrokeStyle { width: a.1 - a.0, ink })
-    } else {
-        // Upright strokes that overlap a little, so that nothing shows between them.
-        let n = w.to_u64()
-        let t: f32 = 0.0
-        for i in 0..n + 1 {
-            let x = i.to_f32()
-            // How far along the curve this column is: its x is 1.5t(1-t)^2 + 1.5t^2(1-t) + t^3.
-            for _k in 0..6 {
-                let at = 1.5 * t * (1.0 - t) + t * t * t - x / w
-                t = std.num.clamp<f32>(t - at / (1.5 - 3.0 * t + 3.0 * t * t), 0.0, 1.0)
-            }
-            let e = t * t * (3.0 - 2.0 * t)
-            let (y0, y1) = (a.0 + (b.0 - a.0) * e, a.1 + (b.1 - a.1) * e)
-            if y1 > y0 { c.line(ui.canvas.Pt.new(x, y0), ui.canvas.Pt.new(x, y1), ui.canvas.StrokeStyle { width: 1.6, ink }) }
-        }
-    }
-    let st = ui.canvas.StrokeStyle { width: if strong { 1.75 } else { 1.0 }, ink: inks.1 }
-    for y in [(a.0, b.0), (a.1, b.1)] { c.cubic_bezier(ui.canvas.Pt.new(0.0, y.0), ui.canvas.Pt.new(w * 0.5, y.0), ui.canvas.Pt.new(w * 0.5, y.1), ui.canvas.Pt.new(w, y.1), st) }
-}
-
 pub fn cell_line(t: Solve, file: u64, c: Cell) -> Option<view Line> {
     match c {
         .Whole { side, line } => .Some(t.files[file].wholes[side][line])
@@ -133,7 +107,7 @@ priv fn gutter(s: State, t: Solve, p: Panes, left: bool, mut v: ui.View<Msg>) {
     let (k, l): (u64, u64) = if left { (0, 1) } else { (1, 2) }
     let side: u64 = if left { 0 } else { 2 }
     let (dk, dl) = (ui.engine.points(p.lists[k].offset()), ui.engine.points(p.lists[l].offset()))
-    v.stack(if left { "gl" } else { "gr" }, ui.Box { w: .Fixed(GUT_W), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    v.stack(if left { "gl" } else { "gr" }, ui.Box { w: .Fixed(kin.RIBBON_W), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let seen: Vec<u64> = []
         for i in 0..p.blocks.len() {
             let b = p.blocks[i]
@@ -143,8 +117,8 @@ priv fn gutter(s: State, t: Solve, p: Panes, left: bool, mut v: ui.View<Msg>) {
             seen.push(i)
             let .Some(look) = hue(t, p.file, b.kin, side) else { continue }
             let at = if b.kin is .Clash(piece) { t.is_at(p.file, piece) } else { false }
-            let inks = (rgb(v, look.ground), rgb(v, look.edge))
-            v.canvas_static("r$i", ui.Size { w: GUT_W, h }) { mut c => ribbon(mut c, GUT_W, x, y, inks, at) }
+            let ink = kin.Ribbon { fill: rgb(v, look.ground), edge: rgb(v, look.edge), strong: at }
+            v.canvas_static("r$i", ui.Size { w: kin.RIBBON_W, h }) { mut c => kin.ribbon(mut c, x, y, h, ink) }
         }
         v.col("acts", ui.Box { h: .Fixed(h) }) { mut v =>
             let used: f32 = 0.0
@@ -175,32 +149,15 @@ priv fn clash_inks(t: Solve, p: Panes) -> Vec<Option<u32>> { [match b.kin { .Aut
 
 /// The whole file in a narrow strip: where something is, by the color of each block, and which part is shown.
 pub fn chart(p: Panes, h: f32, inks: Vec<Option<u32>>, mut v: ui.View<Msg>) {
-    v.stack("map", ui.Box { w: .Fixed(MAP_W), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)), clip_children: true }) }) { mut v =>
-        let all = std.num.max<f32>(p.total, h)
-        v.col("seen", ui.Box { h: .Fixed(h) }) { mut v =>
-            v.spacer("s", .Fill, .Fixed(p.at / all * h))
-            if p.total > h { v.rect("r", ui.Box { h: .Fixed(std.num.max<f32>(h * h / all, 24.0)), style: v.style(ui.Style { bg: .Some(rgb(v, SHINE).with_alpha(0.03)) }) }) }
-        }
-        v.col("marks", ui.Box { h: .Fixed(h) }) { mut v =>
-            let (top, used, drawn): (f32, f32, f32) = (0.0, 0.0, 0.0)
-            for i in 0..p.blocks.len() {
-                let tall = p.blocks[i].tall()
-                let y = top / all * h
-                top += tall
-                let .Some(ink) = inks[i] else { continue }
-                // Marks that would touch are one, but what's red is never hidden.
-                if y < used && ink != RED { continue }
-                let at = std.f32.ceil(std.num.max<f32>(y, used))
-                if at > h - 3.0 { break }
-                v.spacer("s$i", .Fill, .Fixed(at - drawn))
-                let size = std.f32.ceil(std.num.max<f32>(tall / all * h, 3.0))
-                v.row("m$i", ui.Box { h: .Fixed(size), pad: ui.Insets.xy(4.0, 0.0) }) { mut v => v.rect("r", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, ink)), radius: 1.5 }) }) }
-                drawn = at + size
-                used = drawn + 1.0
-            }
-        }
-        v.on_input { move ev => match ev.kind { .Down { button: .Left, .. } => .Send(.PaneJump(ev.y / h)), _ => .Pass } }
+    let marks: Vec<kin.Mark> = []
+    let top: f32 = 0.0
+    for i in 0..p.blocks.len() {
+        let tall = p.blocks[i].tall()
+        // What's red is never hidden.
+        if inks[i] is .Some(ink) { marks.push(kin.Mark { top, tall, ink: rgb(v, ink), loud: ink == RED }) }
+        top += tall
     }
+    kin.map(mut v, "map", kin.Span { total: p.total, at: p.at, h }, marks, skin(v)) { y => .PaneJump(y) }
 }
 
 /// Every file with conflicts, as far as there's room.
@@ -239,7 +196,7 @@ priv fn pane_heads(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
             v.space()
             if s.own is .None { tiny(mut v, "all", if t.is_whole(p.file, 0) { "✓ All" } else { "Take all »" }, t.is_whole(p.file, 0), .TakeWhole { file: p.file, side: 0 }) }
         }
-        v.row("m", ui.Box { w: .Fixed(w + GUT_W * 2.0), h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets { left: GUT_W + PANE_NUM_W, right: GUT_W + 6.0 } }) { mut v =>
+        v.row("m", ui.Box { w: .Fixed(w + kin.RIBBON_W * 2.0), h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets { left: kin.RIBBON_W + PANE_NUM_W, right: kin.RIBBON_W + 6.0 } }) { mut v =>
             let (n, of) = t.file_count(p.file)
             say(mut v, "n", "Result", 12.5, ui.FACE_SEMIBOLD, TEXT)
             say(mut v, "c", if small { if n == of { "✓" } else { "$n/$of" } } else if n == of { "all resolved" } else { "$n of $of resolved" }, 11.5, ui.FACE_REGULAR, if n == of { GREEN } else { MUTED })

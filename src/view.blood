@@ -19,13 +19,13 @@ priv fn window_tools(s: State, mut v: ui.View<Msg>) {
 
 /// Above the graph, beside the window's own buttons.
 pub fn log_bar(s: State, mut v: ui.View<Msg>) {
-    v.row("bar", ui.Box { h: .Fixed(TOP_H - GAP), align: .Center, gap: 2.0, pad: ui.Insets { left: LIGHTS_W, bottom: GAP } }) { mut v => home_tool(s, mut v); v.space(); window_tools(s, mut v) }
+    v.row("bar", ui.Box { h: .Fixed(kin.TOP_H - kin.GAP), align: .Center, gap: 2.0, pad: ui.Insets { left: LIGHTS_W, bottom: kin.GAP } }) { mut v => home_tool(s, mut v); v.space(); window_tools(s, mut v) }
 }
 
 /// The top of the card: what's on it, and what finds something in it.
 priv fn top_bar(s: State, mut v: ui.View<Msg>) {
     let full = s.fills()
-    v.row("top", ui.Box { h: .Fixed(if full { TOP_H } else { TOP_H - GAP }), align: .Center, gap: 8.0, pad: ui.Insets { left: if full { LIGHTS_W } else { 18.0 }, right: 12.0, bottom: if full { 0.0 } else { 4.0 } } }) { mut v =>
+    v.row("top", ui.Box { h: .Fixed(if full { kin.TOP_H } else { kin.TOP_H - kin.GAP }), align: .Center, gap: 8.0, pad: ui.Insets { left: if full { LIGHTS_W } else { 18.0 }, right: 12.0, bottom: if full { 0.0 } else { 4.0 } } }) { mut v =>
         if s.prefs_open { say(mut v, "name", "Settings", 14.0, ui.FACE_SEMIBOLD, TEXT); v.describe_heading(); v.space(); push(mut v, "done", "Done", .Soft, .Prefs(false)); return }
         if s.root.is_empty() { say(mut v, "name", "Repositories", 14.0, ui.FACE_SEMIBOLD, TEXT); v.describe_heading(); v.space(); window_tools(s, mut v); return }
         if full { home_tool(s, mut v) }
@@ -81,7 +81,7 @@ priv fn first_page(s: State, mut v: ui.View<Msg>) {
         }
         if s.recent.len() > 0 { v.col("recent", ui.Box {}) { mut v => for i in 0..s.recent.len() {
             let r = s.recent[i]
-            v.row_ix(i, ui.Box { h: .Fixed(MARK_H), gap: 12.0, align: .Center, style: v.style(row_style(v, false, 12.0 + ROW_IN)) }) { mut v =>
+            v.row_ix(i, ui.Box { h: .Fixed(MARK_H), gap: 12.0, align: .Center, style: v.style(row_style(v, false, 12.0 + kin.ROW_IN)) }) { mut v =>
                 v.on_click(.Open(r.clone()))
                 v.system_symbol("i", "folder", 20.0, 14.0, 2, .Color { color: rgb(v, FAINT) })
                 v.col("t", ui.Box { gap: 2.0 }) { mut v =>
@@ -116,7 +116,7 @@ priv fn edge(s: State, mut v: ui.View<Msg>) {
 
 /// The page: a card beside the graph, or the whole window.
 priv fn page_card(s: State, mut v: ui.View<Msg>) {
-    v.col("card", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: if s.fills() { 0.0 } else { 12.0 }, clip_children: true }) }) { mut v =>
+    v.col("card", ui.Box { h: .Fill, style: v.style(skin(v).page_style(!s.fills())) }) { mut v =>
         top_bar(s, mut v)
         if s.prefs_open { prefs_side(s, mut v) } else if s.root.is_empty() { first_page(s, mut v) } else if s.shows_solve() { if s.panes is .Some(p) { merge_side(s, p, mut v) } else { solve_side(s, mut v) } } else if s.shows_twin() { twin_side(s, mut v) } else if s.shows_marks() { marks_side(s, mut v) } else if s.shows_spaces() { spaces_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else { change_side(s, mut v) }
     }
@@ -131,7 +131,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let bare = s.prefs_open || s.root.is_empty()
             if !bare && !s.typing { fixed_keys(s, mut v) }
             let full = s.fills()
-            v.row("sides", ui.Box { h: .Fill, pad: if full { ui.Insets.all(0.0) } else { ui.Insets { top: GAP, right: GAP } } }) { mut v =>
+            v.row("sides", ui.Box { h: .Fill, pad: if full { ui.Insets.all(0.0) } else { ui.Insets { top: kin.GAP, right: kin.GAP } } }) { mut v =>
                 if !full { log_side(s, mut v); edge(s, mut v) }
                 page_card(s, mut v)
             }

@@ -69,7 +69,7 @@ test "the keys go through what's offered, and Return runs what you typed" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    click(mut w, mut s, 200.0, TOP_H + FILTER_H / 2.0)
+    click(mut w, mut s, 200.0, kin.TOP_H + FILTER_H / 2.0)
     w.input_with(mut s, .Commit { text: "mi" }, draw, on)
     show(mut w, s)
     assert offered(s)[0] == "mine()"
@@ -85,7 +85,7 @@ test "the keys go through what's offered, and Return runs what you typed" {
     assert s.asked == "mine()" && s.hints.is_empty()
     // Escape closes the list first, and then puts back what was there.
     show(mut w, s)
-    click(mut w, mut s, 200.0, TOP_H + FILTER_H / 2.0)
+    click(mut w, mut s, 200.0, kin.TOP_H + FILTER_H / 2.0)
     typing(mut s, "co")
     show(mut w, s)
     assert s.hints.len() > 0

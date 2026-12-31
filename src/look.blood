@@ -1,12 +1,6 @@
 /// Sizes, colors and the small pieces every view shares.
 namespace ukemi
 
-/// The strip with the window's own buttons, and the name of what's shown. It drags the window.
-pub const TOP_H: f32 = 52.0
-/// Between the card and the window's top and right, beside the graph.
-pub const GAP: f32 = 8.0
-/// Between a row's round background and the sides of its list.
-pub const ROW_IN: f32 = 6.0
 /// Right of close, minimize and zoom.
 pub const LIGHTS_W: f32 = 84.0
 /// The files of a change, beside their diff.
@@ -130,9 +124,9 @@ pub fn State.mono_w(s: State) -> f32 { s.code_pt() * MONO_W / 12.0 }
 pub fn State.num_pt(s: State) -> f32 { std.num.min<f32>(s.code_pt() - 1.0, 11.0) }
 @derive(Copy) pub struct Grid { pub w: f32, pub pt: f32, pub h: f32 }
 pub fn State.grid(s: State, mut v: ui.View<Msg>) -> Grid { Grid { w: v.measure_text("0000000000", ui.Font.sized(s.code_pt(), ui.FACE_MONO)) / 10.0, pt: s.code_pt(), h: s.line_h() } }
-pub fn State.list_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - FILTER_H - s.error_h() - s.foot_h(), 40.0) }
+pub fn State.list_h(s: State) -> f32 { std.num.max<f32>(s.h - kin.TOP_H - FILTER_H - s.error_h() - s.foot_h(), 40.0) }
 /// The card beside the graph.
-pub fn State.diff_w(s: State) -> f32 { std.num.max<f32>(s.w - s.split - EDGE_W - GAP, 300.0) }
+pub fn State.diff_w(s: State) -> f32 { std.num.max<f32>(s.w - s.split - EDGE_W - kin.GAP, 300.0) }
 /// The list of files beside the diff. Without the room for it, the diff starts with one.
 pub fn State.files_side(s: State) -> f32 { let some = if s.diff() is .Some(d) { d.files.len() > 0 } else { false }; if some && s.diff_w() >= FILES_W + CODE_LEAST { FILES_W } else { 0.0 } }
 pub fn State.code_w(s: State) -> f32 { s.diff_w() - s.files_side() }
@@ -176,17 +170,17 @@ pub fn State.about_h(s: State) -> f32 {
     if s.draft() is .Some(_) { return ABOUT_PAD + BOX_LINES.to_f32() * BOX_LINE + BOX_PAD * 2.0 + ACTS_H + LINE_H }
     ABOUT_PAD + LINE_H * 2.0 + s.body_h()
 }
-pub fn State.diff_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - s.about_h() - s.foot_h(), 40.0) }
-pub fn State.marks_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - MARKS_TOP_H - s.foot_h(), 40.0) }
+pub fn State.diff_h(s: State) -> f32 { std.num.max<f32>(s.h - kin.TOP_H - s.about_h() - s.foot_h(), 40.0) }
+pub fn State.marks_h(s: State) -> f32 { std.num.max<f32>(s.h - kin.TOP_H - MARKS_TOP_H - s.foot_h(), 40.0) }
 
 pub fn State.spaces_h(s: State) -> f32 { s.marks_h() }
 
-pub fn State.times_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - TIMES_TOP_H - s.foot_h(), 40.0) }
+pub fn State.times_h(s: State) -> f32 { std.num.max<f32>(s.h - kin.TOP_H - TIMES_TOP_H - s.foot_h(), 40.0) }
 
 /// The box for a result with what's above and below it.
 pub fn State.own_h(s: State) -> f32 { if s.own is .Some(_) { OWN_TOP_H + s.own_lines().to_f32() * BOX_LINE + BOX_PAD * 2.0 + 10.0 } else { 0.0 } }
 
-pub fn State.solve_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - SOLVE_TOP_H - s.own_h() - s.foot_h(), 40.0) }
+pub fn State.solve_h(s: State) -> f32 { std.num.max<f32>(s.h - kin.TOP_H - SOLVE_TOP_H - s.own_h() - s.foot_h(), 40.0) }
 
 /// What the strip above the bottom bar says.
 pub fn State.strip_lines(s: State) -> Vec<str> {
@@ -204,28 +198,26 @@ pub fn State.strip_lines(s: State) -> Vec<str> {
 pub fn State.strip_h(s: State) -> f32 {
     if s.dropped is .Some(_) || (s.cuts() && s.asks is .None) { return 88.0 }
     if s.shows_solve() && s.asks is .None { return 56.0 }
-    if s.asks is .None || s.asks is .Some(.Push { .. }) { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0 + GAP, 56.0) }
+    if s.asks is .None || s.asks is .Some(.Push { .. }) { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0 + kin.GAP, 56.0) }
 }
 /// Everything below the two sides.
 pub fn State.foot_h(s: State) -> f32 { BAR_H + s.strip_h() }
 
-/// The three panes: what's above them, what's between them, their line numbers, and the map of the file.
+/// The three panes: what's above them, and their line numbers.
 pub const MERGE_TOP_H: f32 = 106.0
-pub const GUT_W: f32 = 54.0
 pub const PANE_NUM_W: f32 = 42.0
 pub const PANE_PAD: f32 = 10.0
-pub const MAP_W: f32 = 16.0
 pub const OWN_ROW_H: f32 = 32.0
-pub fn State.pane_w(s: State) -> f32 { (s.w - GUT_W * 2.0 - MAP_W) / 3.0 }
-pub fn State.panes_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - MERGE_TOP_H - s.foot_h(), 40.0) }
+pub fn State.pane_w(s: State) -> f32 { (s.w - kin.RIBBON_W * 2.0 - kin.MAP_W) / 3.0 }
+pub fn State.panes_h(s: State) -> f32 { std.num.max<f32>(s.h - kin.TOP_H - MERGE_TOP_H - s.foot_h(), 40.0) }
 
 /// Side by side: the panes' titles, and the sign of a line or the mark of one you can pick.
 pub const TWIN_HEAD_H: f32 = HEAD_H
 pub const TWIN_DOT_W: f32 = 18.0
 /// The list of files goes when the code needs the room, or when there's only one.
 pub fn State.twin_side(s: State) -> f32 { let n: u64 = if s.diff() is .Some(d) { d.files.len() } else { 0 }; if n > 1 && s.w >= 1100.0 { FILES_W } else { 0.0 } }
-pub fn State.twin_w(s: State) -> f32 { (s.w - s.twin_side() - GUT_W - MAP_W) / 2.0 }
-pub fn State.twin_h(s: State) -> f32 { std.num.max<f32>(s.h - TOP_H - TWIN_HEAD_H - s.foot_h(), 40.0) }
+pub fn State.twin_w(s: State) -> f32 { (s.w - s.twin_side() - kin.RIBBON_W - kin.MAP_W) / 2.0 }
+pub fn State.twin_h(s: State) -> f32 { std.num.max<f32>(s.h - kin.TOP_H - TWIN_HEAD_H - s.foot_h(), 40.0) }
 pub fn State.twin_cols(s: State) -> u64 { std.num.max<u64>(((s.twin_w() - TWIN_LEAD - 4.0) / s.mono_w()).to_u64(), 12) }
 
 /// What's in front of a line's text, side by side.
@@ -284,60 +276,25 @@ pub fn cut_to(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> str 
 }
 
 /// What something is, in a word or two.
-pub fn chip(mut v: ui.View<Msg>, key: str, text: str, color: u32) {
-    let st = v.style(ui.Style { bg: .Some(rgb(v, color).with_alpha(0.15)), pad: ui.Insets.xy(CHIP_PAD, 2.0), corners: .Capsule })
-    v.row(key, ui.Box { w: .Hug, style: st }) { mut v => say(mut v, "t", text, 11.0, ui.FACE_MEDIUM, color) }
-}
-pub const CHIP_PAD: f32 = 8.0
+pub fn chip(mut v: ui.View<Msg>, key: str, text: str, color: u32) { kin.chip(mut v, key, text, rgb(v, color)) }
 
-/// How much a button stands out: the main thing, something else, or the way out.
-@derive(Copy, Eq) pub enum Tone { Strong, Soft, Quiet }
-
-/// The look of a button of this tone, for text of any size.
-priv fn push_style(v: ui.View<Msg>, tone: Tone, size: f32, pad: ui.Insets, radius: f32) -> ui.Style {
-    let base = ui.Style { font: ui.Font.sized(size, ui.FACE_MEDIUM), pad, radius }
-    match tone {
-        .Strong => ui.Style { bg: .Some(rgb(v, DEEP)), hover_bg: .Some(rgb(v, 0x3A8DD0)), pressed_bg: .Some(rgb(v, 0x276A9F)), color: .Some(rgb(v, 0xFFFFFF)), ..base }
-        .Soft => ui.Style { bg: .Some(rgb(v, RAISED)), hover_bg: .Some(rgb(v, 0x2B3038)), pressed_bg: .Some(rgb(v, 0x343A44)), color: .Some(rgb(v, TEXT)), ..base }
-        .Quiet => ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(v, RAISED)), pressed_bg: .Some(rgb(v, 0x2B3038)), color: .Some(rgb(v, MUTED)), ..base }
-    }
-}
-
-pub fn push(mut v: ui.View<Msg>, key: str, label: str, tone: Tone, move msg: Msg) { v.button_styled(key, label, v.style(push_style(v, tone, 12.0, ui.Insets.xy(12.0, 6.0), 7.0)), move msg) }
+pub fn push(mut v: ui.View<Msg>, key: str, label: str, tone: kin.Tone, move msg: Msg) { kin.button(mut v, key, label, kin.Button { tone }, skin(v), move msg) }
 
 /// A lower one, for rows that are.
-pub fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) { v.button_styled(key, label, v.style(push_style(v, if on { .Strong } else { .Soft }, 11.5, ui.Insets.xy(9.0, 4.0), 6.0)), move msg) }
-pub fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) { v.button_styled(key, label, v.style(push_style(v, if on { .Strong } else { .Soft }, 11.0, ui.Insets.xy(8.0, 2.0), 5.0)), move msg) }
+pub fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) { kin.button(mut v, key, label, kin.Button { tone: if on { .Strong } else { .Soft }, size: .Low }, skin(v), move msg) }
+pub fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) { kin.button(mut v, key, label, kin.Button { tone: if on { .Strong } else { .Soft }, size: .Tiny }, skin(v), move msg) }
 
 /// One of a few choices side by side.
-pub fn segment(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), radius: 7.0, pad: ui.Insets.xy(11.0, 5.0), bg: .Some(if on { rgb(v, DEEP).with_alpha(0.3) } else { ui.Color.clear() }), hover_bg: .Some(if on { rgb(v, DEEP).with_alpha(0.3) } else { rgb(v, RAISED) }), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
-    v.button_styled(key, label, v.style(st), move msg)
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-}
-
-/// A page's tab, with a line under the one you're on.
-pub fn tab_button(ix: u64, label: str, on: bool, move msg: Msg, mut v: ui.View<Msg>) {
-    v.col_ix(ix, ui.Box { w: .Hug }) { mut v =>
-        let st = ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 6.0), bg: .Some(ui.Color.clear()), hover_color: .Some(rgb(v, TEXT)), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
-        v.button_styled("b", label, v.style(st), move msg)
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.rect("u", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(if on { rgb(v, DEEP) } else { ui.Color.clear() }) }) })
-    }
-}
+pub fn segment(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) { kin.segment(mut v, key, label, on, skin(v), move msg) }
 
 /// A row of a list: round, and lit under the pointer. Its text starts `pad` points from the side of the list.
-pub fn row_style(v: ui.View<Msg>, on: bool, pad: f32) -> ui.Style {
-    ui.Style { pad: ui.Insets.xy(pad - ROW_IN, 0.0), radius: 7.0, bg: .Some(if on { rgb(v, PICKED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })) }
-}
+pub fn row_style(v: ui.View<Msg>, on: bool, pad: f32) -> ui.Style { skin(v).row_style(on, pad) }
 
 /// The room for a list of such rows.
-pub fn rows_box(mut v: ui.View<Msg>, h: f32) -> ui.Box { ui.Box { h: .Fixed(h), pad: ui.Insets { left: ROW_IN }, style: v.style(ui.Style { clip_children: true }) } }
+pub fn rows_box(mut v: ui.View<Msg>, h: f32) -> ui.Box { ui.Box { h: .Fixed(h), pad: ui.Insets { left: kin.ROW_IN }, style: v.style(ui.Style { clip_children: true }) } }
 
 /// What you type in.
-pub fn field_style(v: ui.View<Msg>, empty: bool) -> ui.Style {
-    ui.Style { bg: .Some(rgb(v, FIELD)), radius: 7.0, color: .Some(rgb(v, if empty { MUTED } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) }
-}
+pub fn field_style(v: ui.View<Msg>, empty: bool) -> ui.Style { ui.Style { color: .Some(rgb(v, if empty { MUTED } else { TEXT })), pad: ui.Insets.xy(10.0, 0.0), ..skin(v).field_style() } }
 /// The same for what `jj` reads.
 pub fn code_field_style(v: ui.View<Msg>, empty: bool) -> ui.Style { let st = field_style(v, empty); if empty { st } else { ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), ..st } } }
 
@@ -353,9 +310,7 @@ pub fn page_head(s: State, mut v: ui.View<Msg>, name: str, room: f32, move away:
 }
 
 /// Why there's nothing else on a page.
-pub fn blank(mut v: ui.View<Msg>, key: str, text: str) {
-    v.col(key, ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", text, 15.0, ui.FACE_SEMIBOLD, MUTED) }
-}
+pub fn blank(mut v: ui.View<Msg>, key: str, text: str) { kin.blank(mut v, key, text, "", skin(v)) }
 
 pub const THUMB_W: f32 = 9.0
 

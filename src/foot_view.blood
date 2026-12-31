@@ -51,7 +51,7 @@ pub fn Move.sum(m: Move) -> (str, u32) {
 
 /// The repository as it was, and the way back to it.
 priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
-    v.col("past", ui.Box { h: .Fixed(s.strip_h() - GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
+    v.col("past", ui.Box { h: .Fixed(s.strip_h() - kin.GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Earlier", ACCENT)
             say(mut v, "b", if o.root { "As it was at" } else { "As it was after" }, 12.5, ui.FACE_REGULAR, MUTED)
@@ -76,7 +76,7 @@ priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
 
 priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
     if m.past is .Some(o) { earlier(s, m, o, mut v); return }
-    v.col("move", ui.Box { h: .Fixed(s.strip_h() - GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
+    v.col("move", ui.Box { h: .Fixed(s.strip_h() - kin.GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Preview", ACCENT)
             let room = std.num.max<f32>((s.w - 700.0) / 2.0, 60.0)
@@ -121,7 +121,7 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
 priv fn cutting(s: State, mut v: ui.View<Msg>) {
     let (n, of) = s.cut_count()
     let why = s.cut_trouble()
-    v.col("cut", ui.Box { h: .Fixed(s.strip_h() - GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
+    v.col("cut", ui.Box { h: .Fixed(s.strip_h() - kin.GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
             chip(mut v, "p", "Split", ACCENT)
             say(mut v, "n", "$n of $of picked for a new change", 12.5, ui.FACE_SEMIBOLD, TEXT)
@@ -142,7 +142,7 @@ pub fn named(c: Change) -> str { let t = c.title(); if t.is_empty() { "${c.head}
 
 priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
     let bad = a is .Trouble(_)
-    v.row("ask", ui.Box { h: .Fixed(s.strip_h() - GAP), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, if bad { GONE } else { 0x1B2738 })), radius: 10.0 }) }) { mut v =>
+    v.row("ask", ui.Box { h: .Fixed(s.strip_h() - kin.GAP), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, if bad { GONE } else { 0x1B2738 })), radius: 10.0 }) }) { mut v =>
         let ls = s.strip_lines()
         v.col("ls", ui.Box { w: .Hug }) { mut v =>
             for i in 0..std.num.min(ls.len(), 8) { v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center }) { mut v => clipped(mut v, "t", ls[i], s.w - 280.0, 12.5, ui.FACE_REGULAR, TEXT) } }
@@ -154,8 +154,8 @@ priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
 }
 
 pub fn foot(s: State, mut v: ui.View<Msg>) {
-    v.col("foot", ui.Box { h: .Fixed(s.foot_h()), pad: ui.Insets.xy(GAP, 0.0) }) { mut v =>
-        if s.strip_h() > 0.0 { v.spacer("over", .Fill, .Fixed(GAP)) }
+    v.col("foot", ui.Box { h: .Fixed(s.foot_h()), pad: ui.Insets.xy(kin.GAP, 0.0) }) { mut v =>
+        if s.strip_h() > 0.0 { v.spacer("over", .Fill, .Fixed(kin.GAP)) }
         if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) && !(a is .Push { .. }) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) }
         v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 4.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
