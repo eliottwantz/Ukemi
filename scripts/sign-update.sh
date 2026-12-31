@@ -18,4 +18,3 @@ rm -rf "$OUT/update"
 "$RELEASE" make --app "$OUT/Ukemi.app" --project "github.com/$REPO" --public-key assets/update-key.pub \
   --key-command 'cat <&3' --team "$TEAM" --out "$OUT/update" --also "$OUT/Ukemi-$VERSION.dmg" \
   --draft "$(<"$OUT/ready")"
-echo "Publishing it also creates the v$VERSION tag."

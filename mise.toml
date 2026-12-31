@@ -58,17 +58,21 @@ description = "Draft the notes of the version in package.blood in CHANGELOG.md, 
 run = "scripts/notes.sh"
 
 [tasks.release]
-description = "Make the signed and notarized DMG in build/release"
-run = "scripts/release.sh"
+description = "Release the version in package.blood: make the DMG and the signed update, and publish them on GitHub"
+run = "scripts/release.sh --publish"
 
 [tasks."release:rehearse"]
 description = "Try a release without Apple or GitHub; its DMG isn't for sharing"
 run = "scripts/release.sh --rehearse"
 
 [tasks."release:draft"]
-description = "Make the DMG and the signed update, and upload them to a draft release on GitHub"
+description = "The same, but leave it as a draft on GitHub"
 run = "scripts/release.sh --draft"
 
+[tasks."release:dmg"]
+description = "Only make the signed and notarized DMG in build/release"
+run = "scripts/release.sh"
+
 [tasks."release:sign"]
-description = "Only sign and upload the update again, if its key wasn't approved in time"
+description = "Only sign, upload and publish again, if its key wasn't approved in time"
 run = "scripts/release.sh --sign"

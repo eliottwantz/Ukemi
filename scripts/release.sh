@@ -3,7 +3,8 @@
 # The version comes from package.blood.
 #
 # For each release: `mise run bump minor` raises the version and drafts its notes in CHANGELOG.md. Edit those, since the
-# updater shows them, commit and push. Then `mise run release:draft`, approve it in Sealwax, and publish the draft on GitHub.
+# updater shows them, commit and push. Then `mise run release` and approve it in Sealwax: it's
+# published right after. `mise run release:draft` leaves it as a draft on GitHub instead.
 #
 # Once per Mac: the team's Developer ID Application certificate in the keychain, a login for Apple's notary service
 # (`xcrun notarytool store-credentials notary-profile`), `mise use -g packslip zstd`, and
@@ -16,10 +17,11 @@ cd "$(dirname "$0")/.."
 
 usage() {
   cat <<'TEXT'
-usage: scripts/release.sh [--draft | --sign | --rehearse]
+usage: scripts/release.sh [--publish | --draft | --sign | --rehearse]
   (nothing)    builds build/release/Ukemi-VERSION.dmg, signed and notarized
-  --draft      also signs the update for people who have the app, and uploads both to a draft release on GitHub
-  --sign       only the last part of --draft, for when the update key wasn't approved in time
+  --publish    also signs the update for people who have the app, and releases both on GitHub
+  --draft      the same, but leaves the release as a draft
+  --sign       only the last part of the two above, for when the update key wasn't approved in time
   --rehearse   does everything but Apple's part and the upload; the DMG isn't for sharing
 
 UKEMI_NOTARY_PROFILE   the saved notarization login (default: notary-profile)
@@ -30,11 +32,13 @@ say() { printf '\n==> %s\n' "$*"; }
 die() { printf 'release: %s\n' "$*" >&2; exit 1; }
 
 DRAFT=false
+PUBLISH=false
 SIGN=false
 REHEARSE=false
 [[ $# -le 1 ]] || { usage >&2; exit 2; }
 case "${1:-}" in
   "") ;;
+  --publish) DRAFT=true PUBLISH=true ;;
   --draft) DRAFT=true ;;
   --sign) SIGN=true ;;
   --rehearse) REHEARSE=true ;;
@@ -55,6 +59,8 @@ TEAM=$(sed -n 's/^pub const UPDATE_TEAM: str = "\(.*\)"/\1/p' src/updates.blood)
 PROJECT=$(sed -n 's/^pub const PROJECT: str = "\(.*\)"/\1/p' src/updates.blood)
 # The commit a finished and notarized app was built from. Without it, there's nothing to sign.
 READY=$OUT/ready
+# There when that release is to be published, and not left as a draft.
+PUBLIC=$OUT/public
 
 # Sealwax asks on your iPhone and this Mac, and gives the key to that one script.
 sign_update() {
@@ -70,9 +76,16 @@ sign_update() {
     die "the update isn't signed and uploaded. The app is ready, so to try only this part again: mise run release:sign"
   # Signing it twice would make a second draft.
   rm -f "$READY"
+  if [[ -f $PUBLIC ]]; then
+    say "Publishing"
+    scripts/publish.sh || die "it's not published properly, see above. If it's still a draft, try only this part again: scripts/publish.sh"
+    rm -f "$PUBLIC"
+  else
+    echo "It's a draft. To publish it: scripts/publish.sh"
+  fi
 }
 if $SIGN; then
-  [[ -f $READY && -f $DMG ]] || die "there's no finished $VERSION to sign. Make it with: mise run release:draft"
+  [[ -f $READY && -f $DMG ]] || die "there's no finished $VERSION to sign. Make it with: mise run release"
   sign_update
   exit 0
 fi
@@ -107,7 +120,7 @@ blood test
 blood lint
 
 say "Building $VERSION"
-rm -f "$READY"
+rm -f "$READY" "$PUBLIC"
 scripts/package.sh --out "$OUT"
 if $DRAFT; then scripts/updater.sh --build >/dev/null; fi
 
@@ -192,5 +205,6 @@ say "Ready to share: $DMG"
 
 if $DRAFT; then
   echo "$COMMIT" > "$READY"
+  if $PUBLISH; then touch "$PUBLIC"; fi
   sign_update
 fi
