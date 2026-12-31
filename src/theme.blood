@@ -19,6 +19,9 @@ pub extern service Mac {
     fn has_oxblood() -> u32 = "uk_has_oxblood"
     /// Opens `link` in Oxblood. 0 if it isn't there. If it can't after all, the browser gets `url`.
     fn open_oxblood(link: [u8], url: [u8]) -> u32 = "uk_open_oxblood"
+    /// Keeps where the window is in that file, and opens it there. The size it had: the width above 32 bits, or 0.
+    fn window_keep(path: [u8]) -> u64 = "uk_window_keep"
+    fn window_save() = "uk_window_save"
 }
 
 /// The one part another task calls: it wakes the window.

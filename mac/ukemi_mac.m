@@ -278,3 +278,67 @@ uint32_t uk_open_oxblood(const uint8_t *link, size_t link_n, const uint8_t *url,
         }];
     return 1;
 }
+
+// Where the window is. Full screen isn't kept, but what it goes back to is.
+static NSString *g_place_file = nil;
+static NSString *g_place = nil;
+static __weak NSWindow *g_window = nil;
+static bool g_full = false;
+
+void uk_window_save(void) {
+    NSWindow *win = g_window;
+    if (!g_place_file || !win || g_full || (win.styleMask & NSWindowStyleMaskFullScreen)) return;
+    NSString *now = win.stringWithSavedFrame;
+    if ([now isEqualToString:g_place]) return;
+    [NSFileManager.defaultManager createDirectoryAtPath:g_place_file.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    if ([now writeToFile:g_place_file atomically:YES encoding:NSUTF8StringEncoding error:nil]) g_place = now;
+}
+
+@interface UkPlace : NSObject
+@end
+@implementation UkPlace
+// Blood centers the window before it shows it, and that's the first that's heard of it.
+- (void)moved:(NSNotification *)note {
+    NSWindow *win = note.object;
+    if (!g_window) {
+        if ([win isKindOfClass:NSPanel.class] || !(win.styleMask & NSWindowStyleMaskResizable) || !win.delegate) return;
+        g_window = win;
+        // Moves it onto a screen if the one it was on is gone.
+        if (g_place) [win setFrameFromString:g_place];
+        return;
+    }
+    if (win == g_window) [self later];
+}
+- (void)sized:(NSNotification *)note { if (g_window && note.object == g_window) [self later]; }
+- (void)later {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(save) object:nil];
+    [self performSelector:@selector(save) withObject:nil afterDelay:0.4 inModes:@[NSRunLoopCommonModes]];
+}
+- (void)save { uk_window_save(); }
+- (void)willFill:(NSNotification *)note { if (note.object == g_window) { uk_window_save(); g_full = true; } }
+- (void)leftFull:(NSNotification *)note { if (note.object == g_window) { g_full = false; [self later]; } }
+- (void)closes:(NSNotification *)note { if (note.object == g_window) uk_window_save(); }
+@end
+
+static UkPlace *g_keeper = nil;
+
+uint64_t uk_window_keep(const uint8_t *path, size_t n) {
+    if (g_keeper) return 0;
+    g_place_file = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
+    if (!g_place_file) return 0;
+    g_keeper = [UkPlace new];
+    NSNotificationCenter *all = NSNotificationCenter.defaultCenter;
+    [all addObserver:g_keeper selector:@selector(moved:) name:NSWindowDidMoveNotification object:nil];
+    [all addObserver:g_keeper selector:@selector(sized:) name:NSWindowDidResizeNotification object:nil];
+    [all addObserver:g_keeper selector:@selector(willFill:) name:NSWindowWillEnterFullScreenNotification object:nil];
+    [all addObserver:g_keeper selector:@selector(leftFull:) name:NSWindowDidExitFullScreenNotification object:nil];
+    [all addObserver:g_keeper selector:@selector(closes:) name:NSWindowWillCloseNotification object:nil];
+    // Its position, its size, and those of its screen.
+    NSString *was = [NSString stringWithContentsOfFile:g_place_file encoding:NSUTF8StringEncoding error:nil];
+    NSArray<NSString *> *f = [was componentsSeparatedByString:@" "];
+    if (f.count < 8) return 0;
+    double w = f[2].doubleValue, h = f[3].doubleValue;
+    if (!(w >= 200 && w <= 20000 && h >= 200 && h <= 20000)) return 0;
+    g_place = was;
+    return (uint64_t)w << 32 | (uint64_t)h;
+}

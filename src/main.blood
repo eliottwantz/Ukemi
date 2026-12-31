@@ -171,6 +171,10 @@ pub fn main() -> u8 {
         if bright { s.colors = .Light }
         if !recent.is_empty() { s.prefs = std.json.decode<ukemi.Settings>(std.sys.Fs.read_text(settings_path(recent)) ?? "{}") ?? ukemi.Settings {}; s.colors = ukemi.Colors.of(s.prefs.colors); s.recall_split() }
         if !recent.is_empty() { s.recent = std.json.decode<Vec<str>>(std.sys.Fs.read_text(recent) ?? "[]") ?? [] }
+        if !recent.is_empty() {
+            let kept = ukemi.Mac.window_keep(std.bytes.of_str("${support_path()}/window.txt"))
+            if kept > 0 { s.w = (kept >> 32).to_f32(); s.h = (kept & 0xffff_ffff).to_f32(); s.recall_split() }
+        }
         s.stuck = if u.blocked() is .Some(b) { b.say() } else { "" }
         if !recent.is_empty() && s.stuck.is_empty() { s.greet() }
         let jj = ukemi.Jj.at(ukemi.find_jj())
@@ -244,6 +248,7 @@ pub fn main() -> u8 {
                 shot = name.clone()
                 for m in msgs { let _ = r.send(mut s, ui.app.MAIN, m.clone(), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) }) }
             }
+            ukemi.Mac.window_save()
             r.close()
             jobs.close()
             orders.close()

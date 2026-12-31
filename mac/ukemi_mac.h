@@ -23,3 +23,8 @@ int32_t uk_chosen(void);
 uint32_t uk_has_oxblood(void);
 // Opens `link` in Oxblood and returns 1, or returns 0 if it isn't there. If it can't after all, the browser gets `url`.
 uint32_t uk_open_oxblood(const uint8_t *link, size_t link_n, const uint8_t *url, size_t url_n);
+// Keeps where the window is and its size in the file at `path`, and puts the window there when it opens. Returns the
+// size it had the last time, its width in the upper 32 bits and its height in the lower, or 0.
+uint64_t uk_window_keep(const uint8_t *path, size_t n);
+// Writes that down now, before the app quits.
+void uk_window_save(void);
