@@ -1,18 +1,12 @@
 /// Draws the versions of a change, above the diff between two of them.
 namespace ukemi
 
-priv fn base_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move b: Base) {
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
-    v.button_styled(key, label, v.style(st), .AgeBase(move b))
-    if on { v.describe(ui.SELECTED, "") }
-}
-
 priv fn version_row(s: State, i: u64, mut v: ui.View<Msg>) {
     let a = s.ages[i]
     let on = i == s.age_at
     let pinned = s.age_base == Base.Pinned(a.id.clone())
-    let st = v.style(ui.Style { bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(v, HOVER)) } })
-    v.row_ix(i, ui.Box { h: .Fixed(AGE_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+    let st = v.style(row_style(v, on, 18.0))
+    v.row_ix(i, ui.Box { h: .Fixed(AGE_H), align: .Center, gap: 8.0, style: st }) { mut v =>
         v.on_click(.AgeAt(i))
         // Versions of a change that was squashed into this one stand to the right.
         let other = a.change != s.age_change
@@ -36,17 +30,17 @@ priv fn version_row(s: State, i: u64, mut v: ui.View<Msg>) {
 pub fn ages_top(s: State, c: Change, mut v: ui.View<Msg>) {
     v.col("ages", ui.Box { h: .Fixed(s.about_h()) }) { mut v =>
         v.row("h", ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
-            clipped(mut v, "t", "Versions of ${named(c)}", s.diff_w() - 250.0, 16.0, ui.FACE_SEMIBOLD, TEXT)
+            clipped(mut v, "t", "Versions of ${named(c)}", s.diff_w() - 250.0, 15.0, ui.FACE_SEMIBOLD, TEXT)
             v.space()
-            if s.can_go_back() { push(mut v, "back", "Restore files…", false, .AgeBack) }
+            if s.can_go_back() { push(mut v, "back", "Restore files…", .Soft, .AgeBack) }
             tool(s, mut v, "x", Tool { icon: "xmark", label: "Close" }, .Ages(false))
         }
         v.row("with", ui.Box { h: .Fixed(32.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             say(mut v, "w", "Compare with", 12.0, ui.FACE_REGULAR, MUTED)
             v.spacer("g", .Fixed(4.0), .Fill)
-            base_button(mut v, "before", "The one before", s.age_base == Base.Before, .Before)
-            base_button(mut v, "now", "Now", s.age_base == Base.Now, .Now)
-            if s.pushed_age() is .Some(i) { let on = s.age_base == Base.Pinned(s.ages[i].id.clone()); base_button(mut v, "push", "Last push", on, .Pinned(s.ages[i].id.clone())) }
+            segment(mut v, "before", "The one before", s.age_base == Base.Before, .AgeBase(.Before))
+            segment(mut v, "now", "Now", s.age_base == Base.Now, .AgeBase(.Now))
+            if s.pushed_age() is .Some(i) { let on = s.age_base == Base.Pinned(s.ages[i].id.clone()); segment(mut v, "push", "Last push", on, .AgeBase(.Pinned(s.ages[i].id.clone()))) }
             v.space()
             clipped(mut v, "s", s.compared_said(), std.num.max<f32>(s.diff_w() - 400.0, 60.0), 12.0, ui.FACE_REGULAR, MUTED)
         }
@@ -54,7 +48,7 @@ pub fn ages_top(s: State, c: Change, mut v: ui.View<Msg>) {
             v.row("none", ui.Box { h: .Fixed(s.ages_h()), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => clipped(mut v, "t", if s.age_error.is_empty() { "Reading the versions…" } else { s.age_error }, s.diff_w() - 36.0, 12.5, ui.FACE_REGULAR, if s.age_error.is_empty() { FAINT } else { RED }) }
             return
         }
-        v.row("rows", ui.Box { h: .Fixed(s.ages_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("rows", rows_box(mut v, s.ages_h())) { mut v =>
             let at = s.age_list.shown()
             v.list("list", ui.Box { h: .Fill }, at) { mut v => for i in at.first..std.num.min(at.end, s.ages.len()) { version_row(s, i, mut v) } }
             thumb(mut v, s.age_list, s.ages.len().to_f32() * AGE_H, s.ages_h())

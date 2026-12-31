@@ -44,7 +44,7 @@ pub fn text_box(s: State, e: Edit, hint: str, lines: u64, first: u64, lang: str,
     let faint = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(rgb(v, FAINT)) })
     let caret = v.style(ui.Style { bg: .Some(rgb(v, ACCENT)) })
     let sel = v.style(ui.Style { bg: .Some(rgb(v, ACCENT).with_alpha(0.35)) })
-    let frame = v.style(ui.Style { bg: .Some(rgb(v, SIDE)), border_w: 1.0, border: .Some(rgb(v, if s.typing { ACCENT } else { LINE })), radius: 7.0, pad: ui.Insets.all(BOX_PAD), clip_children: true })
+    let frame = v.style(ui.Style { bg: .Some(rgb(v, FIELD)), border_w: 1.0, border: .Some(rgb(v, if s.typing { ACCENT } else { LINE })), radius: 7.0, pad: ui.Insets.all(BOX_PAD), clip_children: true })
     v.col("box", ui.Box { h: .Fixed(lines.to_f32() * BOX_LINE + BOX_PAD * 2.0), style: frame }) { mut v =>
         for r in 0..std.num.min(rows.len(), first + lines) {
             let (from, to) = rows[r]
@@ -59,7 +59,7 @@ pub fn text_box(s: State, e: Edit, hint: str, lines: u64, first: u64, lang: str,
                     let x1 = if b > a { x0 + width_of(e.text[a..b]).to_f32() * cw } else { x0 + 4.0 }
                     v.row("sel", ui.Box { h: .Fill, pad: ui.Insets { left: x0 } }) { mut v => v.rect("on", ui.Box { w: .Fixed(std.num.max<f32>(x1 - x0, 4.0)), h: .Fill, style: sel }) }
                 }
-                if from < to { if n < inked.len() { v.row("t", ui.Box { h: .Fill }) { mut v => code_text(inked[n], from - start, to - start, Grid { w: cw, pt: 12.0, h: 19.0 }, SIDE, [], mut v) } } else { v.text_box("t", shown_tabs(e.text[from..to]), .Fill, .Fixed(BOX_LINE), mono) } }
+                if from < to { if n < inked.len() { v.row("t", ui.Box { h: .Fill }) { mut v => code_text(inked[n], from - start, to - start, Grid { w: cw, pt: 12.0, h: BOX_LINE }, FIELD, [], mut v) } } else { v.text_box("t", shown_tabs(e.text[from..to]), .Fill, .Fixed(BOX_LINE), mono) } }
                 if e.text.is_empty() && e.composing.is_empty() { v.text_box("hint", hint, .Fill, .Fixed(BOX_LINE), faint) }
                 if r == crow && s.typing {
                     v.row("caret", ui.Box { h: .Fill, pad: ui.Insets { left: ccol.to_f32() * cw } }) { mut v =>
@@ -119,7 +119,7 @@ pub fn State.caret(s: State) -> Option<(f32, f32)> {
         let y = p.tops[1][p.box_row()] - ui.engine.points(p.lists[1].offset()) + OWN_ROW_H + BOX_PAD + (row - std.num.min(first, row)).to_f32() * BOX_LINE
         return .Some((s.pane_w() + GUT_W + PANE_PAD + BOX_PAD + col.to_f32() * MONO_W, TOP_H + MERGE_TOP_H + y))
     }
-    let top = if s.writes_own() { SOLVE_TOP_H + OWN_TOP_H } else { 4.0 + ACTS_H + 4.0 }
+    let top = if s.writes_own() { SOLVE_TOP_H + OWN_TOP_H } else { ABOUT_PAD }
     let first = if s.writes_own() { if s.own is .Some(o) { o.first() } else { 0 } } else { first_row(e, s.box_cols()) }
     let shown = row - std.num.min(first, row)
     .Some((s.split + EDGE_W + 18.0 + BOX_PAD + col.to_f32() * MONO_W, TOP_H + top + BOX_PAD + shown.to_f32() * BOX_LINE))

@@ -150,11 +150,11 @@ priv fn Twin.block_of(t: Twin, edit: u64) -> Option<u64> { for i in 0..t.panes.b
 
 /// Shows the wanted file, at the same place if it's shown already, or asks for it.
 pub fn State.lay_twin_out(mut s: State) {
+    let n: u64 = if s.diff() is .Some(d) { d.files.len() } else { 0 }
+    s.twin_list = kept_list(s.twin_list.offset(), n, FILE_ROW_H, s.files_h())
     if !s.beside { s.twin = .None; return }
     let h = s.twin_h()
     let i = s.twin_file()
-    let n: u64 = if s.diff() is .Some(d) { d.files.len() } else { 0 }
-    s.twin_list = kept_list(s.twin_list.offset(), n, TWIN_ROW_H, h)
     if n == 0 { return }
     let (path, was, bare, some): (str, str, bool, Vec<Line>) = if s.diff() is .Some(d) { let f = d.files[i]; (f.path.clone(), f.was.clone(), f.lines.is_empty() || f.solid, f.lines.clone()) } else { return }
     s.twin_path = path.clone()
@@ -274,9 +274,13 @@ pub fn State.open_twin(mut s: State, file: u64, last: bool) {
     s.twin_path = move path
     s.twin_last = last
     s.lay_twin_out()
-    // Its row in the list comes in sight.
-    let (top, off, room) = (file.to_f32() * TWIN_ROW_H, ui.engine.points(s.twin_list.offset()), s.twin_h())
-    if top < off { let _ = s.twin_list.scroll_to(ui.engine.units(top)) } else if top + TWIN_ROW_H > off + room { let _ = s.twin_list.scroll_to(ui.engine.units(top + TWIN_ROW_H - room)) }
+    s.show_file(file)
+}
+
+/// Scrolls the list of files so that this one is in sight.
+pub fn State.show_file(mut s: State, file: u64) {
+    let (top, off, room) = (file.to_f32() * FILE_ROW_H, ui.engine.points(s.twin_list.offset()), s.files_h())
+    if top < off { let _ = s.twin_list.scroll_to(ui.engine.units(top)) } else if top + FILE_ROW_H > off + room { let _ = s.twin_list.scroll_to(ui.engine.units(top + FILE_ROW_H - room)) }
 }
 
 /// The file whose lines are at the top of the diff.

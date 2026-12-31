@@ -62,11 +62,6 @@ pub fn cell_line(t: Solve, file: u64, c: Cell) -> Option<view Line> {
     }
 }
 
-pub fn tiny(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
-    let st = ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(7.0, 1.0), radius: 5.0, bg: .Some(rgb(v, if on { 0x2F7A56 } else { 0x323842 })), hover_bg: .Some(rgb(v, if on { 0x39916A } else { 0x434B57 })), color: .Some(rgb(v, if on { 0xFFFFFF } else { TEXT })) }
-    v.button_styled(key, label, v.style(st), move msg)
-}
-
 priv fn number(s: State, mut v: ui.View<Msg>, no: u64, strong: bool, kin: Kin, file: u64) {
     // The text beside it is there to be selected. This is what's pressed through accessibility.
     if kin is .Clash(piece) { v.row("n", ui.Box { w: .Fixed(PANE_NUM_W - 10.0), h: .Fixed(s.line_h()) }) { mut v => v.on_click(.Focus { file, piece }); number_text(s, mut v, no, strong) }; return }
@@ -167,7 +162,7 @@ priv fn gutter(s: State, t: Solve, p: Panes, left: bool, mut v: ui.View<Msg>) {
                     if s.own is .Some(_) { return }
                     let n = t.place_of(p.file, piece, side)
                     let many = if t.choices[p.file][piece] is .Sides(w) { w.len() > 1 } else { false }
-                    let st = ui.Style { font: ui.Font.sized(if n > 0 { 11.0 } else { 14.0 }, ui.FACE_SEMIBOLD), pad: ui.Insets.xy(6.0, if n > 0 { 1.5 } else { -0.5 }), radius: 5.0, bg: .Some(rgb(v, if n > 0 { 0x2F7A56 } else { 0x2C3A4E })), hover_bg: .Some(rgb(v, if n > 0 { 0x39916A } else { 0x3F5676 })), color: .Some(rgb(v, if n > 0 { 0xFFFFFF } else { 0x9CC4F0 })) }
+                    let st = ui.Style { font: ui.Font.sized(if n > 0 { 11.0 } else { 14.0 }, ui.FACE_SEMIBOLD), pad: ui.Insets.xy(6.0, if n > 0 { 1.5 } else { -0.5 }), radius: 5.0, bg: .Some(rgb(v, if n > 0 { DEEP } else { 0x2C3A4E })), hover_bg: .Some(rgb(v, if n > 0 { 0x3A8DD0 } else { 0x3F5676 })), color: .Some(rgb(v, if n > 0 { 0xFFFFFF } else { 0x9CC4F0 })) }
                     v.button_styled("take", if n > 0 { if many { "$n" } else { "✓" } } else if left { "»" } else { "«" }, v.style(st), .TakeIn { file: p.file, piece, side })
                 }
             }
@@ -184,7 +179,7 @@ pub fn chart(p: Panes, h: f32, inks: Vec<Option<u32>>, mut v: ui.View<Msg>) {
         let all = std.num.max<f32>(p.total, h)
         v.col("seen", ui.Box { h: .Fixed(h) }) { mut v =>
             v.spacer("s", .Fill, .Fixed(p.at / all * h))
-            if p.total > h { v.rect("r", ui.Box { h: .Fixed(std.num.max<f32>(h * h / all, 24.0)), style: v.style(ui.Style { bg: .Some(rgb(v, SHINE).with_alpha(0.10)) }) }) }
+            if p.total > h { v.rect("r", ui.Box { h: .Fixed(std.num.max<f32>(h * h / all, 24.0)), style: v.style(ui.Style { bg: .Some(rgb(v, SHINE).with_alpha(0.03)) }) }) }
         }
         v.col("marks", ui.Box { h: .Fixed(h) }) { mut v =>
             let (top, used, drawn): (f32, f32, f32) = (0.0, 0.0, 0.0)
@@ -219,11 +214,10 @@ priv fn files_row(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
             let (n, of) = t.file_count(i)
             let label = "${if n == of { "✓" } else { "$n/$of" }}  ${t.files[i].path}"
             let on = i == p.file
-            let w = v.measure_text(label, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 20.0
+            let w = v.measure_text(label, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 22.0
             if room < w + 60.0 && !on { say(mut v, "more", "+${t.files.len() - i} more", 11.5, ui.FACE_REGULAR, FAINT); break }
             room -= w + 6.0
-            let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { HOVER })), color: .Some(rgb(v, if n == of { GREEN } else if on { TEXT } else { MUTED })) }
-            v.button_styled("f$i", label, v.style(st), .SolveFile(i))
+            segment(mut v, "f$i", label, on, .SolveFile(i))
         }
         v.space()
         if t.files[p.file].runs is .Some(x) { act_button(mut v, "runs", if x { "✓ Executable" } else { "Not executable" }, x, .Runs(p.file)) }
@@ -238,7 +232,7 @@ priv fn pane_heads(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
     // With little room only the names stay, and the bar at the bottom has the count in full.
     let small = w < 330.0
     let name_w = if small { w - 110.0 } else { w * 0.38 }
-    v.row("heads", ui.Box { h: .Fixed(32.0), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
+    v.row("heads", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
         v.row("a", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(PANE_PAD, 0.0) }) { mut v =>
             clipped(mut v, "n", names[0].0, name_w, 12.5, ui.FACE_SEMIBOLD, TEXT)
             if !small { clipped(mut v, "r", names[0].1, w * 0.36, 11.5, ui.FACE_REGULAR, FAINT) }
@@ -269,11 +263,11 @@ priv fn pane_heads(s: State, t: Solve, p: Panes, mut v: ui.View<Msg>) {
 }
 
 pub fn merge_side(s: State, p: Panes, mut v: ui.View<Msg>) {
-    v.col("merge", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
+    v.col("merge", ui.Box { h: .Fill }) { mut v =>
         let .Some(t) = s.solve else { return }
         v.row("top", ui.Box { h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             let name: str = if s.picked() is .Some(c) { named(c) } else { "" }
-            clipped(mut v, "t", "Conflicts in $name", s.w * 0.35, 16.0, ui.FACE_SEMIBOLD, TEXT)
+            clipped(mut v, "t", "Conflicts in $name", s.w * 0.35, 15.0, ui.FACE_SEMIBOLD, TEXT)
             v.space()
             let n = t.mixable().len()
             if s.torn_below() is .Some(i) {

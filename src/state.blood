@@ -495,6 +495,8 @@ pub struct State {
     pub twin_to: Option<u64> = .None
     pub twin_try: bool = false
     pub wholing: str = ""
+    /// The file icons, in the order of `ICONS`. Empty until the window is there.
+    pub icons: Vec<ui.ImageId> = []
     pub twin_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
     /// The change was rewritten, so its conflicts are being read again.
     pub reread: bool = false
@@ -609,6 +611,8 @@ pub fn State.relist(mut s: State) {
     s.resolve_rows()
 }
 
+priv fn State.is_hunk(s: State, file: u64, line: u64) -> bool { if s.diff() is .Some(d) { d.files[file].lines[line].kind is .Hunk } else { false } }
+
 /// Lays the diff out again, for its width and what's picked.
 pub fn State.reflow(mut s: State, top: bool) {
     let keep = if top { 0 } else { s.diff_list.offset() }
@@ -617,10 +621,12 @@ pub fn State.reflow(mut s: State, top: bool) {
     let heads: Vec<bool> = []
     let cols = s.code_cols()
     if s.diff() is .Some(d) {
-        rows.push(.Sum)
-        for i in 0..d.files.len() { rows.push(.File(i)) }
+        // The list beside it has them.
+        let inside = s.files_side() == 0.0
+        if inside || d.cut { rows.push(.Sum) }
+        if inside { for i in 0..d.files.len() { rows.push(.File(i)) } }
         for i in 0..d.files.len() {
-            rows.push(.Gap)
+            if inside || i > 0 { rows.push(.Gap) }
             rows.push(.Head(i))
             let f = d.files[i]
             if f.lines.is_empty() { rows.push(.Note(i)) }
@@ -636,7 +642,7 @@ pub fn State.reflow(mut s: State, top: bool) {
         if d.files.len() > 0 { rows.push(.Gap) }
     }
     for r in rows {
-        heights.push(match r { .Sum => SUM_H, .File(_) => FILE_H, .Gap => GAP_H, .Head(_) => HEAD_H, .Note(_) => NOTE_H, .Code { .. } => s.line_h() })
+        heights.push(match r { .Sum => SUM_H, .File(_) => FILE_H, .Gap => GAP_H, .Head(_) => HEAD_H, .Note(_) => NOTE_H, .Code { file, line, .. } => if s.is_hunk(file, line) { HUNK_H } else { s.line_h() } })
         heads.push(r is .Head(_))
     }
     s.diff_list = ui.VList.from(rows.len(), 0, [ui.engine.units(h) for h in heights], heads, s.diff_h(), s.line_h() * 12.0)
@@ -1434,12 +1440,12 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if !id.is_empty() && s.dropped is .None { s.show_commit(id) }
         }
         .WheelLog(dy) => { let _ = s.list.scroll_by(dy) }
-        .WheelDiff(dy) => { let _ = s.diff_list.scroll_by(dy) }
+        .WheelDiff(dy) => { let _ = s.diff_list.scroll_by(dy); s.show_file(s.file_in_sight()) }
         .Page { down } => if s.panes is .Some(p) && s.shows_solve() { let by = s.panes_h() - s.line_h() * 3.0; let to = p.at + (if down { by } else { -by }); s.scroll_panes(to) } else if s.shows_solve() { let by = s.solve_h() - HEAD_H - s.line_h() * 2.0; let _ = s.solve_list.scroll_by(if down { by } else { -by }) } else if s.shows_times() { let by = s.times_h() - TIME_H; let _ = s.time_list.scroll_by(if down { by } else { -by }) } else if s.shows_twin() { if s.twin is .Some(t) { let by = s.twin_h() - s.line_h() * 3.0; let to = t.panes.at + (if down { by } else { -by }); s.scroll_twin(to) } } else { let by = s.diff_h() - HEAD_H - s.line_h() * 2.0; let _ = s.diff_list.scroll_by(if down { by } else { -by }) }
         .Jump(file) => {
             let top: f32 = 0.0
             for i in 0..s.rows.len() {
-                if s.rows[i] == Row.Head(file) { let _ = s.diff_list.scroll_to(ui.engine.units(top)); return }
+                if s.rows[i] == Row.Head(file) { let _ = s.diff_list.scroll_to(ui.engine.units(top)); s.show_file(file); return }
                 top += s.heights[i]
             }
         }

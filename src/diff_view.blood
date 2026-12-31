@@ -79,25 +79,36 @@ pub fn moved_button(mut v: ui.View<Msg>, to: (u64, u64, str)) {
     v.button_styled("moved", "Moved ${to.2}", v.style(st), .GoLine { file: to.0, line: to.1 })
 }
 
-/// The heading of a part of a file: how much was left out above it, and what it's in.
-priv fn hunk_said(f: File, at: u64) -> str {
+/// The heading of a part of a file: which lines it has and what it's in, and how many were left out above it.
+priv fn hunk_said(f: File, at: u64) -> (str, str) {
     let l = f.lines[at]
     let end = l.text.find(" @@") ?? l.text.len()
+    let head = l.text[0..std.num.min(end + 3, l.text.len())].clone()
     let within = if end + 3 < l.text.len() { l.text[end + 3..].trim() } else { "" }
     let first: u64 = 0
     for i in at + 1..f.lines.len() { if f.lines[i].new > 0 { first = f.lines[i].new; break }; if f.lines[i].kind is .Hunk { break } }
     let last: u64 = 0
     for i in 0..at { if f.lines[i].new > 0 { last = f.lines[i].new } }
-    // At the start of the file there's nothing above it.
-    if first <= 1 && last == 0 { return "" }
-    let gap = if first > last + 1 { "⋯ ${plural(first - last - 1, "line")}" } else { "⋯" }
+    let gap = if first > last + 1 { "${plural(first - last - 1, "line")} hidden" } else { "" }
     // `jj` can name a line that's in the part itself, which says nothing about where it is.
     let inside = false
     for i in at + 1..f.lines.len() {
         if f.lines[i].kind is .Hunk { break }
         if f.lines[i].text.trim().starts_with(within) { inside = true }
     }
-    if within.is_empty() || inside { gap } else { "$gap   $within" }
+    (if within.is_empty() || inside { head } else { "$head $within" }, gap)
+}
+
+priv fn hunk_row(s: State, d: Diff, at: (u64, u64), r: u64, pick: Option<(u64, u64, Much)>, mut v: ui.View<Msg>) {
+    let (text, gap) = hunk_said(d.files[at.0], at.1)
+    let click = pick is .Some(_) || !s.previews()
+    v.row_ix(r, ui.Box { h: .Fixed(HUNK_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x181C22)), hover_bg: if click { .Some(rgb(v, RAISED)) } else { .None }, clip_children: true }) }) { mut v =>
+        v.on_right_click(.Pop(.File(at.0)))
+        if pick is .Some(p) { v.on_click(.CutHunk { file: p.0, line: p.1 }); pick_mark(mut v, p.2) } else if click { v.on_click(.TwinAt { file: at.0, line: at.1 }) }
+        clipped(mut v, "m", text, s.code_w() - 170.0, 11.5, ui.FACE_MONO, FAINT)
+        v.space()
+        if !gap.is_empty() { say(mut v, "gap", gap, 11.0, ui.FACE_REGULAR, FAINT) }
+    }
 }
 
 /// How much of something is picked, as a mark.
@@ -110,6 +121,7 @@ priv fn line_drag(r: u64, mut v: ui.View<Msg>) { v.on_drag { ev => .Some(match e
 
 /// `pick` is there while you pick lines: which one it is, and how much of it is picked.
 priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, to: u64, first: bool, cw: Grid, pick: Option<(u64, u64, Much)>, mut v: ui.View<Msg>) {
+    if l.kind is .Hunk { hunk_row(s, d, at, r, pick, mut v); return }
     let (bg, mark, sign, ink): (u32, u32, str, u32) = match l.kind {
         .Add if l.twin is .Some(_) => (MOVED.ground, MOVED.mark, "+", VIOLET)
         .Delete if l.twin is .Some(_) => (MOVED.ground, MOVED.mark, "−", VIOLET)
@@ -117,56 +129,104 @@ priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, 
         .Delete if l.soft => (0x1F181B, 0x1F181B, "−", 0x8A555C)
         .Add => (ADDED, 0x1F5C40, "+", GREEN)
         .Delete => (GONE, 0x742A38, "−", RED)
-        .Hunk => (0x181C22, BG, "", FAINT)
         _ => (BG, BG, "", FAINT)
     }
     v.row_ix(r, ui.Box { h: .Fixed(cw.h), style: v.style(ui.Style { bg: .Some(rgb(v, bg)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
         v.on_right_click(.Pop(.File(at.0)))
         let pm: str = if pick is .Some(p) { if first { much_mark(p.2).0 } else { "" } } else { "" }
-        if pick is .Some(p) {
-            let (file, line, _) = p
-            if l.kind is .Hunk { v.on_click(.CutHunk { file, line }) } else {
-                v.on_click(.CutLine { file, line })
-                line_drag(r, mut v)
-            }
-        } else if l.kind is .Hunk && !s.previews() { v.on_click(.TwinAt { file: at.0, line: at.1 }) }
+        if pick is .Some(p) { v.on_click(.CutLine { file: p.0, line: p.1 }); line_drag(r, mut v) }
         let mine = if pick is .Some(p) { p.2 != Much.None } else { false }
         let num = v.style(ui.Style { font: ui.Font.aligned(s.num_pt(), ui.FACE_MONO, .Right), color: .Some(rgb(v, if mine { ACCENT } else { 0x59626E })) })
         v.text_box("o", if first && l.old > 0 { "${l.old}" } else if !(l.kind is .Delete) { pm.clone() } else { "" }, .Fixed(NUM_W - 6.0), .Fixed(cw.h), num)
         v.text_box("n", if first && l.new > 0 { "${l.new}" } else if l.kind is .Delete { pm.clone() } else { "" }, .Fixed(NUM_W), .Fixed(cw.h), num)
         let sg = v.style(ui.Style { font: ui.Font.aligned(cw.pt, ui.FACE_MONO, .Center), color: .Some(rgb(v, ink)) })
         v.text_box("g", if first { sign } else { "" }, .Fixed(SIGN_W), .Fixed(cw.h), sg)
-        if l.kind is .Hunk { say(mut v, "m", hunk_said(d.files[at.0], at.1), 11.0, ui.FACE_MONO, FAINT) } else if l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, from, to, cw, mark, s.overs(.Flat, 0, r), mut v) }
+        if l.kind is .Meta { say(mut v, "m", l.text, 11.0, ui.FACE_MONO, FAINT) } else { code_text(l, from, to, cw, mark, s.overs(.Flat, 0, r), mut v) }
         if first && l.twin is .Some(_) && starts_move(d, at.0, at.1) { if moved_said(d, at.0, l) is .Some(m) { v.spacer("mg", .Fixed(10.0), .Fill); moved_button(mut v, m) } }
     }
 }
 
 pub fn counts(mut v: ui.View<Msg>, adds: u64, dels: u64) {
-    if adds > 0 { say(mut v, "a", "+$adds", 11.5, ui.FACE_MEDIUM, GREEN) }
-    if dels > 0 { say(mut v, "x", "−$dels", 11.5, ui.FACE_MEDIUM, RED) }
+    if adds > 0 { say(mut v, "a", "+$adds", 12.0, ui.FACE_MEDIUM, GREEN) }
+    if dels > 0 { say(mut v, "x", "−$dels", 12.0, ui.FACE_MEDIUM, RED) }
+}
+
+/// How wide `counts` is.
+pub fn counts_w(mut v: ui.View<Msg>, adds: u64, dels: u64) -> f32 {
+    let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    (if adds > 0 { v.measure_text("+$adds", font) + 8.0 } else { 0.0 }) + (if dels > 0 { v.measure_text("−$dels", font) + 8.0 } else { 0.0 })
+}
+
+/// The mark that picks a whole file. The rest of its row goes to it.
+priv fn file_pick(s: State, i: u64, mut v: ui.View<Msg>) { v.row("cut", ui.Box { w: .Fixed(18.0), h: .Fill, align: .Center }) { mut v => v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) } }
+
+/// The list of files beside a diff, with the one that's shown.
+pub fn files_pane(s: State, d: Diff, here: u64, mut v: ui.View<Msg>) {
+    v.col("files", ui.Box { w: .Fixed(FILES_W), h: .Fixed(s.files_h() + HEAD_H), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("sum", ui.Box { h: .Fixed(HEAD_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            say(mut v, "n", plural(d.files.len(), "file"), 12.0, ui.FACE_MEDIUM, MUTED)
+            v.space()
+            let (adds, dels): (u64, u64) = (0, 0)
+            for f in d.files { adds += f.adds; dels += f.dels }
+            counts(mut v, adds, dels)
+        }
+        let at = s.twin_list.shown()
+        let twin = s.shows_twin()
+        v.row("in", ui.Box { h: .Fixed(s.files_h()), pad: ui.Insets.xy(ROW_IN, 0.0) }) { mut v => v.list("list", ui.Box { h: .Fill }, at) { mut v =>
+            for i in at.first..std.num.min(at.end, d.files.len()) {
+                let f = d.files[i]
+                v.row_ix(i, ui.Box { h: .Fixed(FILE_ROW_H), align: .Center, gap: 8.0, style: v.style(row_style(v, i == here, 6.0 + ROW_IN)) }) { mut v =>
+                    v.on_click(if twin { .TwinFile(i) } else { .Jump(i) })
+                    v.on_right_click(.Pop(.File(i)))
+                    v.describe(if i == here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    let (mark, color) = fate_mark(f.fate)
+                    if s.cuts() { file_pick(s, i, mut v) }
+                    v.row("m", ui.Box { w: .Fixed(10.0), justify: .Center }) { mut v => say(mut v, "t", mark, 11.0, ui.FACE_BOLD, color) }
+                    let path = shown_path(f.path)
+                    let name = base_name(path)
+                    file_icon(s, mut v, "i", icon_of(name), 16.0)
+                    let room = FILES_W - 80.0 - counts_w(mut v, f.adds, f.dels) - (if s.cuts() { 26.0 } else { 0.0 })
+                    v.col("p", ui.Box { gap: 1.0 }) { mut v =>
+                        let dir = path[0..path.len() - name.len()].clone()
+                        clipped(mut v, "n", name, room, 12.5, ui.FACE_MEDIUM, TEXT)
+                        if !dir.is_empty() { clipped(mut v, "d", dir, room, 11.0, ui.FACE_REGULAR, FAINT) }
+                    }
+                    counts(mut v, f.adds, f.dels)
+                }
+            }
+        } }
+        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelTwinFiles(dy)) } else { .Pass } }
+    }
+}
+
+/// Switches between one column and side by side.
+pub fn beside_tool(s: State, file: u64, mut v: ui.View<Msg>) {
+    if !s.can_beside() { return }
+    let on = s.shows_twin()
+    tool(s, mut v, "beside", Tool { icon: "rectangle.split.2x1", label: if on { "One column" } else { "Side by side" }, id: "beside", on }, if on { .Beside } else { .TwinFile(file) })
 }
 
 priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
-    let w = s.diff_w()
+    let w = s.code_w()
     match s.rows[r] {
         .Gap => v.row_ix(r, ui.Box { h: .Fixed(GAP_H) }) { _v => }
         .Sum => v.row_ix(r, ui.Box { h: .Fixed(SUM_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
-            let (adds, dels): (u64, u64) = (0, 0)
-            for f in d.files { adds += f.adds; dels += f.dels }
-            say(mut v, "n", if d.files.is_empty() { "No files changed" } else { "${plural(d.files.len(), "file")} changed" }, 12.0, ui.FACE_MEDIUM, MUTED)
-            counts(mut v, adds, dels)
+            if d.files.is_empty() || s.files_side() == 0.0 {
+                let (adds, dels): (u64, u64) = (0, 0)
+                for f in d.files { adds += f.adds; dels += f.dels }
+                say(mut v, "n", if d.files.is_empty() { "No files changed" } else { "${plural(d.files.len(), "file")} changed" }, 12.0, ui.FACE_MEDIUM, MUTED)
+                counts(mut v, adds, dels)
+            }
             if d.cut { say(mut v, "c", "Too large to show whole: this is the start of it", 12.0, ui.FACE_REGULAR, AMBER) }
         }
         .File(i) => {
             let f = d.files[i]
-            let cuts = s.cuts()
             let (mark, color) = fate_mark(f.fate)
-            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets { left: if cuts { 0.0 } else { 18.0 }, right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), hover_bg: .Some(rgb(v, HOVER)) }) }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, style: v.style(row_style(v, false, 18.0 + ROW_IN)) }) { mut v =>
                 v.on_click(.Jump(i))
                 v.on_right_click(.Pop(.File(i)))
-                // The circle picks the file, and the rest of the row goes to it.
-                if cuts { v.row("cut", ui.Box { w: .Fixed(30.0), h: .Fill, align: .Center, pad: ui.Insets { left: 18.0 } }) { mut v => v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) } }
-                say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
+                if s.cuts() { file_pick(s, i, mut v) }
+                v.row("m", ui.Box { w: .Fixed(10.0), justify: .Center }) { mut v => say(mut v, "t", mark, 11.0, ui.FACE_BOLD, color) }
                 clipped(mut v, "p", file_name(f), w - 290.0, 12.5, ui.FACE_REGULAR, TEXT)
                 counts(mut v, f.adds, f.dels)
                 if !f.sort.is_empty() { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }
@@ -174,14 +234,14 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
         }
         .Head(i) => {
             let f = d.files[i]
-            let (mark, color) = fate_mark(f.fate)
-            v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 8.0, align: .Center, pad: ui.Insets { left: 12.0, right: 8.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
                 if s.cuts() { v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) }
                 v.on_right_click(.Pop(.File(i)))
-                say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
-                clipped(mut v, "p", file_name(f), w - 290.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
+                clipped(mut v, "p", file_name(f), w - 250.0, 12.5, ui.FACE_MEDIUM, TEXT)
                 counts(mut v, f.adds, f.dels)
                 if !f.sort.is_empty() { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }
+                v.space()
+                beside_tool(s, i, mut v)
             }
         }
         .Note(i) => v.row_ix(r, ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", if d.files[i].note.is_empty() { "No lines changed" } else { d.files[i].note }, 12.0, ui.FACE_REGULAR, FAINT) }
@@ -196,20 +256,14 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     }
 }
 
-/// What you can do with the change.
+/// What you can do with the change, at the right of its title.
 priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
-    v.row("acts", ui.Box { h: .Fixed(ACTS_H), align: .Center, gap: 4.0 }) { mut v =>
-        if s.draft() is .Some(_) {
-            push(mut v, "save", "Save the description", true, .SaveText)
-            push(mut v, "drop", "Cancel", false, .DropText)
-            say(mut v, "keys", "⌘↩ saves", 11.5, ui.FACE_REGULAR, FAINT)
-            return
-        }
+    v.row("acts", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+        if c.split { act_button(mut v, "rifts", "Settle…", true, .Rifts(true)); v.spacer("g", .Fixed(4.0), .Fill) }
+        if s.can_write() && c.torn { act_button(mut v, "solve", "Resolve…", true, .Solve); v.spacer("g2", .Fixed(4.0), .Fill) }
         if s.can_write() { tool(s, mut v, "describe", Tool { icon: "pencil", label: "Describe", id: "describe" }, .Describe) }
-        if c.split { push(mut v, "rifts", "Settle…", true, .Rifts(true)) }
         tool(s, mut v, "new", Tool { icon: "plus", label: "New change on top", id: "new" }, .New)
         if s.can_write() {
-            if c.torn { push(mut v, "solve", "Resolve…", true, .Solve) }
             if s.can_cut() && !s.cuts() { tool(s, mut v, "cut", Tool { icon: "scissors", label: "Split…", id: "split" }, .Cut) }
             if s.can_absorb() && !s.cuts() { tool(s, mut v, "absorb", Tool { icon: "arrow.triangle.merge", label: "Absorb into earlier changes…", id: "absorb" }, .Absorb) }
             if !c.here { tool(s, mut v, "edit", Tool { icon: "smallcircle.filled.circle", label: "Edit: make it the working copy", id: "edit" }, .EditHere) }
@@ -219,6 +273,13 @@ priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
         let page = s.change_page(c)
         if !page.is_empty() { tool(s, mut v, "hub", Tool { icon: "arrow.up.right.square", label: "Open on GitHub", id: "hub-change" }, .Browse(page)) }
     }
+}
+
+/// How wide those are, at most.
+priv fn acts_w(s: State, c: Change) -> f32 {
+    if s.dropped is .Some(_) { return 0.0 }
+    let n: f32 = if s.can_write() { 8.0 } else { 3.0 }
+    n * 30.0 + (if c.split { 78.0 } else { 0.0 }) + (if c.torn && s.can_write() { 84.0 } else { 0.0 }) + 10.0
 }
 
 /// One line of text, in which the issues and pull requests it names are links.
@@ -245,16 +306,34 @@ priv fn cited(mut v: ui.View<Msg>, text: str, links: Vec<Cite>, font: ui.Font, i
 
 priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
     let w = s.diff_w() - 36.0
-    v.col("about", ui.Box { h: .Fixed(s.about_h()), pad: ui.Insets { left: 18.0, right: 18.0, top: 4.0 } }) { mut v =>
-        if s.dropped is .None { acts(s, c, mut v) }
-        if s.draft() is .Some(d) { v.row("gap", ui.Box { h: .Fixed(4.0) }) { _v => }; text_box(s, d.text, "What does this change do?", BOX_LINES, first_row(d.text, s.box_cols()), "", mut v) } else { v.row("title", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
-            let title = c.title()
-            if title.is_empty() { say(mut v, "t", "(no description)", 16.0, ui.FACE_SEMIBOLD, FAINT); return }
-            let shown = cut_to(mut v, title, w, ui.Font.sized(16.0, ui.FACE_SEMIBOLD))
-            let links = s.cites(shown, true)
-            cited(mut v, shown, links, ui.Font.sized(16.0, ui.FACE_SEMIBOLD), TEXT)
-        } }
-        v.row("who", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
+    v.col("about", ui.Box { h: .Fixed(s.about_h()), pad: ui.Insets { left: 18.0, right: 18.0, top: ABOUT_PAD } }) { mut v =>
+        if s.draft() is .Some(d) {
+            text_box(s, d.text, "What does this change do?", BOX_LINES, first_row(d.text, s.box_cols()), "", mut v)
+            v.row("acts", ui.Box { h: .Fixed(ACTS_H), align: .Center, gap: 8.0 }) { mut v =>
+                push(mut v, "save", "Save", .Strong, .SaveText)
+                push(mut v, "drop", "Cancel", .Quiet, .DropText)
+                v.space()
+                say(mut v, "keys", "⌘↩ to save", 11.5, ui.FACE_REGULAR, FAINT)
+            }
+        } else {
+            v.row("title", ui.Box { h: .Fixed(LINE_H), align: .Center, gap: 10.0 }) { mut v =>
+                let title = c.title()
+                let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+                v.row("t", ui.Box { align: .Center }) { mut v =>
+                    if title.is_empty() { say(mut v, "t", "(no description)", 15.0, ui.FACE_SEMIBOLD, FAINT); return }
+                    let shown = cut_to(mut v, title, std.num.max<f32>(w - acts_w(s, c), 60.0), font)
+                    let links = s.cites(shown, true)
+                    cited(mut v, shown, links, font, TEXT)
+                }
+                if s.dropped is .None { acts(s, c, mut v) }
+            }
+            let ls = s.body_rows()
+            if ls.len() > 0 {
+                v.scroll("body", ui.Box { h: .Fixed(s.body_h()), pad: ui.Insets.xy(0.0, 5.0) }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box { h: .Fixed(BODY_LINE) }) { mut v => cited(mut v, ls[i].0, ls[i].1, ui.Font.sized(12.0, ui.FACE_MONO), 0xC3CAD4) } } }
+            }
+        }
+        v.row("who", ui.Box { h: .Fixed(LINE_H), align: .Center, gap: 8.0 }) { mut v =>
+            if !c.root { clipped(mut v, "a", "${c.author}  ·  ${ago(s.now, c.at)}  ·  ${c.email}", std.num.max<f32>(w - 330.0, 60.0), 12.0, ui.FACE_REGULAR, MUTED) }
             v.row("id", ui.Box { w: .Hug }) { mut v => say(mut v, "h", c.head, 12.0, ui.FACE_MONO, VIOLET); say(mut v, "r", c.rest, 12.0, ui.FACE_MONO, FAINT) }
             say(mut v, "c", c.id[0..std.num.min(c.id.len(), 8)].clone(), 12.0, ui.FACE_MONO, ACCENT)
             if s.shows_taken() { chip(mut v, "taken", "Only what it takes in", GREEN) }
@@ -262,11 +341,6 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
             if c.fixed { chip(mut v, "fixed", "Immutable", MUTED) }
             if c.torn { chip(mut v, "torn", "Conflict", RED) }
             if c.split { chip(mut v, "split", "Divergent", RED) }
-            if !c.root { clipped(mut v, "a", "${c.author} <${c.email}>  ·  ${ago(s.now, c.at)}", std.num.max<f32>(w - 330.0, 60.0), 12.0, ui.FACE_REGULAR, MUTED) }
-        }
-        let ls = s.body_rows()
-        if ls.len() > 0 && s.draft() is .None {
-            v.scroll("body", ui.Box { h: .Fixed(s.body_h() - 6.0) }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box { h: .Fixed(BODY_LINE) }) { mut v => cited(mut v, ls[i].0, ls[i].1, ui.Font.sized(12.0, ui.FACE_MONO), 0xC3CAD4) } } }
         }
     }
 }
@@ -279,24 +353,27 @@ pub fn change_side(s: State, mut v: ui.View<Msg>) {
             v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                 if s.diff_error.is_empty() { say(mut v, "t", "Loading the diff…", 13.0, ui.FACE_REGULAR, FAINT); return }
                 clipped(mut v, "e", s.diff_error, s.diff_w() - 40.0, 12.5, ui.FACE_REGULAR, RED)
-                push(mut v, "again", "Try again", false, .Refresh)
+                push(mut v, "again", "Try again", .Soft, .Refresh)
             }
             return
         }
         let cw = s.grid(mut v)
-        v.row("rows", ui.Box { h: .Fixed(s.diff_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            let at = s.diff_list.shown()
-            v.list("list", ui.Box { h: .Fill }, at) { mut v =>
-                for r in at.first..std.num.min(at.end, s.rows.len()) { diff_row(s, d, r, cw, mut v) }
-                // The row that a drag started on takes no room once it's out of sight, but without it the drag would end.
-                if s.cut_pull is .Some(c) { if c.0 < at.first || c.0 >= at.end { v.row_ix(c.0, ui.Box { h: .Fixed(0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => line_drag(c.0, mut v) } } }
-                // The file you're in stays at the top. The list wants its row last.
-                if at.sticky is .Some(k) { diff_row(s, d, k.row, cw, mut v) }
+        v.row("body", ui.Box { h: .Fixed(s.diff_h()) }) { mut v =>
+            if s.files_side() > 0.0 { files_pane(s, d, s.file_in_sight(), mut v) }
+            v.row("rows", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let at = s.diff_list.shown()
+                v.list("list", ui.Box { h: .Fill }, at) { mut v =>
+                    for r in at.first..std.num.min(at.end, s.rows.len()) { diff_row(s, d, r, cw, mut v) }
+                    // The row that a drag started on takes no room once it's out of sight, but without it the drag would end.
+                    if s.cut_pull is .Some(c) { if c.0 < at.first || c.0 >= at.end { v.row_ix(c.0, ui.Box { h: .Fixed(0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => line_drag(c.0, mut v) } } }
+                    // The file you're in stays at the top. The list wants its row last.
+                    if at.sticky is .Some(k) { diff_row(s, d, k.row, cw, mut v) }
+                }
+                let total: f32 = 0.0
+                for h in s.heights { total += h }
+                thumb(mut v, s.diff_list, total, s.diff_h())
             }
-            let total: f32 = 0.0
-            for h in s.heights { total += h }
-            thumb(mut v, s.diff_list, total, s.diff_h())
+            v.on_input_masked(TEXT_INPUT) { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelDiff(dy)) } else if select_input(s, .Flat, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
         }
-        v.on_input_masked(TEXT_INPUT) { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelDiff(dy)) } else if select_input(s, .Flat, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
     }
 }

@@ -3,9 +3,9 @@ namespace ukemi
 
 priv fn title_of(p: Place) -> str { match p { .Here => "Here", .Gone => "Deleted here, not yet on the remote", .Far => "Only on remotes" } }
 
-priv fn small(mut v: ui.View<Msg>, key: str, label: str, m: Mark, op: MarkOp) { push(mut v, key, label, false, .Mark { op, name: m.name.clone(), remote: m.remote.clone() }) }
+priv fn small(mut v: ui.View<Msg>, key: str, label: str, m: Mark, op: MarkOp) { push(mut v, key, label, .Soft, .Mark { op, name: m.name.clone(), remote: m.remote.clone() }) }
 
-priv fn push_to(mut v: ui.View<Msg>, m: Mark, r: str, label: str) { push(mut v, "to $r", label, false, .Mark { op: .PushTo, name: m.name.clone(), remote: r.clone() }) }
+priv fn push_to(mut v: ui.View<Msg>, m: Mark, r: str, label: str) { push(mut v, "to $r", label, .Soft, .Mark { op: .PushTo, name: m.name.clone(), remote: r.clone() }) }
 
 priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
     let m = s.log.marks[i]
@@ -13,9 +13,8 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
     let w = s.diff_w()
     let spot: str = if s.picked() is .Some(c) { c.id.clone() } else { "" }
     let on = m.at.contains(spot)
-    let back: u32 = if open { HOVER } else { BG }
-    let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if open { .None } else { .Some(rgb(v, HOVER)) } })
-    v.col_ix(r, ui.Box { h: .Fixed(s.mark_h(m)), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+    let st = v.style(ui.Style { bg: .Some(if open { rgb(v, PANEL) } else { ui.Color.clear() }), hover_bg: if open { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, pad: ui.Insets.xy(18.0 - ROW_IN, 0.0) })
+    v.col_ix(r, ui.Box { h: .Fixed(s.mark_h(m)), style: st }) { mut v =>
         v.on_click(.Mark { op: .Pick, name: m.name.clone(), remote: m.remote.clone() })
         v.on_right_click(.Pop(.Mark { name: m.name.clone(), remote: m.remote.clone() }))
         v.row("a", ui.Box { h: .Fixed(MARK_H), align: .Center, gap: 8.0 }) { mut v =>
@@ -44,7 +43,7 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
                 small(mut v, "name", "Rename", m, .Rename)
             }
             let page = s.mark_page(m)
-            if !page.is_empty() { push(mut v, "hub", "Open on GitHub", false, .Browse(page)) }
+            if !page.is_empty() { push(mut v, "hub", "Open on GitHub", .Soft, .Browse(page)) }
             if m.sent() { small(mut v, "un", "Untrack", m, .Untrack) }
             if m.place is .Here { small(mut v, "del", "Delete", m, .Delete) }
         }
@@ -58,24 +57,20 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
 }
 
 pub fn marks_side(s: State, mut v: ui.View<Msg>) {
-    v.col("marks", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
+    v.col("marks", ui.Box { h: .Fill }) { mut v =>
         let w = s.diff_w() - 36.0
         let name = s.mark_field.value.trim()
         let bad = name_trouble(name)
         let has = s.has_mark(name)
         v.col("top", ui.Box { h: .Fixed(MARKS_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
-            v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
-                say(mut v, "t", "Bookmarks", 16.0, ui.FACE_SEMIBOLD, TEXT)
-                v.space()
-                tool(s, mut v, "x", Tool { icon: "xmark", label: "Close" }, .Marks(false))
-            }
+            page_head(s, mut v, "Bookmarks", s.diff_w() - 80.0, .Marks(false)) { _v => }
             v.row("f", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
-                let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.mark_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+                let st = v.style(field_style(v, s.mark_field.value.is_empty()))
                 v.text_field("name", if s.renaming.is_empty() { "Find a bookmark, or name a new one" } else { "New name" }, s.mark_field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .NameMark(move c) }
                 v.on_key(.Enter, ui.Mods {}, .SaveMark)
                 v.on_key(.Escape, ui.Mods {}, .DropMark)
-                if !s.renaming.is_empty() { push(mut v, "keep", "Cancel", false, .DropMark) }
-                if s.can_mark() && !name.is_empty() && bad.is_empty() && name != s.renaming && (s.renaming.is_empty() || !has) { push(mut v, "save", if !s.renaming.is_empty() { "Rename" } else if has { "Move here" } else { "Create" }, true, .SaveMark) }
+                if !s.renaming.is_empty() { push(mut v, "keep", "Cancel", .Quiet, .DropMark) }
+                if s.can_mark() && !name.is_empty() && bad.is_empty() && name != s.renaming && (s.renaming.is_empty() || !has) { push(mut v, "save", if !s.renaming.is_empty() { "Rename" } else if has { "Move here" } else { "Create" }, .Strong, .SaveMark) }
             }
             v.row("to", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
                 let on: str = if s.picked() is .Some(c) { let t = c.title(); if t.is_empty() { "${c.head}${c.rest}" } else { t } } else { "" }
@@ -85,15 +80,15 @@ pub fn marks_side(s: State, mut v: ui.View<Msg>) {
             }
         }
         if s.mark_rows.is_empty() {
-            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", if s.log.marks.is_empty() { "No bookmarks yet" } else { "No bookmark matches" }, 13.0, ui.FACE_REGULAR, FAINT) }
+            blank(mut v, "none", if s.log.marks.is_empty() { "No bookmarks yet" } else { "No bookmark matches" })
             return
         }
-        v.row("rows", ui.Box { h: .Fixed(s.marks_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("rows", rows_box(mut v, s.marks_h())) { mut v =>
             let at = s.mark_list.shown()
             v.list("list", ui.Box { h: .Fill }, at) { mut v =>
                 for r in at.first..std.num.min(at.end, s.mark_rows.len()) {
                     match s.mark_rows[r] {
-                        .Title(p) => v.row_ix(r, ui.Box { h: .Fixed(MARK_TITLE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", title_of(p), 11.5, ui.FACE_MEDIUM, FAINT) }
+                        .Title(p) => v.row_ix(r, ui.Box { h: .Fixed(MARK_TITLE_H), align: .Center, pad: ui.Insets.xy(18.0 - ROW_IN, 0.0) }) { mut v => say(mut v, "t", title_of(p), 11.5, ui.FACE_SEMIBOLD, MUTED) }
                         .Item(i) => mark_row(s, r, i, mut v)
                     }
                 }

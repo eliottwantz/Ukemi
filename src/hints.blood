@@ -256,12 +256,12 @@ pub fn hint_list(s: State, mut v: ui.View<Msg>) {
     if s.hints.is_empty() { return }
     let w = std.num.max<f32>(s.split - 24.0, 440.0)
     v.row("hints", ui.Box { h: .Fixed(0.0), align: .Start, pad: ui.Insets { left: 12.0 } }) { mut v =>
-        let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(rgb(v, TOAST)), border_w: 1.0, border: .Some(rgb(v, 0x474F5B)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, clip_children: true })
+        let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(rgb(v, PANEL)), border_w: 1.0, border: .Some(rgb(v, RIM)), radius: 9.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, clip_children: true })
         v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(s.hints.len().to_f32() * HINT_ROW_H + 8.0), pad: ui.Insets.xy(4.0, 4.0), style: look }) { mut v =>
             for i in 0..s.hints.len() {
                 let h = s.hints[i]
                 let on = s.hint_at == .Some(i)
-                let st = v.style(ui.Style { bg: if on { .Some(rgb(v, PICKED)) } else { .None }, hover_bg: .Some(rgb(v, if on { PICKED } else { 0x343A44 })), radius: 5.0 })
+                let st = v.style(ui.Style { bg: if on { .Some(rgb(v, PICKED)) } else { .None }, hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), radius: 5.0 })
                 v.row_ix(i, ui.Box { h: .Fixed(HINT_ROW_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
                     v.on_click(.TakeHint(i))
                     let font = ui.Font.sized(12.0, ui.FACE_MONO)

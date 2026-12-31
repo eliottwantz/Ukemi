@@ -28,7 +28,7 @@ test "the wheel scrolls the graph and the diff" {
     let (s, w) = tall()
     roll(mut w, mut s, 100.0, 300.0)
     assert went(s.list) == 80.0 && went(s.diff_list) == 0.0
-    roll(mut w, mut s, s.split + 200.0, 500.0)
+    roll(mut w, mut s, s.code_x() + 200.0, 500.0)
     assert went(s.list) == 80.0 && went(s.diff_list) == 80.0
 }
 
@@ -103,6 +103,6 @@ test "the wheel scrolls conflicts, in panes and as a list" {
     go(mut s, .Flat)
     assert s.panes is .None
     let _ = s.solve_list.scroll_to(0)
-    roll(mut w, mut s, s.split + 200.0, 500.0)
+    roll(mut w, mut s, s.code_x() + 200.0, 500.0)
     assert went(s.solve_list) == 80.0
 }

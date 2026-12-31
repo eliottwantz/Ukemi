@@ -145,8 +145,8 @@ test "a drag over lines scrolls the diff, and picks those that come" {
     let (s, w) = tall()
     go(mut s, .Cut)
     show(mut w, s)
-    let (x, top) = (s.split + 200.0, TOP_H + s.about_h())
-    let y = top + SUM_H + FILE_H + GAP_H + HEAD_H + s.line_h() * 3.5
+    let (x, top) = (s.code_x() + 200.0, TOP_H + s.about_h())
+    let y = top + HEAD_H + HUNK_H + s.line_h() * 2.5
     w.input_with(mut s, .Move { x, y }, draw, on)
     w.input_with(mut s, .Down { x, y }, draw, on)
     let low = top + s.diff_h() - 4.0
@@ -385,7 +385,7 @@ test "both pages of the settings are drawn, scroll, and close" {
     show(mut w, s)
     // The first setting is the colors: Light is its second button.
     let before = s.colors
-    for x in 0..40u64 { if s.colors == before { click(mut w, mut s, s.w / 2.0 + 180.0 + x.to_f32() * 5.0, TOP_H + 64.0 + 46.0 + 29.0) } }
+    for x in 0..40u64 { if s.colors == before { click(mut w, mut s, s.w / 2.0 + 180.0 + x.to_f32() * 5.0, TOP_H + 44.0 + 42.0 + 32.0) } }
     assert s.colors == .Light
     go(mut s, .PrefsKeys(true))
     show(mut w, s)

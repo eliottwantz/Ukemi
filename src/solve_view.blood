@@ -6,11 +6,6 @@ priv const TAKEN_HEAD: u32 = 0x1A3D2D
 priv const SIDE_HEAD: u32 = 0x1C2027
 priv const AT: u32 = 0x1B2532
 
-pub fn act_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
-    let st = ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), pad: ui.Insets.xy(9.0, 4.0), radius: 6.0, bg: .Some(rgb(v, if on { 0x2A6B4C } else { 0x2B3038 })), hover_bg: .Some(rgb(v, if on { 0x327D59 } else { 0x343A44 })), color: .Some(rgb(v, if on { 0xFFFFFF } else { TEXT })) }
-    v.button_styled(key, label, v.style(st), move msg)
-}
-
 priv fn text_row(r: u64, l: Line, from: u64, to: u64, cw: Grid, bg: u32, mark: u32, edge: Option<u32>, mut v: ui.View<Msg>) {
     v.row_ix(r, ui.Box { h: .Fixed(cw.h), pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, bg)), clip_children: true }) }) { mut v => stripe(mut v, edge); code_text(l, from, to, cw, mark, [], mut v) }
 }
@@ -27,10 +22,10 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     let w = s.diff_w()
     match s.solve_rows[r] {
         .Gap => v.row_ix(r, ui.Box { h: .Fixed(GAP_H) }) { _v => }
-        .Head(i) => v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
+        .Head(i) => v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
             let (n, of) = t.file_count(i)
             say(mut v, "m", if n == of { "●" } else if n > 0 { "◐" } else { "○" }, 13.0, ui.FACE_REGULAR, if n == of { GREEN } else if n > 0 { ACCENT } else { RED })
-            clipped(mut v, "p", t.files[i].path, w - 200.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
+            clipped(mut v, "p", t.files[i].path, w - 200.0, 12.5, ui.FACE_MEDIUM, TEXT)
             v.space()
             say(mut v, "n", "$n of $of resolved", 11.5, ui.FACE_REGULAR, MUTED)
         }
@@ -132,13 +127,13 @@ pub fn role_said(role: str) -> str { match role { "rebase destination" => "what 
 pub fn short(name: str) -> str { if name.len() <= 28 { name.clone() } else { "${name[0..name.floor_char_boundary(26)].trim()}…" } }
 
 pub fn solve_side(s: State, mut v: ui.View<Msg>) {
-    v.col("solve", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
+    v.col("solve", ui.Box { h: .Fill }) { mut v =>
         let .Some(t) = s.solve else { return }
         let w = s.diff_w() - 36.0
         v.col("top", ui.Box { h: .Fixed(SOLVE_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
                 let name: str = if s.picked() is .Some(c) { named(c) } else { "" }
-                clipped(mut v, "t", "Conflicts in $name", w - 110.0, 16.0, ui.FACE_SEMIBOLD, TEXT)
+                clipped(mut v, "t", "Conflicts in $name", w - 110.0, 15.0, ui.FACE_SEMIBOLD, TEXT)
                 v.space()
                 if s.flat { act_button(mut v, "flat", "Three panes", false, .Flat) }
             }
@@ -191,14 +186,14 @@ priv fn which_of(t: Solve, o: Own) -> str {
 pub fn solving(s: State, mut v: ui.View<Msg>) {
     let .Some(t) = s.solve else { return }
     let (n, of) = t.count()
-    v.row("solving", ui.Box { h: .Fixed(s.strip_h()), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
+    v.row("solving", ui.Box { h: .Fixed(s.strip_h() - GAP), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         chip(mut v, "p", "Resolve", ACCENT)
         say(mut v, "n", "$n of $of resolved", 12.5, ui.FACE_SEMIBOLD, TEXT)
         if n > 0 && n < of { say(mut v, "y", "The rest stays in conflict", 12.0, ui.FACE_REGULAR, MUTED) }
         v.space()
         if s.own is .None && s.w > 1150.0 { say(mut v, "keys", if n == of { "↩ previews" } else { if s.panes is .Some(_) { "N next open  ·  ← → take  ·  C combine  ·  W write  ·  V list" } else { "N next  ·  1 2 take  ·  C combine  ·  W write  ·  O original" } }, 11.5, ui.FACE_REGULAR, FAINT) }
-        if s.own is .None && n < of { push(mut v, "next", "Next open", false, .NextOpen) }
-        push(mut v, "no", "Cancel", false, .No)
-        if n > 0 && s.own is .None { push(mut v, "try", "Preview", true, .SolveTry) }
+        if s.own is .None && n < of { push(mut v, "next", "Next open", .Soft, .NextOpen) }
+        push(mut v, "no", "Cancel", .Quiet, .No)
+        if n > 0 && s.own is .None { push(mut v, "try", "Preview", .Strong, .SolveTry) }
     }
 }

@@ -2,7 +2,7 @@
 namespace ukemi
 
 /// The middle of a lane.
-priv fn lane_x(k: u64) -> f32 { 14.0 + std.num.min(k, LANES).to_f32() * LANE_W }
+priv fn lane_x(k: u64) -> f32 { 9.0 + std.num.min(k, LANES).to_f32() * LANE_W }
 
 priv fn edge_stroke(e: Edge, light: bool) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: 1.75, ink: tone(light, lane_ink(e.color)), dash_period: if e.dashed { 6.0 } else { 0.0 }, dash_duty: if e.dashed { 0.5 } else { 1.0 }, caps: if e.dashed { ui.CAP_DASH } else { 0 } } }
 
@@ -62,16 +62,16 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
     let on = i == s.at
     let over = s.over() == .Some(i)
     let pulled = if s.pull is .Some(p) { p.far && p.row == i && s.pull_mark.is_empty() } else { false }
-    let back: u32 = if over { 0x2B4A6B } else if pulled { RAISED } else if on { PICKED } else { BG }
-    let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if on || over || pulled { .None } else { .Some(rgb(v, HOVER)) }, clip_children: true })
+    let back: u32 = if over { 0x2B4A6B } else if pulled { RAISED } else if on { PICKED } else { SIDE }
+    let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if on || over || pulled { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, clip_children: true })
     v.row_ix(i, ui.Box { h: .Fixed(if held { 0.0 } else { high }), style: st }) { mut v =>
         v.on_click(.Pick(i))
         v.on_right_click(.Pop(.Change(i)))
         v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .Drag { row: i, x: ev.x, y: ev.y }, .End => .LetGo { row: i, done: true }, .Cancel => .LetGo { row: i, done: false } }) }
-        let wide = lane_x(std.num.min(k.width, LANES + 1) - 1) + 14.0
+        let wide = lane_x(std.num.min(k.width, LANES + 1) - 1) + 13.0
         let light = in_light(v)
         v.canvas_static("g", ui.Size { w: wide, h: high }) { mut x => paint_knot(mut x, k, c, tone(light, back), light, high) }
-        let room = s.split - wide - 24.0
+        let room = s.split - wide - ROW_IN - THUMB_W - 8.0
         v.col("t", ui.Box { h: .Fixed(high), justify: .Center, gap: 3.0 }) { mut v =>
             v.row("a", ui.Box { h: .Fixed(18.0), gap: 6.0, align: .Center }) { mut v =>
                 // On one line, the id and the time go to the right.
@@ -88,8 +88,8 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
                 for t in c.tags { names.push((t.clone(), AMBER)) }
                 for n in 0..names.len() {
                     // Names leave at least half of the row to the description.
-                    let w = v.measure_text(names[n].0, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + 18.0
-                    if left - w < room / 2.0 { let more = "+${names.len() - n}"; chip(mut v, "more", more, FAINT); left -= 34.0; break }
+                    let w = v.measure_text(names[n].0, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + CHIP_PAD * 2.0 + 6.0
+                    if left - w < room / 2.0 { let more = "+${names.len() - n}"; chip(mut v, "more", more, FAINT); left -= 38.0; break }
                     chip(mut v, "n$n", names[n].0, names[n].1)
                     if n >= mine && n < marks { let (name, remote) = mark_of(names[n].0); v.on_right_click(.Pop(.Mark { name, remote })) }
                     if n >= mine && n < marks && !names[n].0.contains("@") {
@@ -99,8 +99,8 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
                     left -= w
                 }
                 let title = c.title()
-                let color = if title.is_empty() || c.root { FAINT } else if c.fixed { MUTED } else { TEXT }
-                clipped(mut v, "d", if title.is_empty() { "(no description)" } else { title }, left, 13.0, if c.here { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color)
+                let color = if title.is_empty() || c.root { FAINT } else { TEXT }
+                clipped(mut v, "d", if title.is_empty() { "(no description)" } else { title }, left, 13.0, if c.here { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, color)
                 if s.prefs.low {
                     v.space()
                     if c.torn { say(mut v, "bad", "conflict", 11.0, ui.FACE_MEDIUM, RED) }
@@ -128,10 +128,10 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
 
 priv fn filter_bar(s: State, mut v: ui.View<Msg>) {
     v.row("filter", ui.Box { h: .Fixed(FILTER_H), align: .Center, pad: ui.Insets { left: 12.0, right: 12.0 } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.0, ui.FACE_MONO), pad: ui.Insets.xy(10.0, 0.0) })
+        let st = v.style(code_field_style(v, s.field.value.is_empty()))
         // The label stands in the empty field, so it says what's listed without one.
         let hint = if s.asked.is_empty() { s.lists_said() } else { "Revset" }
-        v.text_field("revset", hint, s.field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .Type(move c) }
+        v.text_field("revset", hint, s.field, ui.FieldSpec { h: .Fixed(32.0), style: st }) { move c => .Type(move c) }
         // Return takes one only if you went to it, since what you typed may be all you want.
         v.on_key(.Enter, ui.Mods {}, if s.hint_at is .Some(i) { .TakeHint(i) } else { .Filter })
         v.on_key(.Escape, ui.Mods {}, if s.hints.is_empty() { .Unfilter } else { .EndHints })
@@ -146,6 +146,7 @@ priv fn filter_bar(s: State, mut v: ui.View<Msg>) {
 
 pub fn log_side(s: State, mut v: ui.View<Msg>) {
     v.col("log", ui.Box { w: .Fixed(s.split), h: .Fill }) { mut v =>
+        log_bar(s, mut v)
         filter_bar(s, mut v)
         let said = s.said()
         if !said.is_empty() {
@@ -154,13 +155,13 @@ pub fn log_side(s: State, mut v: ui.View<Msg>) {
             v.row("said", ui.Box { h: .Fixed(s.error_h()), align: .Center, pad: ui.Insets.xy(14.0, 6.0) }) { mut v => v.col("ls", ui.Box { w: .Hug }) { mut v =>
                 let ls = said.lines()
                 for i in 0..ls.len() { v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(16.0) }) { mut v => clipped(mut v, "t", ls[i], s.split - (if old { 110.0 } else { 28.0 }), 11.5, ui.FACE_MONO, if s.log_error.is_empty() { AMBER } else { RED }) } }
-            }; v.space(); if old { push(mut v, "renew", "Update", true, .Renew) } }
+            }; v.space(); if old { push(mut v, "renew", "Update", .Strong, .Renew) } }
         }
         if s.log.changes.is_empty() {
-            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", "No changes match", 13.0, ui.FACE_REGULAR, FAINT) }
+            blank(mut v, "none", "No changes match")
             return
         }
-        v.row("rows", ui.Box { h: .Fixed(s.list_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("rows", rows_box(mut v, s.list_h())) { mut v =>
             let at = s.list.shown()
             v.list("list", ui.Box { h: .Fill }, at) { mut v =>
                 let n = s.log.changes.len()

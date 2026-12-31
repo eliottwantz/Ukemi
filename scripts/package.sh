@@ -29,6 +29,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Ukemi"
 # It has code by others in it.
 cp "$UPDATER/updater/lib/LICENSES.txt" "$APP/Contents/Resources/updater-licenses.txt"
+cp assets/pierre-icons/LICENSE.md "$APP/Contents/Resources/pierre-icons-license.md"
 MIN=$(otool -l "$BIN" | awk '/minos/ {print $2; exit}')
 # Assets.car has the layers, for macOS 26 and later, and AppIcon.icns is for the ones before. The paths are whole ones:
 # a helper of Xcode's that may have been started from another folder does the work.

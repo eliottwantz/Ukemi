@@ -64,8 +64,8 @@ pub fn State.show_time(mut s: State, i: u64) {
 
 priv fn time_row(s: State, o: Op, i: u64, at: u64, mut v: ui.View<Msg>) {
     let on = i == at
-    let st = v.style(ui.Style { bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: if on { .None } else { .Some(rgb(v, HOVER)) } })
-    v.row_ix(i, ui.Box { h: .Fixed(TIME_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+    let st = v.style(row_style(v, on, 18.0))
+    v.row_ix(i, ui.Box { h: .Fixed(TIME_H), align: .Center, gap: 10.0, style: st }) { mut v =>
         v.on_click(.Visit(o.id.clone()))
         // What came after the moment you're at isn't so yet.
         let later = i < at
@@ -81,22 +81,18 @@ priv fn time_row(s: State, o: Op, i: u64, at: u64, mut v: ui.View<Msg>) {
 }
 
 pub fn times_side(s: State, mut v: ui.View<Msg>) {
-    v.col("times", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
+    v.col("times", ui.Box { h: .Fill }) { mut v =>
         let ops = s.ops()
         v.col("top", ui.Box { h: .Fixed(TIMES_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
-            v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
-                say(mut v, "t", "Timeline", 16.0, ui.FACE_SEMIBOLD, TEXT)
-                v.space()
-                tool(s, mut v, "x", Tool { icon: "xmark", label: "Close" }, .Times(false))
-            }
+            page_head(s, mut v, "Timeline", s.diff_w() - 80.0, .Times(false)) { _v => }
             let more = if ops.len() >= OPS { "The last $OPS operations. " } else { "" }
             v.row("s", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => clipped(mut v, "t", "${more}Pick one to see the repository as it was then. Nothing changes until you restore it.", s.diff_w() - 36.0, 12.0, ui.FACE_REGULAR, MUTED) }
         }
         if ops.is_empty() {
-            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", "The operations couldn't be read", 13.0, ui.FACE_REGULAR, FAINT) }
+            blank(mut v, "none", "The operations couldn't be read")
             return
         }
-        v.row("rows", ui.Box { h: .Fixed(s.times_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("rows", rows_box(mut v, s.times_h())) { mut v =>
             let at = s.time_list.shown()
             let here = s.time_at()
             v.list("list", ui.Box { h: .Fill }, at) { mut v => for i in at.first..std.num.min(at.end, ops.len()) { time_row(s, ops[i], i, here, mut v) } }

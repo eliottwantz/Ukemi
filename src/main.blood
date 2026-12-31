@@ -136,13 +136,22 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         // Only a repository whose working copy is divergent has anything there.
         11 => .Some(([.Spaces(false), .GoHere, .Rifts(true), .FocusFilter], "divergent"))
         12 => .Some(([.Settle(.Combine)], "settle"))
-        13 => .Some(([.No, .Leave], "first"))
-        14 => .Some(([.Update(.Look)], "update-looks"))
-        15 => .Some(([.Update(.Updater { event: .Found { version: "9.0.0", notes: [updater.Note { version: "9.0.0", text: "- New" }], size: 10 } })], "update-found"))
-        16 => .Some(([.Toast(.OverClose { key: updater_ui.TOAST.clone(), on: true }), .Toast(.Tip { seq: 1 })], "update-hint"))
-        17 => .Some(([.Toast(.Over { key: updater_ui.TOAST.clone(), on: false }), .Update(.Updater { event: .Getting { got: 6, all: 10 } })], "update-gets"))
-        18 => .Some(([.Update(.Updater { event: .Ready { version: "9.0.0" } })], "update-ready"))
-        19 => .Some(([.Update(.Held { why: "The new version didn't start, so this one is back in its place. Nothing of yours was changed." })], "update-fails"))
+        13 => .Some(([.No, .Marks(true)], "bookmarks"))
+        14 => .Some(([.Marks(false), .Times(true)], "timeline"))
+        15 => .Some(([.Times(false), .Palette(true)], "palette"))
+        // Only a change that isn't immutable can be described or split.
+        16 => .Some(([.Palette(false), .GoHere, .Describe], "describe"))
+        17 => .Some(([.DropText, .Cut], "split"))
+        18 => .Some(([.CutDrop, .Solve], "conflict"))
+        19 => .Some(([.No, .Prefs(true)], "settings"))
+        20 => .Some(([.PrefsKeys(true)], "shortcuts"))
+        21 => .Some(([.Prefs(false), .Leave], "first"))
+        22 => .Some(([.Update(.Look)], "update-looks"))
+        23 => .Some(([.Update(.Updater { event: .Found { version: "9.0.0", notes: [updater.Note { version: "9.0.0", text: "- New" }], size: 10 } })], "update-found"))
+        24 => .Some(([.Toast(.OverClose { key: updater_ui.TOAST.clone(), on: true }), .Toast(.Tip { seq: 1 })], "update-hint"))
+        25 => .Some(([.Toast(.Over { key: updater_ui.TOAST.clone(), on: false }), .Update(.Updater { event: .Getting { got: 6, all: 10 } })], "update-gets"))
+        26 => .Some(([.Update(.Updater { event: .Ready { version: "9.0.0" } })], "update-ready"))
+        27 => .Some(([.Update(.Held { why: "The new version didn't start, so this one is back in its place. Nothing of yours was changed." })], "update-fails"))
         _ => .None
     }
 }
@@ -226,6 +235,15 @@ pub fn main() -> u8 {
                     if !r.is_open(ui.app.MAIN) { break }
                     let .Ok(e) = events.try_recv() else { break }
                     let _ = r.send(mut s, ui.app.MAIN, .Update(.Updater { event: e.clone() }), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
+                }
+                if s.icons.is_empty() {
+                    let _ = r.with_window(ui.app.MAIN) { mut w => for x in ukemi.ICONS {
+                        let id = ui.ImageId.none()
+                        // Twice the 16 points they're drawn at, for sharp screens.
+                        if (try svg.render(std.bytes.of_str(x), 32, 32)) is .Ok(p) { id = w.upload_image(p.pixels, p.width, p.height) }
+                        s.icons.push(id)
+                    } }
+                    r.invalidate(ui.app.MAIN)
                 }
                 let next = s.caret()
                 if next != caret {

@@ -1,82 +1,93 @@
 /// The settings, in the place of the repository, and the page with every key.
 namespace ukemi
 
-const PREFS_W: f32 = 760.0
-const PREFS_TOP_H: f32 = 64.0
-const PREF_H: f32 = 58.0
+const PREFS_W: f32 = 720.0
+const PREFS_TOP_H: f32 = 44.0
+
+/// Settings that belong together, on a card with their name above it.
+priv fn group(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col("group $name", ui.Box { gap: 8.0, pad: ui.Insets { top: 18.0 } }) { mut v =>
+        say(mut v, "h", name, 13.0, ui.FACE_SEMIBOLD, MUTED)
+        v.describe_heading()
+        v.col("card", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(v, PANEL)), radius: 10.0, pad: ui.Insets.xy(16.0, 4.0) }) }) { mut v => body(mut v) }
+    }
+}
 
 /// Buttons in a row of which one is on.
-priv fn pick_one(mut v: ui.View<Msg>, all: Vec<(str, bool, Settings)>) {
-    v.row("pick", ui.Box { w: .Hug, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)), radius: 8.0 }) }) { mut v => for i in 0..all.len() { v.row_ix(i, ui.Box { w: .Hug }) { mut v => seg(mut v, all[i].0, all[i].1, .Set(all[i].2.clone())) } } }
+priv fn choices(mut v: ui.View<Msg>, all: Vec<(str, bool, Msg)>) {
+    v.row("pick", ui.Box { w: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 9.0, pad: ui.Insets.all(2.0) }) }) { mut v => for x in all { segment(mut v, x.0, x.0, x.1, x.2.clone()) } }
 }
-priv fn seg(mut v: ui.View<Msg>, label: str, on: bool, move msg: Msg) {
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { SIDE })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
-    v.button_styled("b", label, v.style(st), move msg)
-    if on { v.describe(ui.SELECTED, "") }
-}
+priv fn pick_one(mut v: ui.View<Msg>, all: Vec<(str, bool, Settings)>) { choices(mut v, [(x.0.clone(), x.1, .Set(x.2.clone())) for x in all]) }
 
 /// A setting: what it is on the left, and what to choose from on the right.
 priv fn pref(mut v: ui.View<Msg>, name: str, about: str, right: |mut ui.View<Msg>| -> ()) {
-    v.row(name, ui.Box { h: .Fixed(PREF_H), align: .Center, gap: 16.0 }) { mut v =>
-        v.col("t", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+    v.row(name, ui.Box { align: .Center, gap: 16.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+        v.col("t", ui.Box { gap: 3.0 }) { mut v =>
             say(mut v, "n", name, 13.0, ui.FACE_MEDIUM, TEXT)
-            say(mut v, "a", about, 11.5, ui.FACE_REGULAR, MUTED)
+            v.text_box("a", about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(rgb(v, FAINT)) }))
         }
-        v.space()
         right(mut v)
     }
-    v.rect("under $name", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(v, LINE)) }) })
 }
 
-priv fn yes_no(mut v: ui.View<Msg>, on: bool, move yes: Settings, move no: Settings) { pick_one(mut v, [("Off", !on, move no), ("On", on, move yes)]) }
-
-priv fn title(mut v: ui.View<Msg>, name: str) { v.row("title $name", ui.Box { h: .Fixed(46.0), align: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v => say(mut v, "t", name, 12.0, ui.FACE_SEMIBOLD, FAINT) } }
+/// A switch, for what's either on or off.
+priv fn toggle(mut v: ui.View<Msg>, label: str, on: bool, move to: Settings) {
+    let st = v.style(ui.Style { corners: .Capsule, bg: .Some(rgb(v, if on { DEEP } else { OFF })), pad: ui.Insets.all(2.0) })
+    v.row("sw", ui.Box { w: .Fixed(36.0), h: .Fixed(20.0), align: .Center, justify: if on { .End } else { .Start }, style: st }) { mut v =>
+        v.on_click(.Set(move to))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
+        v.rect("k", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0xFFFFFF)), corners: .Circle }) })
+    }
+}
 
 priv fn general(s: State, mut v: ui.View<Msg>) {
     let p = s.prefs
-    title(mut v, "Look")
-    pref(mut v, "Colors", "${s.key_said("light")} switches between light and dark") { mut v => v.row("c", ui.Box { w: .Hug, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)), radius: 8.0 }) }) { mut v =>
-        let all: Vec<(str, Colors)> = [("Like the Mac", .System), ("Light", .Light), ("Dark", .Dark)]
-        for i in 0..all.len() { v.row_ix(i, ui.Box { w: .Hug }) { mut v => seg(mut v, all[i].0, s.colors == all[i].1, .Paint(all[i].1)) } }
-    } }
-    pref(mut v, "Size of code", "In diffs, side by side and in conflicts") { mut v => pick_one(mut v, [("$n", p.text == n, Settings { text: n, ..p.clone() }) for n in [10u64, 11, 12, 13, 14, 16, 18]]) }
-    pref(mut v, "Rows of the graph", "On one line, twice as many changes fit") { mut v => pick_one(mut v, [("Two lines", !p.low, Settings { low: false, ..p.clone() }), ("One line", p.low, Settings { low: true, ..p.clone() })]) }
-    pref(mut v, "Bookmarks on remotes", "Shown in the graph too, such as main@origin") { mut v => yes_no(mut v, p.far, Settings { far: true, ..p.clone() }, Settings { far: false, ..p.clone() }) }
-
-    title(mut v, "History")
-    pref(mut v, "Without a revset, list", if p.lists == "jj" { "What revsets.log says in your jj config, which may skip changes" } else if p.lists == "mine" { "Your changes and bookmarks, and everything below them" } else { "Older ones come as you scroll" }) { mut v =>
-        pick_one(mut v, [("Everything", p.lists == "all", Settings { lists: "all", ..p.clone() }), ("Yours", p.lists == "mine", Settings { lists: "mine", ..p.clone() }), ("Like jj log", p.lists == "jj", Settings { lists: "jj", ..p.clone() }), ("A revset", p.lists == "own", Settings { lists: "own", ..p.clone() })])
+    group(mut v, "Look") { mut v =>
+        pref(mut v, "Colors", "${s.key_said("light")} switches between light and dark") { mut v => choices(mut v, [(c.0.clone(), s.colors == c.1, .Paint(c.1)) for c in [("Like the Mac", Colors.System), ("Light", .Light), ("Dark", .Dark)]]) }
+        pref(mut v, "Size of code", "In diffs, side by side and in conflicts") { mut v => pick_one(mut v, [("$n", p.text == n, Settings { text: n, ..p.clone() }) for n in [10u64, 11, 12, 13, 14, 16, 18]]) }
+        pref(mut v, "Rows of the graph", "On one line, twice as many changes fit") { mut v => pick_one(mut v, [("Two lines", !p.low, Settings { low: false, ..p.clone() }), ("One line", p.low, Settings { low: true, ..p.clone() })]) }
+        pref(mut v, "Bookmarks on remotes", "Shown in the graph too, such as main@origin") { mut v => toggle(mut v, "Bookmarks on remotes", p.far, Settings { far: !p.far, ..p.clone() }) }
     }
-    if p.lists == "own" { pref(mut v, "Your revset", if s.own_revset.value.trim() == p.revset { "Return saves it" } else { "Not saved yet: press Return" }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.own_revset.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.0, ui.FACE_MONO), pad: ui.Insets.xy(10.0, 0.0) })
-        v.text_field("own", "all()", s.own_revset, ui.FieldSpec { w: .Fixed(340.0), h: .Fixed(30.0), style: st }) { move c => .OwnRevset(move c) }
-        v.on_key(.Enter, ui.Mods {}, .SaveRevset)
-    } }
 
-    title(mut v, "Diffs")
-    pref(mut v, "Lines around an edit", "Side by side always has the whole file") { mut v => pick_one(mut v, [("$n", p.around == n, Settings { around: n, ..p.clone() }) for n in [1u64, 3, 5, 10, 25]]) }
-    pref(mut v, "Mark code that moved", "Otherwise it's shown as removed and added") { mut v => yes_no(mut v, p.moves, Settings { moves: true, ..p.clone() }, Settings { moves: false, ..p.clone() }) }
-
-    title(mut v, "Changes")
-    pref(mut v, "Dropping a change on another", "What the preview starts with. You can switch there.") { mut v => pick_one(mut v, [("Moves its branch", p.drop == "branch", Settings { drop: "branch", ..p.clone() }), ("Moves only it", p.drop == "alone", Settings { drop: "alone", ..p.clone() }), ("Squashes it", p.drop == "squash", Settings { drop: "squash", ..p.clone() })]) }
-    pref(mut v, "What you split off goes", "What the preview starts with. You can switch there.") { mut v => pick_one(mut v, [("Below", p.part == "below", Settings { part: "below", ..p.clone() }), ("Above", p.part == "above", Settings { part: "above", ..p.clone() }), ("Beside", p.part == "beside", Settings { part: "beside", ..p.clone() })]) }
-    pref(mut v, "Ask before abandoning", "Undo brings it back either way") { mut v => yes_no(mut v, p.ask_abandon, Settings { ask_abandon: true, ..p.clone() }, Settings { ask_abandon: false, ..p.clone() }) }
-
-    title(mut v, "Repositories")
-    pref(mut v, "Open the last one at the start", "Instead of the list") { mut v => yes_no(mut v, p.reopen, Settings { reopen: true, ..p.clone() }, Settings { reopen: false, ..p.clone() }) }
-    pref(mut v, "Fetch by itself", "Every so many minutes. An SSH agent may still ask you to approve.") { mut v => pick_one(mut v, [(if n == 0 { "Never" } else { "$n" }, p.fetch == n, Settings { fetch: n, ..p.clone() }) for n in [0u64, 5, 15, 30, 60]]) }
-
-    title(mut v, "Ukemi")
-    pref(mut v, "Tell me about new versions", s.up.said()) { mut v =>
-        let b = s.up.button()
-        push(mut v, "look", b.label, false, .Update(b.msg.clone()))
-        yes_no(mut v, p.updates, Settings { updates: true, ..p.clone() }, Settings { updates: false, ..p.clone() })
+    group(mut v, "History") { mut v =>
+        pref(mut v, "Without a revset, list", if p.lists == "jj" { "What revsets.log says in your jj config, which may skip changes" } else if p.lists == "mine" { "Your changes and bookmarks, and everything below them" } else { "Older ones come as you scroll" }) { mut v =>
+            pick_one(mut v, [("Everything", p.lists == "all", Settings { lists: "all", ..p.clone() }), ("Yours", p.lists == "mine", Settings { lists: "mine", ..p.clone() }), ("Like jj log", p.lists == "jj", Settings { lists: "jj", ..p.clone() }), ("A revset", p.lists == "own", Settings { lists: "own", ..p.clone() })])
+        }
+        if p.lists == "own" { pref(mut v, "Your revset", if s.own_revset.value.trim() == p.revset { "Return saves it" } else { "Not saved yet: press Return" }) { mut v =>
+            let st = v.style(code_field_style(v, s.own_revset.value.is_empty()))
+            v.text_field("own", "all()", s.own_revset, ui.FieldSpec { w: .Fixed(340.0), h: .Fixed(30.0), style: st }) { move c => .OwnRevset(move c) }
+            v.on_key(.Enter, ui.Mods {}, .SaveRevset)
+        } }
     }
-    pref(mut v, "Open GitHub links in Oxblood", if s.has_oxblood { "Your browser opens the pages it doesn't have" } else { "Oxblood isn't installed, so your browser opens them" }) { mut v => yes_no(mut v, p.oxblood, Settings { oxblood: true, ..p.clone() }, Settings { oxblood: false, ..p.clone() }) }
+
+    group(mut v, "Diffs") { mut v =>
+        pref(mut v, "Lines around an edit", "Side by side always has the whole file") { mut v => pick_one(mut v, [("$n", p.around == n, Settings { around: n, ..p.clone() }) for n in [1u64, 3, 5, 10, 25]]) }
+        pref(mut v, "Mark code that moved", "Otherwise it's shown as removed and added") { mut v => toggle(mut v, "Mark code that moved", p.moves, Settings { moves: !p.moves, ..p.clone() }) }
+    }
+
+    group(mut v, "Changes") { mut v =>
+        pref(mut v, "Dropping a change on another", "What the preview starts with. You can switch there.") { mut v => pick_one(mut v, [("Moves its branch", p.drop == "branch", Settings { drop: "branch", ..p.clone() }), ("Moves only it", p.drop == "alone", Settings { drop: "alone", ..p.clone() }), ("Squashes it", p.drop == "squash", Settings { drop: "squash", ..p.clone() })]) }
+        pref(mut v, "What you split off goes", "What the preview starts with. You can switch there.") { mut v => pick_one(mut v, [("Below", p.part == "below", Settings { part: "below", ..p.clone() }), ("Above", p.part == "above", Settings { part: "above", ..p.clone() }), ("Beside", p.part == "beside", Settings { part: "beside", ..p.clone() })]) }
+        pref(mut v, "Ask before abandoning", "Undo brings it back either way") { mut v => toggle(mut v, "Ask before abandoning", p.ask_abandon, Settings { ask_abandon: !p.ask_abandon, ..p.clone() }) }
+    }
+
+    group(mut v, "Repositories") { mut v =>
+        pref(mut v, "Open the last one at the start", "Instead of the list") { mut v => toggle(mut v, "Open the last one at the start", p.reopen, Settings { reopen: !p.reopen, ..p.clone() }) }
+        pref(mut v, "Fetch by itself", "Every so many minutes. An SSH agent may still ask you to approve.") { mut v => pick_one(mut v, [(if n == 0 { "Never" } else { "$n" }, p.fetch == n, Settings { fetch: n, ..p.clone() }) for n in [0u64, 5, 15, 30, 60]]) }
+    }
+
+    group(mut v, "Ukemi") { mut v =>
+        pref(mut v, "Tell me about new versions", s.up.said()) { mut v =>
+            let b = s.up.button()
+            push(mut v, "look", b.label, .Soft, .Update(b.msg.clone()))
+            toggle(mut v, "Tell me about new versions", p.updates, Settings { updates: !p.updates, ..p.clone() })
+        }
+        pref(mut v, "Open GitHub links in Oxblood", if s.has_oxblood { "Your browser opens the pages it doesn't have" } else { "Oxblood isn't installed, so your browser opens them" }) { mut v => toggle(mut v, "Open GitHub links in Oxblood", p.oxblood, Settings { oxblood: !p.oxblood, ..p.clone() }) }
+    }
 
     v.row("reset", ui.Box { h: .Fixed(72.0), align: .Center, gap: 8.0 }) { mut v =>
         v.space()
-        if s.sure { say(mut v, "s", "Everything above goes back to how it came. Your keys stay.", 12.0, ui.FACE_REGULAR, MUTED); push(mut v, "no", "Cancel", false, .Sure(false)); push(mut v, "yes", "Reset", true, .ResetPrefs) } else { push(mut v, "ask", "Reset these settings…", false, .Sure(true)) }
+        if s.sure { say(mut v, "s", "Everything above goes back to how it came. Your keys stay.", 12.0, ui.FACE_REGULAR, MUTED); push(mut v, "no", "Cancel", .Quiet, .Sure(false)); push(mut v, "yes", "Reset", .Strong, .ResetPrefs) } else { push(mut v, "ask", "Reset these settings…", .Quiet, .Sure(true)) }
     }
 }
 
@@ -87,8 +98,8 @@ pub fn cap(mut v: ui.View<Msg>, key: str, text: str) {
 
 priv fn key_row(s: State, d: Deed, mut v: ui.View<Msg>) {
     let ks = s.keys_of(d)
-    v.row(d.id, ui.Box { h: .Fixed(38.0), align: .Center, gap: 6.0 }) { mut v =>
-        say(mut v, "n", d.name, 13.0, ui.FACE_REGULAR, TEXT)
+    v.row(d.id, ui.Box { h: .Fixed(40.0), align: .Center, gap: 6.0 }) { mut v =>
+        say(mut v, "n", d.name, 13.0, ui.FACE_MEDIUM, TEXT)
         if s.is_rebound(d.id) { chip(mut v, "own", "Yours", ACCENT) }
         v.space()
         for i in 0..ks.len() { cap(mut v, "k$i", chord_said(ks[i])) }
@@ -102,18 +113,17 @@ priv fn key_row(s: State, d: Deed, mut v: ui.View<Msg>) {
 
 priv fn key_page(s: State, mut v: ui.View<Msg>) {
     let part = s.key_field.value.trim()
-    let group: str = ""
-    let some = false
+    let groups: Vec<(str, Vec<Deed>)> = []
     for d in deeds() {
         // A key finds its command too.
         let by_key = false
         for k in s.keys_of(d) { if !part.is_empty() && chord_said(k).lower() == part.lower() { by_key = true } }
         if !by_key && !d.name.lower().contains(part.lower()) { continue }
-        some = true
-        if d.group() != group { group = d.group(); title(mut v, group) }
-        key_row(s, d, mut v)
+        let n = groups.len()
+        if n == 0 || groups[n - 1].0 != d.group() { groups.push((d.group(), [d.clone()])) } else { groups[n - 1].1.push(d.clone()) }
     }
-    if !some { v.row("none", ui.Box { h: .Fixed(80.0), align: .Center }) { mut v => say(mut v, "t", "No command or key matches", 13.0, ui.FACE_REGULAR, FAINT) } } else if part.is_empty() {
+    for g in groups { group(mut v, g.0) { mut v => for d in g.1 { key_row(s, d, mut v) } } }
+    if groups.is_empty() { v.row("none", ui.Box { h: .Fixed(120.0), align: .Center, justify: .Center }) { mut v => say(mut v, "t", "No command or key matches", 15.0, ui.FACE_SEMIBOLD, MUTED) } } else if part.is_empty() {
         v.row("fixed", ui.Box { h: .Fixed(56.0), align: .Center }) { mut v => say(mut v, "t", "Return and Esc say yes and no everywhere, and 1 to 9 take a side in a conflict. Those stay.", 12.0, ui.FACE_REGULAR, MUTED) }
     }
 }
@@ -122,19 +132,14 @@ pub fn prefs_side(s: State, mut v: ui.View<Msg>) {
     v.col("prefs", ui.Box { h: .Fill, align: .Center }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Prefs(false))
         v.row("head", ui.Box { w: .Fixed(PREFS_W), h: .Fixed(PREFS_TOP_H), align: .Center, gap: 8.0 }) { mut v =>
-            say(mut v, "t", "Settings", 20.0, ui.FACE_SEMIBOLD, TEXT)
-            v.spacer("g", .Fixed(12.0), .Fill)
-            v.row("tabs", ui.Box { w: .Hug, gap: 2.0 }) { mut v => v.row("a", ui.Box { w: .Hug }) { mut v => seg(mut v, "General", !s.key_tab, .PrefsKeys(false)) }; v.row("b", ui.Box { w: .Hug }) { mut v => seg(mut v, "Keys", s.key_tab, .PrefsKeys(true)) } }
+            v.row("tabs", ui.Box { w: .Hug, gap: 2.0 }) { mut v => tab_button(0, "General", !s.key_tab, .PrefsKeys(false), mut v); tab_button(1, "Shortcuts", s.key_tab, .PrefsKeys(true), mut v) }
             v.space()
-            if s.key_tab {
-                let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.key_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
-                if s.sure { say(mut v, "s", "Every key goes back to how it came.", 12.0, ui.FACE_REGULAR, MUTED); push(mut v, "no", "Cancel", false, .Sure(false)); push(mut v, "yes", "Reset all", true, .ResetKeys) } else {
-                    v.text_field("find", "Find a command or a key", s.key_field, ui.FieldSpec { w: .Fixed(200.0), h: .Fixed(28.0), style: st }) { move c => .FindKey(move c) }
-                    v.on_key(.Escape, ui.Mods {}, .Prefs(false))
-                    if s.prefs.keys.len() > 0 { push(mut v, "all", "Reset all…", false, .Sure(true)) }
-                }
-            }
-            if !s.sure { push(mut v, "done", "Done", true, .Prefs(false)) }
+            if !s.key_tab { return }
+            if s.sure { say(mut v, "s", "Every key goes back to how it came.", 12.0, ui.FACE_REGULAR, MUTED); push(mut v, "no", "Cancel", .Quiet, .Sure(false)); push(mut v, "yes", "Reset all", .Strong, .ResetKeys); return }
+            if s.prefs.keys.len() > 0 { push(mut v, "all", "Reset all…", .Quiet, .Sure(true)) }
+            let st = v.style(field_style(v, s.key_field.value.is_empty()))
+            v.text_field("find", "Find a command or a key", s.key_field, ui.FieldSpec { w: .Fixed(220.0), h: .Fixed(32.0), style: st }) { move c => .FindKey(move c) }
+            v.on_key(.Escape, ui.Mods {}, .Prefs(false))
         }
         v.scroll(if s.key_tab { "keys" } else { "page" }, ui.Box { h: .Fixed(std.num.max<f32>(s.h - TOP_H - PREFS_TOP_H, 40.0)) }) { mut v =>
             v.row("mid", ui.Box { justify: .Center }) { mut v => v.col("in", ui.Box { w: .Fixed(PREFS_W) }) { mut v => if s.key_tab { key_page(s, mut v) } else { general(s, mut v) }; v.spacer("end", .Fill, .Fixed(24.0)) } }

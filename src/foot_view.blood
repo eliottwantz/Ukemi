@@ -2,12 +2,7 @@
 /// a preview, a question or what went wrong.
 namespace ukemi
 
-priv fn mode(s: State, m: Move, key: str, label: str, how: How, mut v: ui.View<Msg>) {
-    let on = m.how == how
-    let st = ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, bg: .Some(rgb(v, if on { PICKED } else { SIDE })), hover_bg: .Some(rgb(v, if on { PICKED } else { RAISED })), color: .Some(rgb(v, if on { TEXT } else { MUTED })) }
-    v.button_styled(key, label, v.style(st), .How(how))
-    if on { v.describe(ui.SELECTED, "") }
-}
+priv fn mode(m: Move, key: str, label: str, how: How, mut v: ui.View<Msg>) { segment(mut v, key, label, m.how == how, .How(how)) }
 
 /// What a preview comes to, in words.
 pub fn Move.sum(m: Move) -> (str, u32) {
@@ -56,14 +51,14 @@ pub fn Move.sum(m: Move) -> (str, u32) {
 
 /// The repository as it was, and the way back to it.
 priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
-    v.col("past", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
+    v.col("past", ui.Box { h: .Fixed(s.strip_h() - GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Earlier", ACCENT)
             say(mut v, "b", if o.root { "As it was at" } else { "As it was after" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", o.said(), std.num.max<f32>(s.w - 420.0, 60.0), 12.5, ui.FACE_SEMIBOLD, TEXT)
             if !o.root { say(mut v, "t", ago(s.now, o.at), 12.5, ui.FACE_REGULAR, MUTED) }
             v.space()
-            if !s.timing { push(mut v, "times", "Timeline", false, .Times(true)) }
+            if !s.timing { push(mut v, "times", "Timeline", .Soft, .Times(true)) }
         }
         v.row("b", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             let (sum, color) = if s.doing == Doing.Trying { ("Looking back…", MUTED) } else { m.sum() }
@@ -73,15 +68,15 @@ priv fn earlier(s: State, m: Move, o: Op, mut v: ui.View<Msg>) {
             if lost { text = "A workspace was renamed since, and jj would lose track of its folder  ·  $text"; color = AMBER }
             clipped(mut v, "s", if m.note.is_empty() { text } else { "${m.note}  $text" }, s.w - 330.0, 12.5, ui.FACE_MEDIUM, color)
             v.space()
-            push(mut v, "no", "Back to now", false, .No)
-            if !m.op.is_empty() && m.why.is_empty() && s.doing == Doing.Nothing { push(mut v, "yes", "Restore this", true, .Yes) }
+            push(mut v, "no", "Back to now", .Quiet, .No)
+            if !m.op.is_empty() && m.why.is_empty() && s.doing == Doing.Nothing { push(mut v, "yes", "Restore this", .Strong, .Yes) }
         }
     }
 }
 
 priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
     if m.past is .Some(o) { earlier(s, m, o, mut v); return }
-    v.col("move", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
+    v.col("move", ui.Box { h: .Fixed(s.strip_h() - GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Preview", ACCENT)
             let room = std.num.max<f32>((s.w - 700.0) / 2.0, 60.0)
@@ -90,9 +85,9 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
                 say(mut v, "to", "split in two", 12.5, ui.FACE_REGULAR, MUTED)
                 v.space()
                 say(mut v, "w", "New change goes", 12.0, ui.FACE_REGULAR, MUTED)
-                mode(s, m, "below", "Below", .Below, mut v)
-                mode(s, m, "above", "Above", .Above, mut v)
-                mode(s, m, "beside", "Beside", .Beside, mut v)
+                mode(m, "below", "Below", .Below, mut v)
+                mode(m, "above", "Above", .Above, mut v)
+                mode(m, "beside", "Beside", .Beside, mut v)
                 return
             }
             if m.how == How.Solve { say(mut v, "to", "with conflicts resolved", 12.5, ui.FACE_REGULAR, MUTED); return }
@@ -107,17 +102,17 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
             v.space()
-            mode(s, m, "branch", "Move with descendants", .Branch, mut v)
-            mode(s, m, "alone", "Move only this", .Alone, mut v)
-            mode(s, m, "squash", "Squash", .Squash, mut v)
+            mode(m, "branch", "Move with descendants", .Branch, mut v)
+            mode(m, "alone", "Move only this", .Alone, mut v)
+            mode(m, "squash", "Squash", .Squash, mut v)
         }
         v.row("b", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             // The last preview stays in sight while another is worked out, but its numbers aren't the new one's.
             let (sum, color) = if s.doing == Doing.Trying { ("Working out a preview…", MUTED) } else { m.sum() }
             clipped(mut v, "s", if m.note.is_empty() { sum } else { "${m.note}  $sum" }, s.w - 260.0, 12.5, ui.FACE_MEDIUM, color)
             v.space()
-            push(mut v, "no", "Cancel", false, .No)
-            if !m.op.is_empty() && m.why.is_empty() && s.doing == Doing.Nothing { push(mut v, "yes", "Apply", true, .Yes) }
+            push(mut v, "no", "Cancel", .Quiet, .No)
+            if !m.op.is_empty() && m.why.is_empty() && s.doing == Doing.Nothing { push(mut v, "yes", "Apply", .Strong, .Yes) }
         }
     }
 }
@@ -126,19 +121,19 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
 priv fn cutting(s: State, mut v: ui.View<Msg>) {
     let (n, of) = s.cut_count()
     let why = s.cut_trouble()
-    v.col("cut", ui.Box { h: .Fixed(s.strip_h()), justify: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)) }) }) { mut v =>
+    v.col("cut", ui.Box { h: .Fixed(s.strip_h() - GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
             chip(mut v, "p", "Split", ACCENT)
             say(mut v, "n", "$n of $of picked for a new change", 12.5, ui.FACE_SEMIBOLD, TEXT)
             say(mut v, "y", if why.is_empty() { if s.shows_twin() { "Click lines, or + for all that belongs together" } else { "Drag over lines to pick several" } } else { why }, 12.0, ui.FACE_REGULAR, MUTED)
         }
         v.row("b", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
-            let st = v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 7.0, color: .Some(rgb(v, if s.cut_say.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+            let st = v.style(field_style(v, s.cut_say.value.is_empty()))
             v.text_field("say", "Description of the new change", s.cut_say, ui.FieldSpec { h: .Fixed(28.0), style: st }) { move c => .CutSay(move c) }
             v.on_key(.Enter, ui.Mods {}, .CutTry)
             v.on_key(.Escape, ui.Mods {}, .CutDrop)
-            push(mut v, "no", "Cancel", false, .CutDrop)
-            if why.is_empty() { push(mut v, "try", "Preview", true, .CutTry) }
+            push(mut v, "no", "Cancel", .Quiet, .CutDrop)
+            if why.is_empty() { push(mut v, "try", "Preview", .Strong, .CutTry) }
         }
     }
 }
@@ -147,21 +142,22 @@ pub fn named(c: Change) -> str { let t = c.title(); if t.is_empty() { "${c.head}
 
 priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
     let bad = a is .Trouble(_)
-    v.row("ask", ui.Box { h: .Fixed(s.strip_h()), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, if bad { GONE } else { 0x1B2738 })) }) }) { mut v =>
+    v.row("ask", ui.Box { h: .Fixed(s.strip_h() - GAP), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, if bad { GONE } else { 0x1B2738 })), radius: 10.0 }) }) { mut v =>
         let ls = s.strip_lines()
         v.col("ls", ui.Box { w: .Hug }) { mut v =>
             for i in 0..std.num.min(ls.len(), 8) { v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center }) { mut v => clipped(mut v, "t", ls[i], s.w - 280.0, 12.5, ui.FACE_REGULAR, TEXT) } }
         }
         v.space()
-        push(mut v, "no", if bad { "Close" } else { "Cancel" }, false, .No)
-        match a { .UndoFar { .. } => push(mut v, "yes", "Undo it", true, .Yes), .UndoEdits(_) => push(mut v, "yes", "Undo the edits", true, .Yes), .Abandon { .. } => push(mut v, "yes", "Abandon", true, .Yes), .Push { .. } => {}, .Remove { .. } => push(mut v, "yes", "Remove", true, .Yes), .Trouble(_) => {} }
+        push(mut v, "no", if bad { "Close" } else { "Cancel" }, .Quiet, .No)
+        match a { .UndoFar { .. } => push(mut v, "yes", "Undo it", .Strong, .Yes), .UndoEdits(_) => push(mut v, "yes", "Undo the edits", .Strong, .Yes), .Abandon { .. } => push(mut v, "yes", "Abandon", .Strong, .Yes), .Push { .. } => {}, .Remove { .. } => push(mut v, "yes", "Remove", .Strong, .Yes), .Trouble(_) => {} }
     }
 }
 
 pub fn foot(s: State, mut v: ui.View<Msg>) {
-    v.col("foot", ui.Box { h: .Fixed(s.foot_h()) }) { mut v =>
+    v.col("foot", ui.Box { h: .Fixed(s.foot_h()), pad: ui.Insets.xy(GAP, 0.0) }) { mut v =>
+        if s.strip_h() > 0.0 { v.spacer("over", .Fill, .Fixed(GAP)) }
         if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) && !(a is .Push { .. }) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) }
-        v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)) }) }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 4.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
             let still = s.dropped is .None
             if still && next_undo(ops) is .Some(_) { tool(s, mut v, "undo", Tool { icon: "arrow.uturn.backward", label: "Undo", id: "undo" }, .Undo) }

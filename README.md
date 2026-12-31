@@ -17,4 +17,4 @@ macOS 15 or later, and `jj`.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The file icons are [Pierre's](https://github.com/pierrecomputer/vscode-icons).

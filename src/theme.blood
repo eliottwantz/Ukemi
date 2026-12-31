@@ -61,11 +61,15 @@ pub const ON_FOUND: u32 = 0x14161B
 pub fn light_of(c: u32) -> u32 {
     match c {
         BG => 0xFFFFFF
-        SIDE => 0xF5F6F8
-        RAISED => 0xE4E8ED
-        HOVER => 0xF3F5F8
-        PICKED => 0xD6E6F8
+        PANEL => 0xF4F6F8
+        FIELD => 0xDDE2E8
+        SIDE => 0xE8EBEF
+        RAISED => 0xE6EAEF
+        PICKED => 0xD3E5F7
         TOAST => 0xFFFFFF
+        RIM => 0xC5CDD7
+        // A switch that's off, and what changed on both sides of a diff.
+        OFF => 0xC0C8D2
         LINE => 0xDDE1E7
         // The label of a button.
         0x2D323B => 0xFFFFFF

@@ -15,26 +15,26 @@ priv fn sheet(mut v: ui.View<Msg>, top: f32, w: f32, move away: Msg, body: |mut 
         v.rect("back", ui.Box { h: .Fill })
         v.on_click(move away)
         v.describe_click_label("Close")
-        v.col("hold", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v => v.col("card", ui.Box { w: .Fixed(w), style: v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 12.0, border_w: 1.0, border: .Some(rgb(v, LINE)), shadow_blur: 40.0, shadow_dy: 14.0, shadow_alpha: 0.45, clip_children: true }) }) { mut v => v.on_click(.Hold); body(mut v) } }
+        v.col("hold", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v => v.col("card", ui.Box { w: .Fixed(w), style: v.style(ui.Style { bg: .Some(rgb(v, PANEL)), radius: 12.0, border_w: 1.0, border: .Some(rgb(v, RIM)), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, clip_children: true }) }) { mut v => v.on_click(.Hold); body(mut v) } }
     }
 }
 
 priv fn pal_row(s: State, c: Offer, i: u64, mut v: ui.View<Msg>) {
     let on = i == s.pal_at
-    v.row_ix(i, ui.Box { h: .Fixed(PAL_ROW_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, if on { PICKED } else { BG })), hover_bg: .Some(rgb(v, if on { PICKED } else { HOVER })) }) }) { mut v =>
+    v.row_ix(i, ui.Box { h: .Fixed(PAL_ROW_H), align: .Center, gap: 12.0, style: v.style(row_style(v, on, 10.0 + ROW_IN)) }) { mut v =>
         v.on_click(.PalGo(.Some(i)))
-        clipped(mut v, "n", c.name, PAL_W - 170.0, 13.5, ui.FACE_REGULAR, TEXT)
+        clipped(mut v, "n", c.name, PAL_W - 180.0, 13.0, ui.FACE_REGULAR, TEXT)
         v.space()
-        if !c.kind.is_empty() { say(mut v, "k", c.kind, 11.5, ui.FACE_REGULAR, MUTED) }
-        if !c.keys.is_empty() { cap(mut v, "c", c.keys) }
+        if !c.kind.is_empty() { say(mut v, "k", c.kind, 11.5, ui.FACE_REGULAR, FAINT) }
+        if !c.keys.is_empty() { say(mut v, "c", c.keys, 12.0, ui.FACE_REGULAR, FAINT) }
     }
     if on { v.describe(ui.SELECTED, "") }
 }
 
 priv fn palette(s: State, mut v: ui.View<Msg>) {
     let all = s.choices()
-    v.row("f", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(rgb(v, BG)), color: .Some(rgb(v, if s.pal_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(16.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+    v.row("f", ui.Box { h: .Fixed(50.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(rgb(v, if s.pal_field.value.is_empty() { MUTED } else { TEXT })), font: ui.Font.sized(15.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
         v.text_field("text", if s.root.is_empty() || s.shows_solve() || s.prefs_open { "What do you want to do?" } else { "A command, a bookmark, a change or a repository" }, s.pal_field, ui.FieldSpec { h: .Fixed(40.0), style: st }) { move c => .PalType(move c) }
         v.on_key(.Enter, ui.Mods {}, .PalGo(.None))
         v.on_key(.Escape, ui.Mods {}, .Palette(false))
@@ -44,8 +44,8 @@ priv fn palette(s: State, mut v: ui.View<Msg>) {
         for d in deeds() { if d.id == "palette" { for k in s.keys_of(d) { if chord_key(k) is .Some(c) { v.on_key(c.0, c.1, .Palette(false)) } } } }
     }
     v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(v, LINE)) }) })
-    v.col("rows", ui.Box { pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-        if all.is_empty() { v.row("none", ui.Box { h: .Fixed(PAL_ROW_H), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v => say(mut v, "t", "Nothing by that name can be done here now", 13.0, ui.FACE_REGULAR, FAINT) } }
+    v.col("rows", ui.Box { pad: ui.Insets.all(ROW_IN) }) { mut v =>
+        if all.is_empty() { v.row("none", ui.Box { h: .Fixed(PAL_ROW_H), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => say(mut v, "t", "Nothing by that name can be done here now", 13.0, ui.FACE_REGULAR, FAINT) } }
         for i in s.pal_top..std.num.min(all.len(), s.pal_top + PAL_ROWS) { pal_row(s, all[i], i, mut v) }
     }
     v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.PalWheel(dy)) } else { .Pass } }
@@ -55,12 +55,12 @@ priv fn palette(s: State, mut v: ui.View<Msg>) {
 priv fn push_sheet(s: State, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .No)
     v.key(.Enter, ui.Mods {}, .Yes)
-    v.col("p", ui.Box { pad: ui.Insets.xy(22.0, 18.0), gap: 12.0 }) { mut v =>
+    v.col("p", ui.Box { pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
         let asks: Vec<str> = if s.asks is .Some(.Push { lines, .. }) { lines.clone() } else { [] }
         let looks = asks.is_empty() && s.push_none.is_empty()
-        say(mut v, "t", if looks { "Looking at what a push would send…" } else if asks.is_empty() { "Nothing was pushed" } else { "Push this?" }, 16.0, ui.FACE_SEMIBOLD, TEXT)
+        say(mut v, "t", if looks { "Looking at what a push would send…" } else if asks.is_empty() { "Nothing was pushed" } else { "Push this?" }, 15.0, ui.FACE_SEMIBOLD, TEXT)
         if asks.len() > 0 {
-            v.col("ls", ui.Box { gap: 4.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)), radius: 8.0 }) }) { mut v =>
+            v.col("ls", ui.Box { gap: 4.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 9.0 }) }) { mut v =>
                 for i in 0..std.num.min(asks.len(), 14) { v.row_ix(i, ui.Box { h: .Fixed(19.0), align: .Center }) { mut v =>
                     let head = asks[i].starts_with("Changes to push to ")
                     clipped(mut v, "l", if head { "To ${push_to_of(asks[i])}" } else { asks[i].clone() }, 470.0, 12.5, if head { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, TEXT)
@@ -83,14 +83,16 @@ priv fn push_sheet(s: State, mut v: ui.View<Msg>) {
                     clipped(mut v, "s", m.stands(), 150.0, 11.5, ui.FACE_REGULAR, FAINT)
                     v.space()
                     let to = s.log.lacking(m)
-                    if to.len() > 1 && !m.sent() { for k in 0..std.num.min(to.len(), 2) { push(mut v, "to$k", "Push to ${to[k]}…", false, .Mark { op: .PushTo, name: m.name.clone(), remote: to[k].clone() }) } } else { push(mut v, "push", if m.place is .Gone { "Push deletion…" } else { "Push…" }, false, .Mark { op: .Push, name: m.name.clone(), remote: m.remote.clone() }) }
+                    if to.len() > 1 && !m.sent() { for k in 0..std.num.min(to.len(), 2) { push(mut v, "to$k", "Push to ${to[k]}…", .Soft, .Mark { op: .PushTo, name: m.name.clone(), remote: to[k].clone() }) } } else { push(mut v, "push", if m.place is .Gone { "Push deletion…" } else { "Push…" }, .Soft, .Mark { op: .Push, name: m.name.clone(), remote: m.remote.clone() }) }
                 }
             } }
         }
-        v.row("b", ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.row("b", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if asks.len() > 0 { push(mut v, "yes", "Push", .Strong, .Yes) }
+            let over = asks.is_empty() && !looks
+            push(mut v, "no", if over { "Close" } else { "Cancel" }, if over { .Strong } else { .Quiet }, .No)
             v.space()
-            push(mut v, "no", if asks.is_empty() && !looks { "Close" } else { "Cancel" }, asks.is_empty() && !looks, .No)
-            if asks.len() > 0 { push(mut v, "yes", "Push", true, .Yes) }
+            if asks.len() > 0 { say(mut v, "k", "↩ to push", 11.5, ui.FACE_REGULAR, FAINT) }
         }
     }
 }
@@ -98,13 +100,13 @@ priv fn push_sheet(s: State, mut v: ui.View<Msg>) {
 /// Waits for the key that a command gets.
 priv fn bind_sheet(s: State, b: Binding, mut v: ui.View<Msg>) {
     let name: str = if deed_of(b.id) is .Some(d) { d.name.clone() } else { "" }
-    v.col("press", ui.Box { pad: ui.Insets.xy(22.0, 20.0), gap: 12.0, align: .Center }) { mut v =>
-        say(mut v, "t", if b.more { "One more key for “$name”" } else { "A key for “$name”" }, 16.0, ui.FACE_SEMIBOLD, TEXT)
-        v.row("k", ui.Box { h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v => if b.got.is_empty() { say(mut v, "w", "Press it now", 14.0, ui.FACE_REGULAR, ACCENT) } else { cap(mut v, "c", chord_said(b.got)) } }
+    v.col("press", ui.Box { pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+        say(mut v, "t", if b.more { "One more key for “$name”" } else { "A key for “$name”" }, 15.0, ui.FACE_SEMIBOLD, TEXT)
+        v.row("k", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v => if b.got.is_empty() { say(mut v, "w", "Press it now", 14.0, ui.FACE_REGULAR, ACCENT) } else { cap(mut v, "c", chord_said(b.got)) } }
         say(mut v, "y", if b.why.is_empty() { "Hold ⌘, ⌥, ⌃ or ⇧ with it if you like" } else if b.taken { "${b.why}. Return takes it from there, or press another one." } else { b.why }, 12.5, ui.FACE_REGULAR, if b.why.is_empty() { MUTED } else { AMBER })
-        v.row("b", ui.Box { h: .Fixed(34.0), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-            push(mut v, "no", "Cancel", false, .BindEnd)
-            if b.taken { push(mut v, "yes", "Use it here", true, .BindAnyway) }
+        v.row("b", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if b.taken { push(mut v, "yes", "Use it here", .Strong, .BindAnyway) }
+            push(mut v, "no", "Cancel", .Quiet, .BindEnd)
         }
     }
     v.on_input_masked(ui.InputMask.keys().union(ui.InputMask.ime())) { move ev =>

@@ -67,4 +67,4 @@ pub fn toasts(s: State, mut v: ui.View<Msg>) {
 }
 
 /// The notes of every version since this one.
-pub fn update_notes(s: State, mut v: ui.View<Msg>) { s.up.draw_notes(mut v, update_look(v, BG, ACCENT), s.h) { move e => .Update(move e) } }
+pub fn update_notes(s: State, mut v: ui.View<Msg>) { s.up.draw_notes(mut v, update_look(v, PANEL, ACCENT), s.h) { move e => .Update(move e) } }

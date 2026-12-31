@@ -37,6 +37,9 @@ priv fn opened(ids: Vec<(str, str)>) -> State needs { std.test.Asserts } {
     s
 }
 
+/// Where the diff starts in the window, right of its files.
+pub fn State.code_x(s: State) -> f32 { s.split + EDGE_W + s.files_side() }
+
 test "opening a repository picks the working copy and remembers the root" {
     let s = opened([("1", "a"), ("2", "b")])
     assert s.root == "/r" && s.at == 0 && s.recent == ["/r"] && s.save_recent && s.rows.len() > 5
@@ -126,7 +129,7 @@ test "clicks and keys reach the graph, the files, the divider and the field" {
     let w2 = ui.Scene.open<Msg>(4096, s.w, s.h)
     w2.prefer(.Instant)
     show(mut w2, s)
-    click(mut w2, mut s, s.split + 60.0, TOP_H + s.about_h() + SUM_H + FILE_H * 1.5)
+    click(mut w2, mut s, s.split + 60.0, TOP_H + s.about_h() + HEAD_H + FILE_ROW_H * 1.5)
     assert s.diff_list.offset() > 0
 
     click(mut w, mut s, 200.0, TOP_H + FILTER_H + ROW_H * 1.5)
@@ -154,6 +157,22 @@ test "clicks and keys reach the graph, the files, the divider and the field" {
     assert s.asked == "j" && s.outbox.len() == 1
 }
 
+test "without room beside the diff, its files are listed above it" {
+    let s = opened([("1", "a"), ("2", "b")])
+    s.w = 900.0
+    s.h = 420.0
+    s.reflow(true)
+    assert s.files_side() == 0.0 && s.rows[0] is .Sum && s.rows[1] == Row.File(0)
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    click(mut w, mut s, s.split + EDGE_W + 60.0, TOP_H + s.about_h() + SUM_H + FILE_H * 1.5)
+    assert s.diff_list.offset() > 0
+    s.w = 1400.0
+    s.reflow(true)
+    assert s.files_side() == FILES_W && s.rows[0] == Row.Head(0) && s.file_in_sight() == 0
+}
+
 test "clicks reach rows in lists long enough to scroll" {
     let ids: Vec<(str, str)> = [("$i", "id$i") for i in 0..60]
     let s = opened(ids)
@@ -163,7 +182,7 @@ test "clicks reach rows in lists long enough to scroll" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    click(mut w, mut s, s.split + EDGE_W + 60.0, TOP_H + s.about_h() + SUM_H + FILE_H * 1.5)
+    click(mut w, mut s, s.split + EDGE_W + 60.0, TOP_H + s.about_h() + HEAD_H + FILE_ROW_H * 1.5)
     assert s.diff_list.offset() > 0
     click(mut w, mut s, 200.0, TOP_H + FILTER_H + ROW_H * 1.5)
     assert s.at == 1
@@ -510,7 +529,7 @@ test "three quick clicks take the line" {
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)
     show(mut w, s)
-    let (x, y) = (s.split + EDGE_W + 160.0, TOP_H + s.about_h() + SUM_H + FILE_H + GAP_H + HEAD_H + CODE_H * 2.5)
+    let (x, y) = (s.code_x() + 160.0, TOP_H + s.about_h() + HEAD_H + HUNK_H + CODE_H * 1.5)
     let took: Vec<u64> = []
     for n in 0..3 { click(mut w, mut s, x, y); took.push(if s.sel is .Some(l) { l.b.1 - l.a.1 } else { 0 }) }
     // Nothing, then a word, then all of `second line here`.
@@ -626,28 +645,29 @@ test "lines, hunks and files are picked by clicking them, and Escape forgets the
     show(mut w, s)
     assert s.cuts() && s.cut_count() == (0, 5)
     // one.txt: a hunk with one line gone and two that came.
-    let code = TOP_H + s.about_h() + SUM_H + FILE_H * 2.0 + GAP_H + HEAD_H
-    let x = s.split + EDGE_W + 200.0
-    click(mut w, mut s, x, code + CODE_H * 2.5)
+    // Below the hunk's own row.
+    let code = TOP_H + s.about_h() + HEAD_H + HUNK_H
+    let x = s.code_x() + 200.0
+    click(mut w, mut s, x, code + CODE_H * 1.5)
     assert s.cut_count() == (1, 5) && s.picks[0][2] && s.hunk_much(0, 0) == Much.Some
-    click(mut w, mut s, x, code + CODE_H * 2.5)
+    click(mut w, mut s, x, code + CODE_H * 1.5)
     assert s.cut_count().0 == 0
-    click(mut w, mut s, x, code + CODE_H * 0.5)
+    click(mut w, mut s, x, code - HUNK_H / 2.0)
     assert s.cut_count().0 == 3 && s.file_much(0) == Much.All
     // The file's title drops all of it.
-    click(mut w, mut s, x, code - HEAD_H / 2.0)
+    click(mut w, mut s, x, code - HUNK_H - HEAD_H / 2.0)
     assert s.cut_count().0 == 0
     // A drag over the lines picks all of them, and less of them when it goes back.
-    w.input_with(mut s, .Move { x, y: code + CODE_H * 1.5 }, draw, on)
-    w.input_with(mut s, .Down { x, y: code + CODE_H * 1.5 }, draw, on)
-    show(mut w, s)
-    w.input_with(mut s, .Move { x, y: code + CODE_H * 3.5 }, draw, on)
-    std.test.assert_eq("over", "${s.cut_count().0}", "3")
+    w.input_with(mut s, .Move { x, y: code + CODE_H * 0.5 }, draw, on)
+    w.input_with(mut s, .Down { x, y: code + CODE_H * 0.5 }, draw, on)
     show(mut w, s)
     w.input_with(mut s, .Move { x, y: code + CODE_H * 2.5 }, draw, on)
+    std.test.assert_eq("over", "${s.cut_count().0}", "3")
+    show(mut w, s)
+    w.input_with(mut s, .Move { x, y: code + CODE_H * 1.5 }, draw, on)
     std.test.assert_eq("back", "${s.cut_count().0}", "2")
     show(mut w, s)
-    w.input_with(mut s, .Up { x, y: code + CODE_H * 2.5 }, draw, on)
+    w.input_with(mut s, .Up { x, y: code + CODE_H * 1.5 }, draw, on)
     show(mut w, s)
     std.test.assert_eq("let go", "${s.cut_count().0}", "2")
     assert s.cut_from is .None

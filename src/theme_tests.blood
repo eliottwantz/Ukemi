@@ -31,7 +31,7 @@ test "text can be read on everything it's on, in light and in dark" {
     let edits: Vec<u32> = [BG, ADDED, GONE, 0x45252C, 0x1B4032, 0x203552, 0x2A2346, 0x23282F]
     let words: Vec<u32> = [0x1F5C40, 0x742A38, 0x7E3843, 0x225D45, 0x325480, 0x4A3D7A]
     for light in [true, false] {
-        std.test.assert_eq("text", dim(light, [TEXT, MUTED], [BG, SIDE, RAISED, HOVER, PICKED, TOAST, 0x1B2738, GONE], 4.5), "")
+        std.test.assert_eq("text", dim(light, [TEXT, MUTED], [BG, SIDE, RAISED, PANEL, FIELD, PICKED, TOAST, 0x1B2738, GONE], 4.5), "")
         std.test.assert_eq("signals", dim(light, [ACCENT, GREEN, RED, AMBER, VIOLET], [BG, SIDE, PICKED, 0x1B2738], 4.4), "")
         std.test.assert_eq("faint", dim(light, [FAINT, 0x7B8592], [BG, SIDE], 3.7), "")
         std.test.assert_eq("code", dim(light, code, edits, 4.5), "")

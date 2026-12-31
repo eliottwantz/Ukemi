@@ -1,14 +1,14 @@
 /// The list of workspaces, in the place of the diff. A new one goes on what's picked in the graph beside it.
 namespace ukemi
 
-priv fn does(mut v: ui.View<Msg>, key: str, label: str, w: Space, op: SpaceOp) { push(mut v, key, label, false, .Space { op, name: w.name.clone() }) }
+priv fn does(mut v: ui.View<Msg>, key: str, label: str, w: Space, op: SpaceOp) { push(mut v, key, label, .Soft, .Space { op, name: w.name.clone() }) }
 
 priv fn space_row(s: State, i: u64, w: Space, mut v: ui.View<Msg>) {
     let open = w.name == s.space_at
     let mine = w.root == s.root
     let room = s.diff_w()
-    let st = v.style(ui.Style { bg: .Some(rgb(v, if open { HOVER } else { BG })), hover_bg: if open { .None } else { .Some(rgb(v, HOVER)) } })
-    v.col_ix(i, ui.Box { h: .Fixed(s.space_h(w)), pad: ui.Insets.xy(18.0, 0.0), style: st }) { mut v =>
+    let st = v.style(ui.Style { bg: .Some(if open { rgb(v, PANEL) } else { ui.Color.clear() }), hover_bg: if open { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, pad: ui.Insets.xy(18.0 - ROW_IN, 0.0) })
+    v.col_ix(i, ui.Box { h: .Fixed(s.space_h(w)), style: st }) { mut v =>
         v.on_click(.Space { op: .Pick, name: w.name.clone() })
         v.on_right_click(.Pop(.Space(w.name.clone())))
         v.row("a", ui.Box { h: .Fixed(MARK_H), align: .Center, gap: 8.0 }) { mut v =>
@@ -34,23 +34,19 @@ priv fn space_row(s: State, i: u64, w: Space, mut v: ui.View<Msg>) {
 }
 
 pub fn spaces_side(s: State, mut v: ui.View<Msg>) {
-    v.col("spaces", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
+    v.col("spaces", ui.Box { h: .Fill }) { mut v =>
         let name = s.space_field.value.trim()
         let bad = s.space_trouble(name)
         let naming = !s.space_was.is_empty()
         v.col("top", ui.Box { h: .Fixed(MARKS_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
-            v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
-                say(mut v, "t", "Workspaces", 16.0, ui.FACE_SEMIBOLD, TEXT)
-                v.space()
-                tool(s, mut v, "x", Tool { icon: "xmark", label: "Close" }, .Spaces(false))
-            }
+            page_head(s, mut v, "Workspaces", s.diff_w() - 80.0, .Spaces(false)) { _v => }
             v.row("f", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
-                let st = v.style(ui.Style { bg: .Some(rgb(v, RAISED)), radius: 7.0, color: .Some(rgb(v, if s.space_field.value.is_empty() { FAINT } else { TEXT })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 0.0) })
+                let st = v.style(field_style(v, s.space_field.value.is_empty()))
                 v.text_field("name", if naming { "New name" } else { "Name a new workspace" }, s.space_field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .NameSpace(move c) }
                 v.on_key(.Enter, ui.Mods {}, .SaveSpace)
                 v.on_key(.Escape, ui.Mods {}, .DropSpace)
-                if naming { push(mut v, "keep", "Cancel", false, .DropSpace) }
-                if !name.is_empty() && bad.is_empty() && name != s.space_was { push(mut v, "save", if naming { "Rename" } else { "Create" }, true, .SaveSpace) }
+                if naming { push(mut v, "keep", "Cancel", .Quiet, .DropSpace) }
+                if !name.is_empty() && bad.is_empty() && name != s.space_was { push(mut v, "save", if naming { "Rename" } else { "Create" }, .Strong, .SaveSpace) }
             }
             v.row("to", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
                 let on: str = if s.picked() is .Some(c) { named(c) } else { "" }
@@ -59,10 +55,10 @@ pub fn spaces_side(s: State, mut v: ui.View<Msg>) {
             }
         }
         if s.log.spaces.is_empty() {
-            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "t", "The workspaces couldn't be read", 13.0, ui.FACE_REGULAR, FAINT) }
+            blank(mut v, "none", "The workspaces couldn't be read")
             return
         }
-        v.row("rows", ui.Box { h: .Fixed(s.spaces_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("rows", rows_box(mut v, s.spaces_h())) { mut v =>
             let at = s.space_list.shown()
             v.list("list", ui.Box { h: .Fill }, at) { mut v => for i in at.first..std.num.min(at.end, s.log.spaces.len()) { space_row(s, i, s.log.spaces[i], mut v) } }
             let total: f32 = 0.0
