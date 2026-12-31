@@ -1,0 +1,38 @@
+/// Links to GitHub, which Oxblood can open instead of the browser.
+namespace ukemi
+
+/// Whether an address can start with it and be of a repository. The rest are pages of GitHub itself.
+priv fn is_owner(name: str) -> bool {
+    match name { "settings" | "orgs" | "topics" | "features" | "marketplace" | "sponsors" | "login" | "notifications" | "apps" | "collections" | "search" | "users" | "about" | "security" => false, _ => true }
+}
+priv fn is_number(t: str) -> bool {
+    for i in 0..t.len() { if t.byte(i) < '0' || t.byte(i) > '9' { return false } }
+    !t.is_empty() && t != "0"
+}
+
+/// The same page for Oxblood, or nothing if it has none, such as for issues.
+pub fn oxblood_link(url: str) -> Option<str> {
+    let host = "https://github.com/"
+    if !url.starts_with(host) { return .None }
+    let path = url[host.len()..].clone()
+    let end = std.num.min(path.find("?") ?? path.len(), path.find("#") ?? path.len())
+    let page = path[0..end].clone()
+    let parts: Vec<str> = [p.clone() for p in page.split("/") if !p.is_empty()]
+    if parts.len() < 2 || !is_owner(parts[0]) { return .None }
+    let n = parts.len()
+    let has = n == 2 || (match parts[2] {
+        "pulls" | "tags" => n == 3
+        "commits" => true
+        "pull" => n > 3 && is_number(parts[3])
+        "actions" => n == 3 || (n > 4 && parts[3] == "runs" && is_number(parts[4]))
+        "releases" => n == 3 || (n > 4 && parts[3] == "tag")
+        "commit" => n == 4
+        "compare" => page.contains("...") || !page.contains("..")
+        "tree" | "blob" => n > 3
+        _ => false
+    })
+    if has { .Some("oxblood://github.com/$path") } else { .None }
+}
+
+/// The link to try in Oxblood first, if that's what you chose.
+pub fn State.link_first(s: State, url: str) -> Option<str> { if s.prefs.oxblood { oxblood_link(url) } else { .None } }

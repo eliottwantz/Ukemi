@@ -71,6 +71,7 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
         if !(s.up.stage is .Getting) { push(mut v, "look", s.up.stage.verb(), false, if s.up.stage is .None { .LookForUpdate } else { .Install }) }
         yes_no(mut v, p.updates, Settings { updates: true, ..p.clone() }, Settings { updates: false, ..p.clone() })
     }
+    pref(mut v, "Open GitHub links in Oxblood", if s.has_oxblood { "Your browser opens the pages it doesn't have" } else { "Oxblood isn't installed, so your browser opens them" }) { mut v => yes_no(mut v, p.oxblood, Settings { oxblood: true, ..p.clone() }, Settings { oxblood: false, ..p.clone() }) }
 
     v.row("reset", ui.Box { h: .Fixed(72.0), align: .Center, gap: 8.0 }) { mut v =>
         v.space()

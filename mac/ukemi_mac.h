@@ -17,3 +17,7 @@ void uk_menus(const uint8_t *text, size_t n);
 uint32_t uk_menu_open(void);
 // The item that was chosen since the last time, or -1.
 int32_t uk_chosen(void);
+// 1 if an app opens oxblood:// links, and it's Oxblood.
+uint32_t uk_has_oxblood(void);
+// Opens `link` in Oxblood and returns 1, or returns 0 if it isn't there. If it can't after all, the browser gets `url`.
+uint32_t uk_open_oxblood(const uint8_t *link, size_t link_n, const uint8_t *url, size_t url_n);

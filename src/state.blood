@@ -349,6 +349,8 @@ pub struct State {
     pub prefs: Settings = Settings {}
     pub save_prefs: bool = false
     pub prefs_open: bool = false
+    /// Whether Oxblood is on this Mac, as of when you opened the settings.
+    pub has_oxblood: bool = false
     pub key_tab: bool = false
     pub key_field: ui.TextField = ui.TextField {}
     pub own_revset: ui.TextField = ui.TextField {}

@@ -1,0 +1,22 @@
+/// Which links go to Oxblood.
+namespace ukemi
+
+test "Oxblood gets the pages it has, and the browser the others" {
+    for p in ["o/r", "o/r/pull/12", "o/r/pull/12/files", "o/r/pulls", "o/r/releases", "o/r/releases/tag/v0.1.1", "o/r/tags", "o/r/actions", "o/r/actions/runs/5/job/6", "o/r/commit/c0ffee1", "o/r/commits/main", "o/r/compare/a...b", "o/r/tree/main/src", "o/r/blob/main/a%20b.go#L3"] {
+        assert oxblood_link("https://github.com/$p") == .Some("oxblood://github.com/$p")
+    }
+    for u in ["https://github.com", "https://github.com/o", "https://github.com/o/r/issues/4", "https://github.com/o/r/pull/x", "https://github.com/o/r/compare/a..b", "https://github.com/settings/tokens", "https://example.com/o/r", "https://github.com.example.com/o/r", "https://docs.jj-vcs.dev/latest/"] { assert oxblood_link(u) is .None }
+}
+
+test "the notes of the new version go to Oxblood unless you say no" {
+    let s = State { greeting: true }
+    let .Some(t) = s.update_toast() else { assert false; return }
+    let .Some(d) = t.act else { assert false; return }
+    let .Browse(url) = d.msg else { assert false; return }
+    assert s.link_first(url) == .Some("oxblood://github.com/eliottwantz/Ukemi/releases/tag/v$VERSION")
+    let c = ui.Cmds.new<Msg>()
+    update(mut s, .Set(Settings { oxblood: false, ..s.prefs.clone() }), mut c)
+    assert s.save_prefs && s.link_first(url) is .None
+    // Settings from before it have it on.
+    assert (std.json.decode<Settings>("{\"low\":true}") ?? Settings { oxblood: false }).oxblood
+}

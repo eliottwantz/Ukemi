@@ -226,3 +226,26 @@ int32_t uk_chosen(void) {
     g_chosen = -1;
     return n;
 }
+
+// Any app could say that it opens such links, so its ID has to be right too.
+static NSURL *oxblood(void) {
+    NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:@"oxblood://"]];
+    return app && [[NSBundle bundleWithURL:app].bundleIdentifier isEqualToString:@"com.develiott.Oxblood"] ? app : nil;
+}
+
+uint32_t uk_has_oxblood(void) { return oxblood() != nil; }
+
+uint32_t uk_open_oxblood(const uint8_t *link, size_t link_n, const uint8_t *url, size_t url_n) {
+    NSURL *app = oxblood();
+    NSString *l = [[NSString alloc] initWithBytes:link length:link_n encoding:NSUTF8StringEncoding];
+    NSString *u = [[NSString alloc] initWithBytes:url length:url_n encoding:NSUTF8StringEncoding];
+    NSURL *to = l ? [NSURL URLWithString:l] : nil;
+    NSURL *web = u ? [NSURL URLWithString:u] : nil;
+    if (!app || !to || !web) return 0;
+    [NSWorkspace.sharedWorkspace openURLs:@[to] withApplicationAtURL:app configuration:[NSWorkspaceOpenConfiguration configuration]
+        completionHandler:^(NSRunningApplication *ran, NSError *error) {
+            (void)ran;
+            if (error) dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:web]; });
+        }];
+    return 1;
+}

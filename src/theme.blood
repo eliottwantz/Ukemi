@@ -13,6 +13,10 @@ pub extern service Mac {
     /// 1 while one of them is open. They stay as they are until it closes, and then there's something to read.
     fn menu_open() -> u32 = "uk_menu_open"
     fn chosen() -> i32 = "uk_chosen"
+    /// Whether an app on this Mac opens `oxblood://` links, and it's Oxblood.
+    fn has_oxblood() -> u32 = "uk_has_oxblood"
+    /// Opens `link` in Oxblood. 0 if it isn't there. If it can't after all, the browser gets `url`.
+    fn open_oxblood(link: [u8], url: [u8]) -> u32 = "uk_open_oxblood"
 }
 
 /// The one part another task calls: it wakes the window.

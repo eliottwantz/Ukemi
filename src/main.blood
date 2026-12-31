@@ -52,6 +52,7 @@ priv fn choose() -> Option<str> needs { ui.desktop.Host } {
 priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Msg>, host: u64, jobs: std.sync.Channel<ukemi.Job>, answers: std.sync.Channel<ukemi.Answer>, recent: str) needs { std.sys.Clock, std.sys.Fs, ui.desktop.Host, ui.WindowHost, ukemi.Mac } {
     s.now = now_s()
     let was_tick = msg is .Tick
+    let was_open = s.prefs_open
     // Moving the pointer changes nothing in the menus.
     let moves = msg is .Drag { .. } || msg is .DragMark { .. } || msg is .WheelLog(_) || msg is .WheelDiff(_) || msg is .WheelTwin(_) || msg is .Split(_) || msg is .CutDrag { .. } || msg is .SelMove { .. }
     match move msg {
@@ -82,11 +83,15 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
             if n >= 0 { s.run_bar(n.to_u64(), mut cmds) }
         }
         .CopyThis(text) => if !text.is_empty() && ui.engine.host_clipboard_write(host, text) { s.note = "Copied ${text}" }
-        .Browse(url) => ui.desktop.open_url(url) ?? { s.note = "Couldn't open $url" }
+        .Browse(url) => {
+            let there = if s.link_first(url) is .Some(l) { ukemi.Mac.open_oxblood(std.bytes.of_str(l), std.bytes.of_str(url)) == 1 } else { false }
+            if !there { ui.desktop.open_url(url) ?? { s.note = "Couldn't open $url" } }
+        }
         .Finder => ui.desktop.reveal_file(s.root) ?? { s.note = "Couldn't show ${s.root}" }
         other => ukemi.update(mut s, move other, mut cmds)
     }
     if was_tick { s.wake() }
+    if s.prefs_open && !was_open { s.has_oxblood = ukemi.Mac.has_oxblood() == 1 }
     let out = std.mem.take(mut s.outbox)
     for j in move out { let _ = jobs.send(move j) }
     save_prefs(mut s, recent)
