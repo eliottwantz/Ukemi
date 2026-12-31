@@ -60,6 +60,16 @@ Lock {
       path: "pkg/tar"
     }
     LockedDep {
+      name: "toast"
+      url: "https://github.com/eliottwantz/blood-toast.git"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "c1a6dbb7b0406f179fd4816db05c81398c605b51"
+      hash: "blake3:ca5531f7102123855d338244d9b0d4f041654fb847377b47bdaa2cea1cadc001"
+      path: "toast"
+      deps: ["ui"]
+    }
+    LockedDep {
       name: "ui"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -137,14 +147,25 @@ Lock {
     LockedDep {
       name: "updater"
       url: "https://github.com/eliottwantz/blood-updater.git"
-      version: "0.3.0"
-      ref: "refs/tags/v0.3.0"
-      commit: "effb0966ea37cf0acd61cd79e9e20728b59b392f"
-      hash: "blake3:b934f54b4f8fe6f59595813823fec8641e2599756215c8c5bc202c89c7477348"
+      version: "0.4.0"
+      ref: "refs/tags/v0.4.0"
+      commit: "e013fad559ee7e339876a386f8e6876a364768ba"
+      hash: "blake3:98a6a83ad701371d58ba300731d930570b84532d91afdf865cf23642a6a4dfa3"
       path: "updater"
       deps: ["semver", "tar"]
       caps: [.Clock, .Env, .Fs, .Process, .Stdio]
       allow_ffi: true
+    }
+    LockedDep {
+      name: "updater_ui"
+      url: "https://github.com/eliottwantz/blood-updater.git"
+      version: "0.4.0"
+      ref: "refs/tags/v0.4.0"
+      commit: "e013fad559ee7e339876a386f8e6876a364768ba"
+      hash: "blake3:b8a660cb3f1866933111798c6d02d43ad72e9070223d7acc1e9a327c07e7e85e"
+      path: "updater_ui"
+      deps: ["toast", "ui", "updater"]
+      caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     }
   ]
 }

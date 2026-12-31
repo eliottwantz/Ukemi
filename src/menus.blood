@@ -115,5 +115,5 @@ pub fn State.run_bar(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     if s.binding is .Some(_) || s.push_open { return }
     if s.pop_msg(i) is .Some(m) { cmds.send(m.clone()); return }
     if s.pal_open { s.show_palette(false); cmds.focus(ui.Id.none()) }
-    if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i == BAR_UPDATES { cmds.send(.LookForUpdate) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }
+    if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i == BAR_UPDATES { cmds.send(.Update(.Look)) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }
 }

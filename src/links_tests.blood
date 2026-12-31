@@ -9,10 +9,8 @@ test "Oxblood gets the pages it has, and the browser the others" {
 }
 
 test "the notes of the new version go to Oxblood unless you say no" {
-    let s = State { greeting: true }
-    let .Some(t) = s.update_toast() else { assert false; return }
-    let .Some(d) = t.act else { assert false; return }
-    let .Browse(url) = d.msg else { assert false; return }
+    let s = State {}
+    let url = release_page(VERSION)
     assert s.link_first(url) == .Some("oxblood://github.com/eliottwantz/Ukemi/releases/tag/v$VERSION")
     let c = ui.Cmds.new<Msg>()
     update(mut s, .Set(Settings { oxblood: false, ..s.prefs.clone() }), mut c)

@@ -15,6 +15,9 @@ pub struct Tool {
 
 const TOOL_W: f32 = 30.0
 const TOOL_H: f32 = 27.0
+/// How long the pointer rests on a button before its name shows, and how high that is.
+const HINT_WAIT_MS: i64 = 500
+const HINT_H: f32 = 26.0
 /// Between a button and its hint, and between a hint and the edge of the window.
 const TIP_GAP: f32 = 5.0
 const TIP_EDGE: f32 = 8.0

@@ -233,26 +233,9 @@ pub enum Msg {
     Finder
     /// Empties the list of repositories.
     ForgetAll
-    /// Looks for a new version, or takes the next step with the one that shows.
-    LookForUpdate
-    NextUpdate
-    /// Downloads the version that was found, or restarts into the one that's here.
-    Install
-    StopUpdate
-    /// Tells about it again tomorrow, or never.
-    PutOffUpdate
-    SkipUpdate
-    /// Closes what's said about it.
-    HushUpdate
-    ShowNotes(bool)
-    Updating(updater.Event)
-    /// What was said about it leaves by itself, but not from under the pointer.
-    EndSaid(u64)
-    HoldSaid(bool)
-    /// The pointer is on the toast's ✕, which then says what it does.
-    PointClose(bool)
-    ShowHint(u64)
-    CantRestart(str)
+    /// What happens to an update of the app, and to the toasts.
+    Update(updater_ui.Event)
+    Toast(toast.Event)
     /// A click on a card, which does nothing to what's under it.
     Hold
 }
@@ -401,21 +384,10 @@ pub struct State {
     pub fetched_at: i64 = 0
     pub hushed: bool = false
     pub outbox: Vec<Job> = []
-    /// How an update of the app goes, whether its notes are open, and what the updater is to do.
-    pub up: Update = Update {}
-    pub noting: bool = false
-    /// The newest thing said about it, whether the pointer is on that, and whether its time is over.
-    pub said_seq: u64 = 0
-    pub said_held: bool = false
-    pub said_late: bool = false
-    pub on_close: bool = false
-    pub hinting: bool = false
-    pub hint_seq: u64 = 0
+    /// How an update of the app goes, what the updater is to do, and the toasts.
+    pub up: updater_ui.Updates = updater_ui.Updates.new("Ukemi", VERSION)
     pub orders: Vec<updater.Order> = []
-    /// Why this copy can't update itself, or nothing.
-    pub stuck: str = ""
-    /// This version runs for the first time, after another one.
-    pub greeting: bool = false
+    pub toasts: toast.Toasts<Msg> = toast.Toasts.new<Msg>()
     /// The app is to quit, and open again as the new version.
     pub restart: bool = false
     /// The repository you're in, or empty on the first page.
@@ -1399,11 +1371,13 @@ priv fn State.take_in(mut s: State, move a: Answer) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // Whatever you did, the button may be gone, or do something else now.
-    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Updating(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
+    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Update(.Updater { .. }) || msg is .Toast(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
     if !still && s.tip is .Some(_) { s.end_tip() }
     if !still && s.hinting_revs && !(msg is .Type(_) || msg is .StepHint(_) || msg is .TakeHint(_) || msg is .OnEdge(_)) { s.end_hints() }
     if !still && !(msg is .Cut) { s.cut_due = "" }
     act_out(mut s, move msg, mut cmds)
+    s.show_update()
+    s.toasts.run(mut cmds) { move e => .Toast(move e) }
     s.grow()
     if s.on_edge && !s.has_edge() { s.on_edge = false }
 }
@@ -1921,20 +1895,8 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
             update(mut s, move m, mut cmds)
         }
-        .LookForUpdate => { s.look_for_update(); s.time_said(mut cmds) }
-        .NextUpdate => { let next = s.next_update(); update(mut s, move next, mut cmds) }
-        .Install => s.install()
-        .StopUpdate => { s.orders.push(.Stop); s.point_close(false, mut cmds) }
-        .PutOffUpdate => { s.put_off_update(.Later { wait_s: DAY_S }); s.point_close(false, mut cmds) }
-        .SkipUpdate => s.put_off_update(.Skip)
-        .HushUpdate => { s.greeting = false; s.up.say = ""; s.up.hidden = s.up.stage is .Ready; s.point_close(false, mut cmds) }
-        .ShowNotes(on) => s.noting = on && !s.up.notes.is_empty()
-        .Updating(e) => { s.take_event(e); s.time_said(mut cmds) }
-        .EndSaid(seq) => s.end_said(seq)
-        .HoldSaid(on) => s.hold_said(on)
-        .PointClose(on) => s.point_close(on, mut cmds)
-        .ShowHint(seq) => if seq == s.hint_seq && s.on_close { s.hinting = true }
-        .CantRestart(why) => s.tell_update(why, true)
+        .Update(e) => s.take_update(e, mut cmds)
+        .Toast(e) => s.toasts.take(e)
         .Hold => if s.pal_open { cmds.focus(pal_field_id()) } else if s.binding is .Some(_) { cmds.focus(bind_id()) }
     }
 }

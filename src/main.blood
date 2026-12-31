@@ -137,12 +137,12 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         11 => .Some(([.Spaces(false), .GoHere, .Rifts(true), .FocusFilter], "divergent"))
         12 => .Some(([.Settle(.Combine)], "settle"))
         13 => .Some(([.No, .Leave], "first"))
-        14 => .Some(([.LookForUpdate], "update-looks"))
-        15 => .Some(([.Updating(.Found { version: "9.0.0", notes: [updater.Note { version: "9.0.0", text: "- New" }], size: 10 })], "update-found"))
-        16 => .Some(([.PointClose(true), .ShowHint(1)], "update-hint"))
-        17 => .Some(([.PointClose(false), .Updating(.Getting { got: 6, all: 10 })], "update-gets"))
-        18 => .Some(([.Updating(.Ready { version: "9.0.0" })], "update-ready"))
-        19 => .Some(([.CantRestart("The new version didn't start, so this one is back in its place. Nothing of yours was changed.")], "update-fails"))
+        14 => .Some(([.Update(.Look)], "update-looks"))
+        15 => .Some(([.Update(.Updater { event: .Found { version: "9.0.0", notes: [updater.Note { version: "9.0.0", text: "- New" }], size: 10 } })], "update-found"))
+        16 => .Some(([.Toast(.OverClose { key: updater_ui.TOAST.clone(), on: true }), .Toast(.Tip { seq: 1 })], "update-hint"))
+        17 => .Some(([.Toast(.Over { key: updater_ui.TOAST.clone(), on: false }), .Update(.Updater { event: .Getting { got: 6, all: 10 } })], "update-gets"))
+        18 => .Some(([.Update(.Updater { event: .Ready { version: "9.0.0" } })], "update-ready"))
+        19 => .Some(([.Update(.Held { why: "The new version didn't start, so this one is back in its place. Nothing of yours was changed." })], "update-fails"))
         _ => .None
     }
 }
@@ -175,8 +175,8 @@ pub fn main() -> u8 {
             let kept = ukemi.Mac.window_keep(std.bytes.of_str("${support_path()}/window.txt"))
             if kept > 0 { s.w = (kept >> 32).to_f32(); s.h = (kept & 0xffff_ffff).to_f32(); s.recall_split() }
         }
-        s.stuck = if u.blocked() is .Some(b) { b.say() } else { "" }
-        if !recent.is_empty() && s.stuck.is_empty() { s.greet() }
+        s.up.stuck = if u.blocked() is .Some(b) { b.say() } else { "" }
+        if !recent.is_empty() && s.up.stuck.is_empty() { s.greet() }
         let jj = ukemi.Jj.at(ukemi.find_jj())
         jj.ask_through(std.sys.Process.self_path() ?? "")
         let jobs = std.sync.Channel.unbounded<ukemi.Job>()
@@ -188,7 +188,7 @@ pub fn main() -> u8 {
             let w1 = fork { work(jj, jobs, answers) }
             let w2 = fork { work(jj, jobs, answers) }
             let habits = s.habits()
-            let updates = !recent.is_empty() && s.stuck.is_empty()
+            let updates = !recent.is_empty() && s.up.stuck.is_empty()
             let w3 = fork { if updates { keep_current(u, habits, orders, events) } }
             if start.is_empty() && s.prefs.reopen && s.recent.len() > 0 { start = s.recent[0].clone() }
             if !start.is_empty() {
@@ -220,12 +220,12 @@ pub fn main() -> u8 {
                     s.restart = false
                     let why: str = try { u.relaunch(if s.root.is_empty() { [] } else { [s.root.clone()] })?; "" } catch { e => e.say() }
                     if why.is_empty() { break }
-                    let _ = r.send(mut s, ui.app.MAIN, .CantRestart(why), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
+                    let _ = r.send(mut s, ui.app.MAIN, .Update(.Held { why }), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
                 }
                 loop {
                     if !r.is_open(ui.app.MAIN) { break }
                     let .Ok(e) = events.try_recv() else { break }
-                    let _ = r.send(mut s, ui.app.MAIN, .Updating(e.clone()), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
+                    let _ = r.send(mut s, ui.app.MAIN, .Update(.Updater { event: e.clone() }), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
                 }
                 let next = s.caret()
                 if next != caret {
