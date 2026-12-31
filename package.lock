@@ -27,10 +27,10 @@ Lock {
     LockedDep {
       name: "kin"
       url: "https://github.com/eliottwantz/blood-kin.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.1.0"
-      commit: "3993f3a80c93cf69be3895fe672fdcc73f676f43"
-      hash: "blake3:c1c583d88931ec82c7d639eadcd519b7b8686f5a51c557a7fa255af66f4edb15"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "ff9160ce681806177d0ca3bb9aa79f9eaf31ead6"
+      hash: "blake3:4042738b90daf167f757df7b78334041a12b56758a9c7b3f0cf785a4aec3756e"
       path: "kin"
       deps: ["ui"]
     }
@@ -81,11 +81,11 @@ Lock {
     }
     LockedDep {
       name: "toast"
-      url: "https://github.com/eliottwantz/blood-toast.git"
-      version: "0.1.1"
-      ref: "refs/tags/v0.1.1"
-      commit: "c1a6dbb7b0406f179fd4816db05c81398c605b51"
-      hash: "blake3:ca5531f7102123855d338244d9b0d4f041654fb847377b47bdaa2cea1cadc001"
+      url: "https://github.com/eliottwantz/blood-kin.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "ff9160ce681806177d0ca3bb9aa79f9eaf31ead6"
+      hash: "blake3:5ca912db6cbfc9eb3a5ced9be43eb126c70b6471984a1e1f321bc38a0e1315e2"
       path: "toast"
       deps: ["ui"]
     }
@@ -167,10 +167,10 @@ Lock {
     LockedDep {
       name: "updater"
       url: "https://github.com/eliottwantz/blood-updater.git"
-      version: "0.4.0"
-      ref: "refs/tags/v0.4.0"
-      commit: "e013fad559ee7e339876a386f8e6876a364768ba"
-      hash: "blake3:98a6a83ad701371d58ba300731d930570b84532d91afdf865cf23642a6a4dfa3"
+      version: "0.4.1"
+      ref: "refs/tags/v0.4.1"
+      commit: "77fd0a8d6c28fa731a0490d23b7352566cba6975"
+      hash: "blake3:8acacce6dcd0ec2dffbe5af66945c1ec9c671c63df1c803b7798fd22ca7c2c91"
       path: "updater"
       deps: ["semver", "tar"]
       caps: [.Clock, .Env, .Fs, .Process, .Stdio]
@@ -179,10 +179,10 @@ Lock {
     LockedDep {
       name: "updater_ui"
       url: "https://github.com/eliottwantz/blood-updater.git"
-      version: "0.4.0"
-      ref: "refs/tags/v0.4.0"
-      commit: "e013fad559ee7e339876a386f8e6876a364768ba"
-      hash: "blake3:b8a660cb3f1866933111798c6d02d43ad72e9070223d7acc1e9a327c07e7e85e"
+      version: "0.4.1"
+      ref: "refs/tags/v0.4.1"
+      commit: "77fd0a8d6c28fa731a0490d23b7352566cba6975"
+      hash: "blake3:73ecf4137410ecfdf85182d8e847748883c1a030dc73372ed62773211a238262"
       path: "updater_ui"
       deps: ["toast", "ui", "updater"]
       caps: [.Clock, .Env, .Fs, .Process, .Stdio]
