@@ -418,6 +418,7 @@ test "writing a description takes the letters and the window's shortcuts" {
 
 test "undo in the revset field is not the repository's" {
     let s = opened([("1", "a")])
+    s.words_of = s.root.clone()
     s.log.ops = [Op { id: "op1", text: "x" }]
     let w = ui.Scene.open<Msg>(4096, s.w, s.h)
     w.prefer(.Instant)

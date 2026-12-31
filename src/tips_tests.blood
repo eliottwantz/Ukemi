@@ -1,0 +1,57 @@
+/// The strip between the two sides, buttons that are an icon with their hints, and the one switch for side by side.
+namespace ukemi
+
+test "the whole strip between the two sides can be grabbed, and its place is kept" {
+    let s = opened([("1", "a"), ("2", "b")])
+    for off in [1.0f32, 4.5, 8.0] {
+        s.split = 540.0
+        s.save_prefs = false
+        s.prefs.side = 540
+        let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+        w.prefer(.Instant)
+        show(mut w, s)
+        let x = s.split + off
+        w.input_with(mut s, .Move { x, y: 400.0 }, draw, on)
+        assert s.on_edge
+        w.input_with(mut s, .Down { x, y: 400.0 }, draw, on)
+        assert s.grabbed
+        w.input_with(mut s, .Move { x: 640.0, y: 400.0 }, draw, on)
+        w.input_with(mut s, .Up { x: 640.0, y: 400.0 }, draw, on)
+        assert !s.grabbed && s.split > 630.0 && s.split < 650.0
+        assert s.save_prefs && s.prefs.side == s.split.to_u64()
+        w.input_with(mut s, .Move { x: 900.0, y: 400.0 }, draw, on)
+        assert !s.on_edge
+    }
+    go(mut s, .EvenOut)
+    assert s.split == 540.0 && s.prefs.side == 540
+    // Resetting the settings isn't about that.
+    s.prefs.side = 400
+    s.recall_split()
+    go(mut s, .ResetPrefs)
+    assert s.split == 400.0 && s.prefs.side == 400
+}
+
+test "a button that's an icon says what it does, and with which key" {
+    let s = opened([("1", "a"), ("2", "b")])
+    let at = ui.Rect.new(1200.0, 12.0, 30.0, 27.0)
+    go(mut s, .Point(Tip { label: "Refresh", key: "⌘R", at }))
+    assert s.tip is .Some(_) && !s.tip_on
+    // One that was asked for before doesn't show this one.
+    go(mut s, .ShowTip(s.tip_seq - 1))
+    assert !s.tip_on
+    go(mut s, .ShowTip(s.tip_seq))
+    assert s.tip_on
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    // The next button has its own at once, and the first one's leaving doesn't take that away.
+    go(mut s, .Unpoint("Refresh"))
+    assert !s.tip_on && s.tip is .None
+    go(mut s, .Point(Tip { label: "Settings", key: "", at }))
+    assert s.tip_on
+    go(mut s, .Unpoint("Refresh"))
+    assert s.tip_on
+    // It's gone with a click.
+    go(mut s, .Step { down: true })
+    assert !s.tip_on && s.tip is .None
+}

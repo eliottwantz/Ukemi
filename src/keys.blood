@@ -68,6 +68,7 @@ pub fn deeds() -> Vec<Deed> {
         deed("edit", "Edit the change", [.Graph], ["e"])
         deed("abandon", "Abandon the change", [.Graph], ["cmd+backspace"])
         deed("absorb", "Absorb into earlier changes", [.Graph], ["a"])
+        deed("squash", "Squash into its parent", [.Graph], ["shift+s"])
         deed("resolve", "Resolve conflicts", [.Graph], ["r"])
         deed("versions", "Versions of the change", [.Graph], ["h"])
         deed("settle", "Settle a divergent change", [.Graph], ["x"])
@@ -140,6 +141,7 @@ pub fn State.deed_msg(s: State, id: str) -> Msg {
         "edit" => .EditHere
         "abandon" => .Abandon
         "absorb" => .Absorb
+        "squash" => .Squash
         "resolve" => .Solve
         "versions" => .Ages(!s.shows_ages())
         "settle" => .Rifts(!s.shows_rifts())
@@ -196,6 +198,7 @@ pub fn State.can_do(s: State, id: str) -> bool {
         "describe" | "abandon" => write
         "edit" => write && (if s.picked() is .Some(c) { !c.here } else { false })
         "absorb" => write && s.can_absorb() && !s.cuts()
+        "squash" => write && !s.cuts() && s.only_parent() is .Some(_)
         "split" => still && s.can_cut() && !s.cuts()
         "resolve" => still && s.can_solve()
         "settle" => still && (if s.picked() is .Some(c) { c.split } else { false })

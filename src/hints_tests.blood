@@ -1,0 +1,167 @@
+/// What the revset field offers, and the menus of a right click.
+namespace ukemi
+
+/// Types into the field, with the caret after it.
+priv fn typing(mut s: State, text: str) { s.field.set(text); s.field.select(text.len(), text.len()); s.hint_revs() }
+priv fn offered(s: State) -> Vec<str> { [h.name.clone() for h in s.hints] }
+
+test "what's being typed in a revset" {
+    assert typed_at("mi", 2) == Typed { from: 0 }
+    assert typed_at("main..fea", 9) == Typed { from: 6 }
+    assert typed_at("::(a | b/c-d", 12) == Typed { from: 7, within: "" }
+    assert typed_at("author(eli", 10) == Typed { from: 7, within: "author" }
+    assert typed_at("x & author(\"eli", 15) == Typed { from: 12, quoted: true, within: "author" }
+    // One that's closed is behind you.
+    assert typed_at("author(\"a\") & mi", 16) == Typed { from: 14 }
+    assert typed_at("heads(author(\"a\") | b", 21) == Typed { from: 20, within: "heads" }
+    assert typed_at("\"a\\\"b", 5).quoted
+    assert symbol("feat/one-two") == "feat/one-two" && symbol("a b") == "\"a b\"" && symbol("a..b") == "\"a..b\"" && symbol("fix-") == "\"fix-\"" && symbol("a@b") == "\"a@b\""
+}
+
+test "the revset field offers functions, aliases, bookmarks and people" {
+    let s = opened([("1", "a"), ("2", "b")])
+    s.log.marks = [Mark { place: .Here, name: "main" }, Mark { place: .Here, name: "fix it" }, Mark { place: .Far, name: "main", remote: "origin" }]
+    s.log.changes[0].author = "Ada Lovelace"
+    s.log.changes[0].email = "ada@example.com"
+    go(mut s, .FocusFilter)
+    assert s.hints.len() == 6 && s.hint_at is .None
+    // Your aliases are asked for once.
+    let j = job(mut s)
+    assert j.what is .Words && s.is_busy()
+    s.take(Answer { seq: j.seq, got: .Words(["trunk()", "stack(x)", "wip"]) })
+    assert !s.is_busy()
+    typing(mut s, "mi")
+    assert s.outbox.is_empty() && offered(s)[0] == "mine()"
+    typing(mut s, "sta")
+    assert offered(s)[0] == "stack(x)"
+    s.take_hint(0)
+    assert s.field.value == "stack()" && s.field.selection.caret == 6
+    typing(mut s, "::ma")
+    assert offered(s)[0] == "main" && offered(s).contains("main@origin")
+    s.take_hint(0)
+    assert s.field.value == "::main"
+    typing(mut s, "fix")
+    s.take_hint(0)
+    assert s.field.value == "\"fix it\""
+    typing(mut s, "x & auth")
+    s.take_hint(0)
+    assert s.field.value == "x & author(\"\")" && s.field.selection.caret == 12
+    // In there it's people, by either of their names, and the quote that's there already stays the only one.
+    assert offered(s).contains("ada@example.com")
+    typing(mut s, "author(\"love")
+    s.take_hint(0)
+    assert s.field.value == "author(\"ada@example.com\""
+    // They're still offered once the list is narrowed to someone else's changes.
+    go(mut s, .Filter)
+    s.log.changes[0].email = "other@example.com"
+    typing(mut s, "author(\"love")
+    assert offered(s) == ["ada@example.com"]
+    // Nothing for an operator, or for what's nowhere.
+    typing(mut s, "main | ")
+    assert s.hints.is_empty()
+    typing(mut s, "zzzq")
+    assert s.hints.is_empty()
+}
+
+test "the keys go through what's offered, and Return runs what you typed" {
+    let s = opened([("1", "a"), ("2", "b")])
+    s.words_of = s.root.clone()
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    click(mut w, mut s, 200.0, TOP_H + FILTER_H / 2.0)
+    w.input_with(mut s, .Commit { text: "mi" }, draw, on)
+    show(mut w, s)
+    assert offered(s)[0] == "mine()"
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.hint_at == .Some(0) && s.at == 0
+    w.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.hint_at is .None
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Tab }, draw, on)
+    assert s.field.value == "mine()"
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.asked == "mine()" && s.hints.is_empty()
+    // Escape closes the list first, and then puts back what was there.
+    show(mut w, s)
+    click(mut w, mut s, 200.0, TOP_H + FILTER_H / 2.0)
+    typing(mut s, "co")
+    show(mut w, s)
+    assert s.hints.len() > 0
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.hints.is_empty() && s.field.value == "co"
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.field.value == "mine()"
+}
+
+/// An item of the menu that a right click shows, split at its tabs.
+priv fn pop_item(text: str, label: str) -> Vec<str> {
+    for l in text.lines() { let f: Vec<str> = [x.clone() for x in l.split("\t")]; if f[0] == "I" && f[5] == label { return f } }
+    []
+}
+priv fn pop_does(s: State, text: str, label: str) -> Option<Msg> {
+    let f = pop_item(text, label)
+    if f.is_empty() || f[1] == "-" { return .None }
+    s.pop_msg((std.num.parse_i64(f[1]) ?? 0).to_u64())
+}
+
+test "a right click on a change picks it, and its menu has the keys" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    s.log.changes[1].parents = ["c"]
+    s.outbox.clear()
+    go(mut s, .Pop(.Change(1)))
+    assert s.at == 1 && s.pop is .Some(.Change(_))
+    let text = s.write_pop()
+    assert s.pop is .None
+    let d = pop_item(text, "Describe…")
+    assert d[2] == "100" && d[3] == "0" && d[1] != "-"
+    assert pop_does(s, text, "Describe…") is .Some(.Describe)
+    // Choosing one goes the way of the menu bar's, and its numbers aren't those.
+    let cmds = ui.Cmds.new<Msg>()
+    s.run_bar((std.num.parse_i64(d[1]) ?? 0).to_u64(), mut cmds)
+    assert !cmds.is_empty() && s.pop_msg(0) is .None
+    // Its diff isn't here yet, so the split waits for it.
+    assert s.diff() is .None && pop_does(s, text, "Split…") is .Some(.Cut)
+    go(mut s, .Cut)
+    assert !s.cuts()
+    let j = job(mut s)
+    s.take(Answer { seq: j.seq, got: a_diff("b") })
+    assert s.cuts()
+    go(mut s, .CutDrop)
+    // Its only parent can take it in, and that's shown first.
+    assert pop_does(s, text, "Squash into its parent…") is .Some(.Squash)
+    s.outbox.clear()
+    go(mut s, .Squash)
+    assert s.dropped is .Some(m) && m.how == How.Squash && m.onto.id == "c"
+}
+
+test "a file's menu shows it, splits it off and copies its path" {
+    let s = opened([("1", "a"), ("2", "b")])
+    go(mut s, .Pop(.File(1)))
+    let text = s.write_pop()
+    assert pop_does(s, text, "Copy path") is .Some(.CopyThis(p)) && p == "two.txt"
+    assert pop_does(s, text, "Show side by side") is .Some(.TwinFile(1))
+    assert pop_does(s, text, "Split this file off…") is .Some(.CutOff(1))
+    go(mut s, .CutOff(1))
+    assert s.cuts() && s.file_much(1) == Much.All && s.file_much(0) == Much.None
+    // A file that's gone has no menu.
+    go(mut s, .Pop(.File(9)))
+    assert s.write_pop().is_empty()
+    assert file_url("/a b/c#d") == "file:///a%20b/c%23d"
+}
+
+test "a bookmark's menu knows whether it's here or on a remote" {
+    assert mark_of("main*") == ("main", "") && mark_of("main@origin") == ("main", "origin") && mark_of("a??") == ("a", "")
+    let s = opened([("1", "a"), ("2", "b")])
+    s.log.marks = [Mark { place: .Here, name: "main", at: ["b"] }, Mark { place: .Far, name: "next", remote: "origin", at: ["b"] }]
+    go(mut s, .Pop(.Mark { name: "main", remote: "" }))
+    let text = s.write_pop()
+    assert pop_does(s, text, "Move to the selected change") is .Some(.Mark { op, .. }) && op == MarkOp.Move
+    assert pop_does(s, text, "Delete") is .Some(_) && pop_item(text, "Track").is_empty()
+    go(mut s, .Pop(.Mark { name: "next", remote: "origin" }))
+    let far = s.write_pop()
+    assert pop_does(s, far, "Track") is .Some(_) && pop_item(far, "Delete").is_empty()
+    assert pop_does(s, far, "Copy name") is .Some(.CopyThis(n)) && n == "next@origin"
+}

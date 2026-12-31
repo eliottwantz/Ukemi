@@ -13,6 +13,8 @@ void uk_poke(void);
 uint32_t uk_look_light(void);
 // Fills the menu bar with what `State.write_bar` wrote.
 void uk_menus(const uint8_t *text, size_t n);
+// Shows a menu where the pointer is, with what `State.write_pop` wrote.
+void uk_pop(const uint8_t *text, size_t n, uint32_t light);
 // 1 while one of the menus is open. They stay as they are until it closes.
 uint32_t uk_menu_open(void);
 // The item that was chosen since the last time, or -1.

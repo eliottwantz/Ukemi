@@ -164,9 +164,9 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
         v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, SIDE)) }) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
             let still = s.dropped is .None
-            if still && next_undo(ops) is .Some(_) { push(mut v, "undo", "Undo", false, .Undo) }
-            if still && can_redo(ops) { push(mut v, "redo", "Redo", false, .Redo) }
-            let room = std.num.max<f32>(s.w - 730.0, 60.0)
+            if still && next_undo(ops) is .Some(_) { tool(s, mut v, "undo", Tool { icon: "arrow.uturn.backward", label: "Undo", id: "undo" }, .Undo) }
+            if still && can_redo(ops) { tool(s, mut v, "redo", Tool { icon: "arrow.uturn.forward", label: "Redo", id: "redo" }, .Redo) }
+            let room = std.num.max<f32>(s.w - 330.0, 60.0)
             if s.doing != Doing.Nothing && s.doing != Doing.Listing { say(mut v, "doing", s.label, 12.0, ui.FACE_REGULAR, TEXT) } else if !s.note.is_empty() { clipped(mut v, "note", s.note, room, 12.0, ui.FACE_REGULAR, TEXT) } else if ops.len() > 0 {
                 let last = ops[0]
                 let text = "Last: ${last.said()}  ·  ${ago(s.now, last.at)}"
@@ -175,7 +175,13 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
                 clipped(mut v, "last", text, room, 12.0, ui.FACE_REGULAR, MUTED)
             }
             v.space()
-            if still { push(mut v, "times", "Timeline", false, .Times(!s.timing)); push(mut v, "marks", "Bookmarks", false, .Marks(!s.marking)); push(mut v, "spaces", "Workspaces", false, .Spaces(!s.spacing)); push(mut v, "fetch", "Fetch", false, .Fetch); push(mut v, "push", "Push…", false, .Push) }
+            if still { 
+                tool(s, mut v, "times", Tool { icon: "clock.arrow.circlepath", label: "Timeline", id: "timeline", on: s.shows_times() }, .Times(!s.timing))
+                tool(s, mut v, "marks", Tool { icon: "bookmark", label: "Bookmarks", id: "bookmarks", on: s.shows_marks() }, .Marks(!s.marking))
+                tool(s, mut v, "spaces", Tool { icon: "macwindow.on.rectangle", label: "Workspaces", id: "workspaces", on: s.shows_spaces() }, .Spaces(!s.spacing))
+                tool(s, mut v, "fetch", Tool { icon: "arrow.down.circle", label: "Fetch", id: "fetch" }, .Fetch)
+                tool(s, mut v, "push", Tool { icon: "arrow.up.circle", label: "Push…", id: "push" }, .Push)
+            }
         }
     }
 }

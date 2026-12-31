@@ -714,3 +714,15 @@ test "a change says which remotes on GitHub have it" {
         for c in l.changes { if c.here { assert c.sent.is_empty() } }
     }
 }
+
+test "your revset aliases are read, with those that come with jj" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        sample(t.path())?
+        let _ = jj(t.path(), ["config", "set", "--repo", "revset-aliases.\"stack(x)\"", "trunk()..x"])?
+        let _ = jj(t.path(), ["config", "set", "--repo", "revset-aliases.wip", "mine()"])?
+        let words: Vec<str> = if run(Jj.at("jj"), Job { seq: 1, at: t.path().clone(), what: .Words }).got is .Words(w) { w.clone() } else { [] }
+        assert words.contains("stack(x)") && words.contains("wip") && words.contains("trunk()")
+    }
+}

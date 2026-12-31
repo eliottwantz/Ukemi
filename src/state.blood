@@ -35,6 +35,27 @@ pub enum Msg {
     Grab
     Split(f32)
     Drop
+    /// The pointer is on the strip between the two sides, or left it.
+    OnEdge(bool)
+    /// In the revset field: another line of what it offers, one of them, or none of it.
+    StepHint(bool)
+    TakeHint(u64)
+    EndHints
+    /// A right click.
+    Pop(Spot)
+    /// Splits a file off, starting with all of it picked.
+    CutOff(u64)
+    /// Shows what squashing the change into its parent comes to.
+    Squash
+    OpenFile(str)
+    Reveal(str)
+    /// The graph is as wide as it came.
+    EvenOut
+    /// The pointer is on a button, or left it, and what that does later.
+    Point(Tip)
+    Unpoint(str)
+    ShowTip(u64)
+    CoolTip(u64)
     /// Opens the box for the description of what's picked.
     Describe
     Write(EditOp)
@@ -513,6 +534,29 @@ pub struct State {
     /// The width you gave the graph. A narrow window can show less of it.
     pub split_goal: f32 = 540.0
     pub grabbed: bool = false
+    pub on_edge: bool = false
+    /// What the revset field offers, the line of that you're at, and your aliases with the repository they're of and
+    /// the request that's out for them.
+    pub hinting_revs: bool = false
+    pub hints: Vec<Hint> = []
+    pub hint_at: Option<u64> = .None
+    pub words: Vec<str> = []
+    pub words_of: str = ""
+    pub words_seq: u64 = 0
+    /// The names and addresses of those who wrote the changes, the tags, and the repository they're of.
+    pub people: Vec<(str, str)> = []
+    pub all_tags: Vec<str> = []
+    pub names_of: str = ""
+    /// The menu to show next, and what the items of the last one do.
+    pub pop: Option<Spot> = .None
+    pub pop_does: Vec<Msg> = []
+    /// The commit to split as soon as its diff is here.
+    pub cut_due: str = ""
+    /// The button that the pointer is on, whether its hint is shown, and whether the next one's comes at once.
+    pub tip: Option<Tip> = .None
+    pub tip_on: bool = false
+    pub tip_warm: bool = false
+    pub tip_seq: u64 = 0
     /// The versions of a change are shown: of which commit they are and of which change, the one you're at, what it's
     /// compared with, and the commit that `jj` is reading them for.
     pub aging: bool = false
@@ -543,7 +587,7 @@ pub struct State {
 
 pub fn State.picked(s: State) -> Option<view Change> { s.log.changes.get_view(s.at) }
 
-pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.age_job.is_empty() || !s.rift_job.is_empty() || s.growing }
+pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.age_job.is_empty() || !s.rift_job.is_empty() || s.growing || s.awaits_words() }
 
 /// `log` shows a preview.
 pub fn State.previews(s: State) -> bool { if s.dropped is .Some(m) { !m.op.is_empty() } else { false } }
@@ -730,6 +774,30 @@ pub fn State.wake(mut s: State) {
     s.fetch_when_due()
     s.grow()
 }
+/// Starts picking lines of what's shown.
+priv fn State.start_cut(mut s: State) {
+    if s.cuts() || !s.can_cut() { return }
+    s.marking = false; s.spacing = false
+    s.timing = false
+    if s.cut_of != s.drawn {
+        s.picks = if s.diff() is .Some(d) { no_picks(d.files) } else { return }
+        s.cut_of = s.drawn.clone()
+        s.cut_say.set("")
+    }
+    s.cutting = true
+    s.refit()
+}
+
+/// Whether the graph and the strip beside it are shown.
+pub fn State.has_edge(s: State) -> bool { !s.root.is_empty() && !s.prefs_open && !s.shows_twin() && !(s.panes is .Some(_) && s.shows_solve()) }
+/// Remembers how wide the graph is.
+priv fn State.keep_split(mut s: State) {
+    let wide = s.split_goal.to_u64()
+    if wide != s.prefs.side { s.prefs.side = wide; s.save_prefs = true }
+}
+/// The width it had the last time.
+pub fn State.recall_split(mut s: State) { s.split_goal = s.prefs.side.to_f32(); s.split = s.split_fit(s.split_goal) }
+
 pub fn State.drags(s: State) -> bool { (if s.pull is .Some(p) { p.far } else { false }) || s.cut_from is .Some(_) }
 
 /// How far a list scrolls while the pointer is held near its top or bottom: faster the closer it is, and past it.
@@ -1161,6 +1229,7 @@ priv fn State.take_in(mut s: State, move a: Answer) {
             s.diffs.push(Diff { id: id.clone(), files: move files, cut })
             if id == s.drawn { s.reflow(true) }
             s.show()
+            if id == s.cut_due { s.cut_due = ""; if id == s.drawn { s.start_cut() } }
         }
         .More { revset, op, changes, knots, more } => s.take_more(revset, op, move changes, move knots, more)
         .NoMore { revset, op, why } => {
@@ -1168,6 +1237,7 @@ priv fn State.take_in(mut s: State, move a: Answer) {
             if revset == s.log.revset && op == s.graph_op() { s.log.more = false; s.note = "Couldn't list older changes: $why"; s.relist() }
         }
         .Whole { id, path, file } => s.take_whole_file(id, path, move file)
+        .Words(words) => { s.words = move words; s.words_of = s.root.clone(); s.rehint() }
         .Ages { id, ages } => s.take_ages(id, move ages, "")
         .BadAges { id, why } => s.take_ages(id, [], why)
         .Rifts { key, rifts, why } => s.take_rifts(key, move rifts, why)
@@ -1327,7 +1397,17 @@ priv fn State.take_in(mut s: State, move a: Answer) {
     }
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) { act_out(mut s, move msg, mut cmds); s.grow() }
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // Whatever you did, the button may be gone, or do something else now.
+    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Updating(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
+    if !still && s.tip is .Some(_) { s.end_tip() }
+    if !still && s.hinting_revs && !(msg is .Type(_) || msg is .StepHint(_) || msg is .TakeHint(_) || msg is .OnEdge(_)) { s.end_hints() }
+    if !still && !(msg is .Cut) { s.cut_due = "" }
+    act_out(mut s, move msg, mut cmds)
+    s.grow()
+    if s.on_edge && !s.has_edge() { s.on_edge = false }
+}
+
 priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Tick | .Choose | .MacLook | .CopyThis(_) | .Browse(_) | .Finder => {}
@@ -1357,7 +1437,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Leave => { s.close(); s.prefs_open = false; s.opening = ""; s.trouble = "" }
         .Forget(path) => { s.recent.retain { r => r != path }; s.save_recent = true }
         .Refresh => if !s.root.is_empty() { s.diff_error = ""; let root = s.root.clone(); s.ask(root) }
-        .Type(c) => { let _ = s.field.apply_change(c) }
+        .Type(c) => { let was = s.field.value.clone(); let _ = s.field.apply_change(c); if s.field.value != was || s.hinting_revs { s.hint_revs() } }
         .Filter => {
             s.end_move()
             s.asked = s.field.value.trim()
@@ -1370,7 +1450,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.field.set(was)
             cmds.focus(ui.Id.none())
         }
-        .FocusFilter => if !s.root.is_empty() { s.field.select_all(); cmds.focus(field_id()) }
+        .FocusFilter => if !s.root.is_empty() { s.field.select_all(); cmds.focus(field_id()); s.hint_revs() }
         .Pick(i) => { s.timing = false; s.pick(i); cmds.focus(ui.Id.none()) }
         .Step { down } => if s.shows_solve() { s.step_clash(down) } else if s.shows_times() { s.step_time(down) } else if s.shows_twin() { s.step_edit(down) } else if s.shows_rifts() { if down { s.go_rift(s.rift_at + 1) } else if s.rift_at > 0 { s.go_rift(s.rift_at - 1) } } else if s.shows_ages() { s.step_age(down) } else if down { s.pick(s.at + 1) } else if s.at > 0 { s.pick(s.at - 1) }
         .GoHere => {
@@ -1391,7 +1471,27 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Grab => s.grabbed = true
         .Split(x) => { s.split = s.split_fit(x); s.split_goal = s.split; s.reflow(false); if s.marking { s.remark() } }
-        .Drop => s.grabbed = false
+        .Drop => { if s.grabbed { s.keep_split() }; s.grabbed = false }
+        .OnEdge(on) => s.on_edge = on
+        .StepHint(down) => s.step_hint(down)
+        .TakeHint(i) => { s.take_hint(i); cmds.focus(field_id()) }
+        .EndHints => s.end_hints()
+        .Pop(x) => s.pop_at(move x)
+        .OpenFile(_) | .Reveal(_) => {}
+        .CutOff(i) => { if s.idle() && !s.cuts() { s.start_cut(); if s.cuts() && s.file_much(i) != Much.All { s.take_lines(i, 0, 1_000_000_000) } } }
+        .Squash => {
+            if !s.idle() || s.cuts() || !s.can_write() { return }
+            let i = s.only_parent() ?? return
+            s.marking = false; s.spacing = false
+            s.timing = false
+            s.dropped = .Some(Move { from: s.log.changes[s.at].clone(), onto: s.log.changes[i].clone(), how: .Squash })
+            s.try_move()
+        }
+        .EvenOut => { s.grabbed = false; let to = Settings {}.side.to_f32(); update(mut s, .Split(to), mut cmds); s.keep_split() }
+        .Point(t) => s.point(move t, mut cmds)
+        .Unpoint(label) => s.unpoint(label, mut cmds)
+        .ShowTip(seq) => if seq == s.tip_seq && s.tip is .Some(_) { s.tip_on = true }
+        .CoolTip(seq) => if seq == s.tip_seq { s.tip_warm = false }
         .Describe => {
             if !s.can_write() || s.shows_solve() { return }
             s.beside = false
@@ -1627,18 +1727,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.dropped = .Some(Move { from: c.clone(), onto: c.clone(), how: .Absorb })
             s.try_move()
         }
-        .Cut => {
-            if s.cuts() || !s.can_cut() { return }
-            s.marking = false; s.spacing = false
-            s.timing = false
-            if s.cut_of != s.drawn {
-                s.picks = if s.diff() is .Some(d) { no_picks(d.files) } else { return }
-                s.cut_of = s.drawn.clone()
-                s.cut_say.set("")
-            }
-            s.cutting = true
-            s.refit()
-        }
+        .Cut => if s.diff() is .None && s.may_cut() { s.cut_due = s.drawn.clone() } else { s.start_cut() }
         .CutLine { file, line } => s.take_lines(file, line, line + 1)
         .CutDrag { row, y } => { s.cut_pull = .Some((row, y)); s.take_over(row, y) }
         .CutLet { row, done } => {
@@ -1807,7 +1896,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OwnRevset(c) => { let _ = s.own_revset.apply_change(c) }
         .SaveRevset => { let next = Settings { revset: s.own_revset.value.trim(), ..s.prefs.clone() }; s.adopt(move next); cmds.focus(ui.Id.none()) }
         .Sure(on) => s.sure = on
-        .ResetPrefs => { s.colors = .System; let next = Settings { keys: s.prefs.keys.clone(), ran: s.prefs.ran.clone() }; s.adopt(move next) }
+        .ResetPrefs => { s.colors = .System; let next = Settings { keys: s.prefs.keys.clone(), ran: s.prefs.ran.clone(), side: s.prefs.side }; s.adopt(move next) }
         .ResetKeys => { s.prefs.keys.clear(); s.save_prefs = true; s.sure = false }
         .FindKey(c) => { let _ = s.key_field.apply_change(c) }
         .Rebind { id, more } => { s.binding = .Some(Binding { id: move id, more }); cmds.focus(bind_id()) }

@@ -32,6 +32,11 @@ static void tell(void) {
     tell();
 }
 
+- (void)pick:(NSMenuItem *)item {
+    g_chosen = (int32_t)item.tag;
+    tell();
+}
+
 - (void)menuOpened:(NSNotification *)note { if (note.object == NSApplication.sharedApplication.mainMenu) g_open = true; }
 
 // What was chosen is known only after this, so the menus are filled again a little later.
@@ -217,6 +222,30 @@ uint32_t uk_look_light(void) {
 void uk_menus(const uint8_t *text, size_t n) {
     g_menus = [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding];
     fill_menus();
+}
+
+void uk_pop(const uint8_t *text, size_t n, uint32_t light) {
+    NSString *all = [[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding];
+    NSMenu *menu = [[UkMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    // The window can have other colors than the Mac.
+    menu.appearance = [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    for (NSString *line in [all componentsSeparatedByString:@"\n"]) {
+        NSArray<NSString *> *f = [line componentsSeparatedByString:@"\t"];
+        if ([f[0] isEqualToString:@"L"]) [menu addItem:new_line()];
+        if (![f[0] isEqualToString:@"I"] || f.count != 6) continue;
+        bool can = ![f[1] isEqualToString:@"-"];
+        NSMenuItem *item = new_item(f[5], can ? @selector(pick:) : nil, can ? f[1].intValue : -1);
+        show_key(item, f[2], f[3]);
+        item.state = f[4].intValue ? NSControlStateValueOn : NSControlStateValueOff;
+        item.enabled = can;
+        [menu addItem:item];
+    }
+    // It holds this thread until it closes, so what's being drawn is finished first.
+    NSEvent *click = NSApplication.sharedApplication.currentEvent;
+    bool there = click.type == NSEventTypeRightMouseDown && click.window;
+    NSPoint at = there ? [click.window convertPointToScreen:click.locationInWindow] : NSEvent.mouseLocation;
+    dispatch_async(dispatch_get_main_queue(), ^{ [menu popUpMenuPositioningItem:nil atLocation:at inView:nil]; });
 }
 
 uint32_t uk_menu_open(void) { return g_open; }

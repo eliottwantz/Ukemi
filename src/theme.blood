@@ -10,6 +10,8 @@ pub extern service Mac {
     fn look_light() -> u32 = "uk_look_light"
     /// The menus as `State.write_bar` writes them, and the item that was chosen since the last time, or -1.
     fn menus(text: [u8]) = "uk_menus"
+    /// Shows a menu where the pointer is, written the same way. What's chosen comes as from the menu bar.
+    fn pop(text: [u8], light: u32) = "uk_pop"
     /// 1 while one of them is open. They stay as they are until it closes, and then there's something to read.
     fn menu_open() -> u32 = "uk_menu_open"
     fn chosen() -> i32 = "uk_chosen"

@@ -90,11 +90,19 @@ priv fn escaped(name: str) -> str {
     out
 }
 
+/// The address of a file on this Mac.
+pub fn file_url(path: str) -> str { "file://${escaped(path)}" }
+
 /// The pages on GitHub of the repository, of a change that's there, and of a bookmark that's there. Nothing if there's none.
 pub fn State.repo_page(s: State) -> str { if s.log.hubs.is_empty() { "" } else { "https://github.com/${s.log.hubs[0].repo}" } }
 pub fn State.change_page(s: State, c: Change) -> str {
     for h in s.log.hubs { for r in c.sent.lines() { if r == h.remote { return "https://github.com/${h.repo}/commit/${c.id}" } } }
     ""
+}
+/// A file as it is in a change that's there.
+pub fn State.file_page(s: State, c: Change, f: File) -> str {
+    let page = s.change_page(c)
+    if page.is_empty() || f.fate is .Deleted { "" } else { "${page.replace("/commit/", "/blob/")}/${escaped(f.path)}" }
 }
 pub fn State.mark_page(s: State, m: Mark) -> str {
     for h in s.log.hubs {

@@ -194,6 +194,12 @@ pub fn hits_in(text: str, what: str) -> Vec<(u64, u64)> {
 /// Whether there's a diff to find something in.
 pub fn State.can_seek(s: State) -> bool { !s.root.is_empty() && s.diff() is .Some(_) && !s.shows_marks() && !s.shows_times() && !s.shows_solve() && s.draft() is .None }
 
+/// Whether what's shown can go side by side, or back to one column.
+pub fn State.can_beside(s: State) -> bool {
+    let some = if s.diff() is .Some(d) { d.files.len() > 0 } else { false }
+    some && s.can_seek() && !s.shows_spaces() && (s.dropped is .None || s.previews())
+}
+
 /// Looks again, for what's in the field and what's shown.
 pub fn State.seek_again(mut s: State) {
     let what = s.seek_field.value.clone()

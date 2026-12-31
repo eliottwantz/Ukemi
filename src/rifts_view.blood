@@ -47,7 +47,7 @@ pub fn rifts_top(s: State, c: Change, mut v: ui.View<Msg>) {
             clipped(mut v, "t", if s.rifts.is_empty() { "Versions of ${named(c)}" } else { "${s.rifts.len()} versions of ${named(c)}" }, std.num.max<f32>(s.diff_w() - 340.0, 90.0), 16.0, ui.FACE_SEMIBOLD, TEXT)
             v.space()
             say(mut v, "s", s.rifts_said(), 11.5, ui.FACE_REGULAR, FAINT)
-            push(mut v, "x", "Close", false, .Rifts(false))
+            tool(s, mut v, "x", Tool { icon: "xmark", label: "Close" }, .Rifts(false))
         }
         if s.rifts.len() < 2 {
             let why = if !s.rift_error.is_empty() { s.rift_error.clone() } else if s.rift_job.is_empty() { "There's only one version left" } else { "Reading the versions…" }

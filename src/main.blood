@@ -87,6 +87,8 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
             let there = if s.link_first(url) is .Some(l) { ukemi.Mac.open_oxblood(std.bytes.of_str(l), std.bytes.of_str(url)) == 1 } else { false }
             if !there { ui.desktop.open_url(url) ?? { s.note = "Couldn't open $url" } }
         }
+        .Reveal(path) => ui.desktop.reveal_file(path) ?? { s.note = "Couldn't show $path" }
+        .OpenFile(path) => ui.desktop.open_url(ukemi.file_url(path)) ?? { s.note = "Couldn't open $path" }
         .Finder => ui.desktop.reveal_file(s.root) ?? { s.note = "Couldn't show ${s.root}" }
         other => ukemi.update(mut s, move other, mut cmds)
     }
@@ -95,6 +97,7 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
     let out = std.mem.take(mut s.outbox)
     for j in move out { let _ = jobs.send(move j) }
     save_prefs(mut s, recent)
+    if s.pop is .Some(_) { let menu = s.write_pop(); if !menu.is_empty() && !recent.is_empty() { ukemi.Mac.pop(std.bytes.of_str(menu), if s.is_light() { 1 } else { 0 }) } }
     if !recent.is_empty() && !moves && ukemi.Mac.menu_open() == 0 {
         let bar = s.write_bar()
         if bar != s.bar_text { ukemi.Mac.menus(std.bytes.of_str(bar)); s.bar_text = move bar }
@@ -128,9 +131,10 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         7 => .Some(([.Beside], "versions-beside"))
         8 => .Some(([.Beside, .Ages(false), .WheelLog(2000.0), .WheelDiff(100000.0)], "ends"))
         9 => .Some(([.Filter], "filtered"))
-        10 => .Some(([.Spaces(true)], "spaces"))
+        // The first hint of all has the number 1.
+        10 => .Some(([.Spaces(true), .Point(ukemi.Tip { label: "Workspaces", key: "W", at: ui.Rect.new(1200.0, 806.0, 30.0, 27.0) }), .ShowTip(1)], "spaces"))
         // Only a repository whose working copy is divergent has anything there.
-        11 => .Some(([.Spaces(false), .GoHere, .Rifts(true)], "divergent"))
+        11 => .Some(([.Spaces(false), .GoHere, .Rifts(true), .FocusFilter], "divergent"))
         12 => .Some(([.Settle(.Combine)], "settle"))
         13 => .Some(([.No, .Leave], "first"))
         14 => .Some(([.LookForUpdate], "update-looks"))
@@ -165,7 +169,7 @@ pub fn main() -> u8 {
         let looks = if shots.is_empty() { ukemi.Mac.look_start() } else { -1 }
         if looks >= 0 { s.mac_light = ukemi.Mac.look_light() == 1 }
         if bright { s.colors = .Light }
-        if !recent.is_empty() { s.prefs = std.json.decode<ukemi.Settings>(std.sys.Fs.read_text(settings_path(recent)) ?? "{}") ?? ukemi.Settings {}; s.colors = ukemi.Colors.of(s.prefs.colors) }
+        if !recent.is_empty() { s.prefs = std.json.decode<ukemi.Settings>(std.sys.Fs.read_text(settings_path(recent)) ?? "{}") ?? ukemi.Settings {}; s.colors = ukemi.Colors.of(s.prefs.colors); s.recall_split() }
         if !recent.is_empty() { s.recent = std.json.decode<Vec<str>>(std.sys.Fs.read_text(recent) ?? "[]") ?? [] }
         s.stuck = if u.blocked() is .Some(b) { b.say() } else { "" }
         if !recent.is_empty() && s.stuck.is_empty() { s.greet() }
@@ -224,7 +228,8 @@ pub fn main() -> u8 {
                     caret = next
                     let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_ime_cursor(if next is .Some(c) { ui.ImeCursor.at(ui.Rect.new(c.0, c.1, 2.0, 16.0), 0, 0) } else { ui.ImeCursor.inactive() }) }
                 }
-                if shots.is_empty() { continue }
+                let pointer: ui.PointerCursor = if s.grabbed || s.on_edge { .ResizeEW } else { .Default }
+                if shots.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(pointer) }; continue }
                 still = if s.is_busy() { 0 } else { still + 1 }
                 // By then everything the last message caused is drawn.
                 if still < 4 { continue }

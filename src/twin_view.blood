@@ -104,6 +104,7 @@ priv fn twin_files(s: State, d: Diff, mut v: ui.View<Msg>) {
                 let st = v.style(ui.Style { bg: .Some(rgb(v, if i == here { PICKED } else { SIDE })), hover_bg: .Some(rgb(v, if i == here { PICKED } else { HOVER })) })
                 v.row_ix(i, ui.Box { h: .Fixed(TWIN_ROW_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: st }) { mut v =>
                     v.on_click(.TwinFile(i))
+                    v.on_right_click(.Pop(.File(i)))
                     let (mark, color) = fate_mark(f.fate)
                     if s.cuts() { pick_mark(mut v, s.file_much(i)) }
                     say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
@@ -152,8 +153,7 @@ pub fn twin_side(s: State, mut v: ui.View<Msg>) {
             if s.shows_ages() { chip(mut v, "ages", s.compared_said(), ACCENT) }
             v.space()
             say(mut v, "k", if s.shows_ages() { "[ ] versions  ·  ↑↓ edits  ·  ←→ files" } else { "↑↓ edits  ·  ←→ files  ·  V one column" }, 11.5, ui.FACE_REGULAR, FAINT)
-            if s.can_cut() && !s.cuts() { push(mut v, "cut", "Split…", false, .Cut) }
-            push(mut v, "flat", "One column", false, .Beside)
+            if s.can_cut() && !s.cuts() { tool(s, mut v, "cut", Tool { icon: "scissors", label: "Split…", id: "split" }, .Cut) }
         }
         let .Some(d) = s.diff() else { twin_note("Loading the diff…", mut v); return }
         let f = d.files[s.twin_file()]
@@ -170,6 +170,7 @@ pub fn twin_side(s: State, mut v: ui.View<Msg>) {
                     twin_pane(s, t, 1, cw, mut v)
                     chart(t.panes, s.twin_h(), [if edit_hue(b) is .Some(h) { .Some(h.edge) } else { .None } for b in t.panes.blocks], mut v)
                 }
+                v.on_right_click(.Pop(.File(s.twin_file())))
                 v.on_input_masked(TEXT_INPUT) { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelTwin(dy)) } else if select_input(s, .Twin, ev, cw) is .Some(m) { .Send(m) } else { .Pass } }
             }
         }

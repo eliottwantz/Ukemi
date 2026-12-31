@@ -11,19 +11,21 @@ pub fn base_name(path: str) -> str {
 }
 
 priv fn top_bar(s: State, mut v: ui.View<Msg>) {
-    v.row("top", ui.Box { h: .Fixed(TOP_H), align: .Center, gap: 8.0, pad: ui.Insets { left: LIGHTS_W, right: 12.0 } }) { mut v =>
+    v.row("top", ui.Box { h: .Fixed(TOP_H), align: .Center, gap: 4.0, pad: ui.Insets { left: LIGHTS_W, right: 12.0 } }) { mut v =>
         if s.root.is_empty() { return }
         say(mut v, "name", base_name(s.root), 14.0, ui.FACE_SEMIBOLD, TEXT)
-        clipped(mut v, "path", s.root, std.num.max<f32>(s.w - 860.0, 60.0), 12.0, ui.FACE_REGULAR, FAINT)
+        v.spacer("g", .Fixed(4.0), .Fixed(1.0))
+        clipped(mut v, "path", s.root, std.num.max<f32>(s.w - 760.0, 60.0), 12.0, ui.FACE_REGULAR, FAINT)
         if s.log.spaces.len() > 1 || s.real.spaces.len() > 1 { if s.space() is .Some(w) { chip(mut v, "space", "${w.name}@", GREEN) } }
         v.space()
         if s.doing == Doing.Listing || !s.diffing.is_empty() { say(mut v, "busy", "Working…", 12.0, ui.FACE_REGULAR, FAINT) }
         if s.prefs_open { return }
-        if s.can_seek() { seek_bar(s, mut v) }
-        push(mut v, "refresh", "Refresh", false, .Refresh)
-        push(mut v, "commands", with_key(s, "Commands", "palette"), false, .Palette(true))
-        push(mut v, "prefs", "Settings", false, .Prefs(true))
-        push(mut v, "all", "Repositories", false, .Leave)
+        if s.can_seek() { seek_bar(s, mut v); v.spacer("g2", .Fixed(4.0), .Fixed(1.0)) }
+        if s.can_beside() { let on = s.shows_twin(); tool(s, mut v, "beside", Tool { icon: "rectangle.split.2x1", label: if on { "One column" } else { "Side by side" }, id: "beside", on }, .Beside) }
+        tool(s, mut v, "refresh", Tool { icon: "arrow.clockwise", label: "Refresh", id: "refresh" }, .Refresh)
+        tool(s, mut v, "commands", Tool { icon: "command", label: "Commands", id: "palette" }, .Palette(true))
+        tool(s, mut v, "prefs", Tool { icon: "gearshape", label: "Settings", id: "settings" }, .Prefs(true))
+        tool(s, mut v, "all", Tool { icon: "folder", label: "Repositories", id: "leave" }, .Leave)
     }
 }
 
@@ -81,14 +83,18 @@ priv fn first_page(s: State, mut v: ui.View<Msg>) {
 /// column of its own: with an overlay above both sides, clicks sent through accessibility missed what was below.
 priv fn edge(s: State, mut v: ui.View<Msg>) {
     v.row("edge", ui.Box { w: .Fixed(EDGE_W), h: .Fill, justify: .Center }) { mut v =>
-        v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, if s.grabbed { ACCENT } else { LINE })) }) })
-        v.on_input { move ev =>
-            match ev.kind {
-                .Down { button: .Left, .. } => .Send(.Grab)
-                .Move if s.grabbed => .Send(.Split(ev.rect.x + ev.x - EDGE_W / 2.0))
-                .Up { .. } | .Cancel => .Send(.Drop)
-                _ => .Pass
-            }
+        let lit = s.grabbed || s.on_edge
+        v.rect("l", ui.Box { w: .Fixed(if lit { 3.0 } else { 1.0 }), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, if lit { ACCENT } else { LINE })) }) })
+    }
+    // Inside the row this would be about the line alone.
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button: .Left, clicks } => .Send(if clicks == 2 { .EvenOut } else { .Grab })
+            .Move if s.grabbed => .Send(.Split(ev.rect.x + ev.x - EDGE_W / 2.0))
+            .Move if !s.on_edge => .Send(.OnEdge(true))
+            .Up { .. } | .Cancel => .Send(.Drop)
+            .Leave => .Send(.OnEdge(false))
+            _ => .Pass
         }
     }
 }
@@ -99,6 +105,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("page", ui.Box { h: .Fill }) { mut v =>
             hear_keys(s, mut v)
             top_bar(s, mut v)
+            tip(s, mut v)
             if s.prefs_open { prefs_side(s, mut v); toast(s, mut v); return }
             if s.root.is_empty() { first_page(s, mut v); toast(s, mut v); return }
             if !s.typing { fixed_keys(s, mut v) }

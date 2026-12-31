@@ -31,6 +31,8 @@ namespace ukemi
     pub updates: bool = true
     /// Links to GitHub open in Oxblood when it's installed.
     pub oxblood: bool = true
+    /// How wide the graph is.
+    pub side: u64 = 540
     /// The version that ran last.
     pub ran: str = ""
 }

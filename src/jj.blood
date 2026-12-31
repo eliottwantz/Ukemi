@@ -176,6 +176,8 @@ pub enum What {
     Diff { id: str, op: str }
     /// One file of a commit's diff, with all of its lines. `was` is where it was before, if it was renamed.
     Whole { id: str, path: str, was: str, op: str }
+    /// The names of the revset aliases.
+    Words
     /// Everything a commit's change has been.
     Ages { id: str }
     /// Changes the repository. If `on` isn't empty, only when that's still its last operation.
@@ -213,6 +215,7 @@ pub enum Found {
     BadDiff { id: str, why: str }
     /// `.None` if it couldn't be read, or is too large.
     Whole { id: str, path: str, file: Option<File> }
+    Words(Vec<str>)
     Ages { id: str, ages: Vec<Age> }
     BadAges { id: str, why: str }
     Rifts { key: str, rifts: Vec<Rift>, why: str }
@@ -619,6 +622,8 @@ pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std
             if run_jj(jj, job.at, args) is .Ok(o) { if !o.cut { for f in read_diff(o.out) { if f.path == path { file = .Some(f.clone()) } } } }
             .Whole { id: id.clone(), path: path.clone(), file: move file }
         }
+        // Without them there's less to offer, which is no trouble.
+        .Words => .Words(match run_jj(jj, job.at, ["config", "list", "revset-aliases", "--include-defaults", "--template=name ++ \"\\n\"", "--ignore-working-copy"]) { .Ok(o) => read_words(o.out), .Err(_) => [] })
         .Ages { id } => run_ages(jj, job.at, id)
         .Fetch => fetch(jj, job.at)
         .FetchQuietly => fetch(jj.unasked(), job.at)

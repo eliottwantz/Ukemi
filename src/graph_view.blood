@@ -47,6 +47,13 @@ pub fn mine_first(marks: Vec<str>) -> Vec<str> {
     out
 }
 
+/// The bookmark that `jj log` writes like this, and its remote if it's on one.
+pub fn mark_of(text: str) -> (str, str) {
+    let t = text.replace("*", "").replace("??", "")
+    let at = t.rfind("@") ?? return (bare_name(t), "")
+    (bare_name(t[0..at].clone()), bare_name(t[at + 1..].clone()))
+}
+
 /// `held` is the row that's dragged when it isn't in sight. It takes no room, but without it the drag would end.
 priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
     let high = s.row_h()
@@ -59,6 +66,7 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if on || over || pulled { .None } else { .Some(rgb(v, HOVER)) }, clip_children: true })
     v.row_ix(i, ui.Box { h: .Fixed(if held { 0.0 } else { high }), style: st }) { mut v =>
         v.on_click(.Pick(i))
+        v.on_right_click(.Pop(.Change(i)))
         v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .Drag { row: i, x: ev.x, y: ev.y }, .End => .LetGo { row: i, done: true }, .Cancel => .LetGo { row: i, done: false } }) }
         let wide = lane_x(std.num.min(k.width, LANES + 1) - 1) + 14.0
         let light = in_light(v)
@@ -83,6 +91,7 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
                     let w = v.measure_text(names[n].0, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + 18.0
                     if left - w < room / 2.0 { let more = "+${names.len() - n}"; chip(mut v, "more", more, FAINT); left -= 34.0; break }
                     chip(mut v, "n$n", names[n].0, names[n].1)
+                    if n >= mine && n < marks { let (name, remote) = mark_of(names[n].0); v.on_right_click(.Pop(.Mark { name, remote })) }
                     if n >= mine && n < marks && !names[n].0.contains("@") {
                         let name = bare_name(names[n].0.replace("*", "").replace("??", ""))
                         v.on_drag { ev => .Some(match ev.kind { .Start | .Move => .DragMark { row: i, name: name.clone(), x: ev.x, y: ev.y }, .End => .LetGo { row: i, done: true }, .Cancel => .LetGo { row: i, done: false } }) }
@@ -123,9 +132,16 @@ priv fn filter_bar(s: State, mut v: ui.View<Msg>) {
         // The label stands in the empty field, so it says what's listed without one.
         let hint = if s.asked.is_empty() { s.lists_said() } else { "Revset" }
         v.text_field("revset", hint, s.field, ui.FieldSpec { h: .Fixed(30.0), style: st }) { move c => .Type(move c) }
-        v.on_key(.Enter, ui.Mods {}, .Filter)
-        v.on_key(.Escape, ui.Mods {}, .Unfilter)
+        // Return takes one only if you went to it, since what you typed may be all you want.
+        v.on_key(.Enter, ui.Mods {}, if s.hint_at is .Some(i) { .TakeHint(i) } else { .Filter })
+        v.on_key(.Escape, ui.Mods {}, if s.hints.is_empty() { .Unfilter } else { .EndHints })
+        if s.hints.len() > 0 {
+            v.on_key(.Tab, ui.Mods {}, .TakeHint(s.hint_at ?? 0))
+            v.on_key(.Down, ui.Mods {}, .StepHint(true))
+            v.on_key(.Up, ui.Mods {}, .StepHint(false))
+        }
     }
+    hint_list(s, mut v)
 }
 
 pub fn log_side(s: State, mut v: ui.View<Msg>) {

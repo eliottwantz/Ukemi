@@ -11,7 +11,8 @@ struct BarItem { label: str, chord: str = "", on: bool = false, msg: Option<Msg>
 
 /// The menus are written down as lines for the other side, with tabs between: `M` and a title starts a menu, `S` one
 /// inside of it that `E` ends, `L` is a line, and `I` an item with its number, key, modifiers and check mark.
-struct Bar { text: str = "", does: Vec<Msg> = [], rests: bool = false }
+/// `first` is the number of the first item.
+struct Bar { text: str = "", does: Vec<Msg> = [], rests: bool = false, first: u64 = 0 }
 
 priv fn one_line(t: str) -> str { t.replace("\t", " ").replace("\n", " ") }
 priv fn Bar.title(mut b: Bar, kind: str, name: str) { b.text.push("$kind\t${one_line(name)}\n") }
@@ -27,14 +28,19 @@ priv fn native_key(chord: str) -> str {
     "$code\t$bits"
 }
 
-priv fn Bar.item(mut b: Bar, move i: BarItem) {
+/// A line, unless there would be two.
+fn Bar.rule(mut b: Bar) { if !b.text.is_empty() && !b.text.ends_with("L\n") { b.text.push("L\n") } }
+/// The first key of a command.
+fn State.chord_for(s: State, id: str) -> str { if deed_of(id) is .Some(d) { let ks = s.keys_of(d); if ks.is_empty() { "" } else { ks[0].clone() } } else { "" } }
+
+fn Bar.item(mut b: Bar, move i: BarItem) {
     let n: str = "-"
-    if !b.rests { if i.msg is .Some(m) { n = "${b.does.len()}"; b.does.push(m.clone()) } }
+    if !b.rests { if i.msg is .Some(m) { n = "${b.first + b.does.len()}"; b.does.push(m.clone()) } }
     b.text.push("I\t$n\t${native_key(i.chord)}\t${if i.on { "1" } else { "0" }}\t${one_line(i.label)}\n")
 }
 
 /// Commands by their id, each with what it's called here, or nothing for its own name. An empty id is a line.
-priv fn Bar.deeds(mut b: Bar, s: State, ids: Vec<(str, str)>) {
+fn Bar.deeds(mut b: Bar, s: State, ids: Vec<(str, str)>) {
     for x in ids {
         if x.0.is_empty() { b.text.push("L\n"); continue }
         let .Some(d) = deed_of(x.0) else { continue }
@@ -60,7 +66,7 @@ priv fn about_what(name: str, what: str) -> str {
 pub fn State.write_bar(mut s: State) -> str {
     // The palette goes away when you choose something here. The other two wait for an answer.
     let b = Bar { rests: s.binding is .Some(_) || s.push_open }
-    for x in [("K", "settings"), ("U", "update")] { b.text.push("${x.0}\t${native_key(if deed_of(x.1) is .Some(d) { let ks = s.keys_of(d); if ks.is_empty() { "" } else { ks[0].clone() } } else { "" })}\n") }
+    for x in [("K", "settings"), ("U", "update")] { b.text.push("${x.0}\t${native_key(s.chord_for(x.1))}\n") }
     let open = !s.root.is_empty()
 
     b.title("M", "File")
@@ -84,7 +90,7 @@ pub fn State.write_bar(mut s: State) -> str {
     b.deeds(s, [("bigger", ""), ("smaller", ""), ("plain", "")])
 
     b.title("M", "Change")
-    b.deeds(s, [("new", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("hub-change", ""), ("", ""), ("abandon", "")])
+    b.deeds(s, [("new", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("squash", "Squash into its parent…"), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("hub-change", ""), ("", ""), ("abandon", "")])
 
     b.title("M", "Repository")
     b.deeds(s, [("fetch", ""), ("push", "Push…"), ("hub-repo", ""), ("", "")])
@@ -107,6 +113,7 @@ pub fn State.write_bar(mut s: State) -> str {
 /// You chose an item of the menu bar. What it does is sent rather than done here, because it may need the clipboard.
 pub fn State.run_bar(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
     if s.binding is .Some(_) || s.push_open { return }
+    if s.pop_msg(i) is .Some(m) { cmds.send(m.clone()); return }
     if s.pal_open { s.show_palette(false); cmds.focus(ui.Id.none()) }
     if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i == BAR_UPDATES { cmds.send(.LookForUpdate) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }
 }

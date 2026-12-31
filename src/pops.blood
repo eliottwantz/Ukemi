@@ -1,0 +1,142 @@
+/// The menus of a right click: what you can do with what's under the pointer, with the keys that do the same.
+/// `mac/ukemi_mac.m` shows them.
+namespace ukemi
+
+/// What was clicked. A change and a file are rows of the graph and of the diff that's shown.
+pub enum Spot {
+    Change(u64)
+    File(u64)
+    Mark { name: str, remote: str }
+    Space(str)
+}
+
+/// The numbers of their items start here, above those of the menu bar.
+const POP_FIRST: u64 = 20_000
+
+/// A right click: picks what it's on, as a click would.
+pub fn State.pop_at(mut s: State, move x: Spot) {
+    if s.binding is .Some(_) || s.push_open || s.pal_open { return }
+    if x is .Change(i) { if i >= s.log.changes.len() { return }; if i != s.at { s.pick(i) } }
+    s.pop = .Some(move x)
+}
+
+/// Writes the menu down as `write_bar` does, and keeps what each item does. Nothing if there's none to show.
+pub fn State.write_pop(mut s: State) -> str {
+    let .Some(x) = std.mem.take(mut s.pop) else { return "" }
+    let b = Bar { first: POP_FIRST }
+    match x {
+        .Change(_) => s.change_pop(mut b)
+        .File(i) => s.file_pop(i, mut b)
+        .Mark { name, remote } => s.mark_pop(name, remote, mut b)
+        .Space(name) => s.space_pop(name, mut b)
+    }
+    let Bar { text, does, .. } = move b
+    s.pop_does = move does
+    if s.pop_does.is_empty() { "" } else { text }
+}
+
+/// What an item of it does, if the number is one of theirs.
+pub fn State.pop_msg(s: State, i: u64) -> Option<Msg> { if i >= POP_FIRST && i - POP_FIRST < s.pop_does.len() { .Some(s.pop_does[i - POP_FIRST].clone()) } else { .None } }
+
+priv fn State.change_pop(s: State, mut b: Bar) {
+    let .Some(c) = s.picked() else { return }
+    let still = s.idle() && s.dropped is .None
+    b.deeds(s, [("new", "New change on top"), ("edit", "Edit: make it the working copy"), ("describe", "Describe…"), ("", "")])
+    if c.torn { b.deeds(s, [("resolve", "Resolve conflicts…")]) }
+    if c.split { b.deeds(s, [("settle", "Settle the versions…")]) }
+    // Its diff may still be on its way, and then this waits for it.
+    let cut = still && s.may_cut()
+    b.item(BarItem { label: "Split…", chord: s.chord_for("split"), msg: if cut { .Some(.Cut) } else { .None } })
+    b.deeds(s, [("absorb", "Absorb into earlier changes…"), ("squash", "Squash into its parent…"), ("", ""), ("bookmarks", "Bookmarks…"), ("versions", "Versions"), ("beside", "Side by side"), ("", ""), ("copy-change", "Copy change ID"), ("copy-commit", "Copy commit ID")])
+    b.item(BarItem { label: "Copy description", msg: if c.text.trim().is_empty() { .None } else { .Some(.CopyThis(c.text.trim())) } })
+    if !s.change_page(c).is_empty() { b.deeds(s, [("hub-change", "Open on GitHub")]) }
+    b.deeds(s, [("", ""), ("abandon", "Abandon")])
+}
+
+priv fn State.file_pop(s: State, i: u64, mut b: Bar) {
+    let .Some(c) = s.picked() else { return }
+    let .Some(d) = s.diff() else { return }
+    if i >= d.files.len() { return }
+    let f = d.files[i]
+    if s.sel is .Some(_) { b.deeds(s, [("copy", "Copy"), ("", "")]) }
+    let twin = s.shows_twin()
+    b.item(BarItem { label: if twin { "Show in one column" } else { "Show side by side" }, chord: s.chord_for("beside"), msg: if twin { .Some(.Beside) } else if s.can_beside() { .Some(.TwinFile(i)) } else { .None } })
+    b.deeds(s, [("find", "Find in the diff…"), ("", "")])
+    if s.cuts() { b.item(BarItem { label: "Pick the whole file", on: s.file_much(i) == Much.All, msg: .Some(.CutFile(i)) }) } else { b.item(BarItem { label: "Split this file off…", chord: s.chord_for("split"), msg: if s.idle() && s.can_cut() { .Some(.CutOff(i)) } else { .None } }) }
+    b.rule()
+    b.item(BarItem { label: "Copy path", msg: .Some(.CopyThis(f.path.clone())) })
+    b.item(BarItem { label: "Copy full path", msg: .Some(.CopyThis("${s.root}/${f.path}")) })
+    // Only the working copy's files are the ones in the folder.
+    if c.here && s.dropped is .None && !(f.fate is .Deleted) {
+        b.rule()
+        b.item(BarItem { label: "Open", msg: .Some(.OpenFile("${s.root}/${f.path}")) })
+        b.item(BarItem { label: "Show in Finder", msg: .Some(.Reveal("${s.root}/${f.path}")) })
+    }
+    let page = s.file_page(c, f)
+    if !page.is_empty() { b.rule(); b.item(BarItem { label: "Open on GitHub", msg: .Some(.Browse(page)) }) }
+}
+
+priv fn mark_does(m: Mark, label: str, op: MarkOp, can: bool) -> BarItem { BarItem { label: label.clone(), msg: if can { .Some(.Mark { op, name: m.name.clone(), remote: m.remote.clone() }) } else { .None } } }
+priv fn space_does(w: Space, label: str, op: SpaceOp, can: bool) -> BarItem { BarItem { label: label.clone(), msg: if can { .Some(.Space { op, name: w.name.clone() }) } else { .None } } }
+
+priv fn State.mark_pop(s: State, name: str, remote: str, mut b: Bar) {
+    let found: Option<Mark> = .None
+    for m in s.log.marks { if m.name == name && m.remote == remote { found = .Some(m.clone()) } }
+    let .Some(m) = found else { return }
+    let still = s.idle() && s.dropped is .None
+    let here = m.place is .Here
+    let on = if s.picked() is .Some(c) { m.at.contains(c.id) } else { false }
+    b.item(mark_does(m, "Go to its change", .Show, !m.at.is_empty() && s.dropped is .None))
+    if here { b.item(mark_does(m, "Move to the selected change", .Move, still && s.can_mark() && (!on || m.torn))) }
+    b.rule()
+    let to = s.log.lacking(m)
+    if m.place is .Gone { b.item(mark_does(m, "Push deletion…", .Push, still)) }
+    if here && (to.is_empty() || m.sent()) { b.item(mark_does(m, "Push…", .Push, still && m.unsent())) }
+    if here { for r in to { b.item(BarItem { label: "Push to $r…", msg: if still { .Some(.Mark { op: .PushTo, name: name.clone(), remote: r.clone() }) } else { .None } }) } }
+    if m.place is .Far { b.item(mark_does(m, "Track", .Track, still)) }
+    if m.sent() { b.item(mark_does(m, "Untrack", .Untrack, still)) }
+    b.rule()
+    b.item(BarItem { label: "Copy name", msg: .Some(.CopyThis(if here { m.name.clone() } else { m.key() })) })
+    let page = s.mark_page(m)
+    if !page.is_empty() { b.item(BarItem { label: "Open on GitHub", msg: .Some(.Browse(page)) }) }
+    b.deeds(s, [("bookmarks", if s.shows_marks() { "Close the bookmarks" } else { "All bookmarks" })])
+    if here {
+        b.rule()
+        // Its field is in the list of bookmarks.
+        if s.shows_marks() { b.item(mark_does(m, "Rename…", .Rename, still)) }
+        b.item(mark_does(m, "Delete", .Delete, still))
+    }
+}
+
+priv fn State.space_pop(s: State, name: str, mut b: Bar) {
+    let found: Option<Space> = .None
+    for w in s.log.spaces { if w.name == name { found = .Some(w.clone()) } }
+    let .Some(w) = found else { return }
+    let still = s.idle() && s.dropped is .None
+    let mine = w.root == s.root
+    b.item(space_does(w, "Open", .Open, !mine && !w.gone))
+    b.item(space_does(w, "Go to its change", .Show, true))
+    b.rule()
+    b.item(BarItem { label: "Copy its folder's path", msg: if w.root.is_empty() { .None } else { .Some(.CopyThis(w.root.clone())) } })
+    b.item(BarItem { label: "Show in Finder", msg: if w.gone { .None } else { .Some(.Reveal(w.root.clone())) } })
+    b.rule()
+    b.item(space_does(w, "Rename…", .Rename, still && !w.gone))
+    b.item(space_does(w, "Forget", .Forget, still && !mine && !w.main))
+    b.item(space_does(w, "Remove…", .Remove, still && !mine && !w.main && !w.gone))
+}
+
+/// The same as `can_cut`, but the diff doesn't have to be here yet.
+pub fn State.may_cut(s: State) -> bool {
+    if s.cuts() { return false }
+    if s.diff() is .Some(_) { return s.can_cut() }
+    let ok = if s.picked() is .Some(c) { !c.torn && !c.empty } else { false }
+    ok && s.can_write() && !s.shows_ages() && !s.shows_rifts() && s.draft() is .None && s.diff_error.is_empty()
+}
+
+/// The change that this one can be squashed into: its only parent.
+pub fn State.only_parent(s: State) -> Option<u64> {
+    let .Some(c) = s.picked() else { return .None }
+    if c.parents.len() != 1 { return .None }
+    for i in s.at..s.log.changes.len() { if s.log.changes[i].id == c.parents[0] { return if s.log.changes[i].fixed { .None } else { .Some(i) } } }
+    .None
+}

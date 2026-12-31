@@ -87,7 +87,7 @@ pub fn times_side(s: State, mut v: ui.View<Msg>) {
             v.row("h", ui.Box { h: .Fixed(36.0), align: .Center }) { mut v =>
                 say(mut v, "t", "Timeline", 16.0, ui.FACE_SEMIBOLD, TEXT)
                 v.space()
-                push(mut v, "x", "Close", false, .Times(false))
+                tool(s, mut v, "x", Tool { icon: "xmark", label: "Close" }, .Times(false))
             }
             let more = if ops.len() >= OPS { "The last $OPS operations. " } else { "" }
             v.row("s", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => clipped(mut v, "t", "${more}Pick one to see the repository as it was then. Nothing changes until you restore it.", s.diff_w() - 36.0, 12.0, ui.FACE_REGULAR, MUTED) }

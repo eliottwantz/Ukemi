@@ -121,6 +121,7 @@ priv fn code_row(s: State, d: Diff, at: (u64, u64), r: u64, l: Line, from: u64, 
         _ => (BG, BG, "", FAINT)
     }
     v.row_ix(r, ui.Box { h: .Fixed(cw.h), style: v.style(ui.Style { bg: .Some(rgb(v, bg)), hover_bg: if pick is .Some(_) { .Some(rgb(v, PICKED)) } else { .None }, clip_children: true }) }) { mut v =>
+        v.on_right_click(.Pop(.File(at.0)))
         let pm: str = if pick is .Some(p) { if first { much_mark(p.2).0 } else { "" } } else { "" }
         if pick is .Some(p) {
             let (file, line, _) = p
@@ -162,6 +163,7 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
             let (mark, color) = fate_mark(f.fate)
             v.row_ix(r, ui.Box { h: .Fixed(FILE_H), gap: 10.0, align: .Center, pad: ui.Insets { left: if cuts { 0.0 } else { 18.0 }, right: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, BG)), hover_bg: .Some(rgb(v, HOVER)) }) }) { mut v =>
                 v.on_click(.Jump(i))
+                v.on_right_click(.Pop(.File(i)))
                 // The circle picks the file, and the rest of the row goes to it.
                 if cuts { v.row("cut", ui.Box { w: .Fixed(30.0), h: .Fill, align: .Center, pad: ui.Insets { left: 18.0 } }) { mut v => v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) } }
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
@@ -175,12 +177,11 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
             let (mark, color) = fate_mark(f.fate)
             v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
                 if s.cuts() { v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) }
+                v.on_right_click(.Pop(.File(i)))
                 say(mut v, "m", mark, 11.0, ui.FACE_MONO, color)
-                clipped(mut v, "p", file_name(f), w - 400.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
+                clipped(mut v, "p", file_name(f), w - 290.0, 12.5, ui.FACE_SEMIBOLD, TEXT)
                 counts(mut v, f.adds, f.dels)
                 if !f.sort.is_empty() { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }
-                v.space()
-                if (s.dropped is .None || s.previews()) && s.draft() is .None { tiny(mut v, "twin", "Side by side", false, .TwinFile(i)) }
             }
         }
         .Note(i) => v.row_ix(r, ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", if d.files[i].note.is_empty() { "No lines changed" } else { d.files[i].note }, 12.0, ui.FACE_REGULAR, FAINT) }
@@ -197,27 +198,26 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
 
 /// What you can do with the change.
 priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
-    v.row("acts", ui.Box { h: .Fixed(ACTS_H), align: .Center, gap: 6.0 }) { mut v =>
+    v.row("acts", ui.Box { h: .Fixed(ACTS_H), align: .Center, gap: 4.0 }) { mut v =>
         if s.draft() is .Some(_) {
             push(mut v, "save", "Save the description", true, .SaveText)
             push(mut v, "drop", "Cancel", false, .DropText)
             say(mut v, "keys", "⌘↩ saves", 11.5, ui.FACE_REGULAR, FAINT)
             return
         }
-        if s.can_write() { push(mut v, "describe", "Describe", false, .Describe) }
+        if s.can_write() { tool(s, mut v, "describe", Tool { icon: "pencil", label: "Describe", id: "describe" }, .Describe) }
         if c.split { push(mut v, "rifts", "Settle…", true, .Rifts(true)) }
-        push(mut v, "new", "New on top", false, .New)
+        tool(s, mut v, "new", Tool { icon: "plus", label: "New change on top", id: "new" }, .New)
         if s.can_write() {
             if c.torn { push(mut v, "solve", "Resolve…", true, .Solve) }
-            if s.can_cut() && !s.cuts() { push(mut v, "cut", "Split…", false, .Cut) }
-            if s.can_absorb() && !s.cuts() { push(mut v, "absorb", "Absorb…", false, .Absorb) }
-            if !c.here { push(mut v, "edit", "Edit", false, .EditHere) }
-            push(mut v, "abandon", "Abandon", false, .Abandon)
+            if s.can_cut() && !s.cuts() { tool(s, mut v, "cut", Tool { icon: "scissors", label: "Split…", id: "split" }, .Cut) }
+            if s.can_absorb() && !s.cuts() { tool(s, mut v, "absorb", Tool { icon: "arrow.triangle.merge", label: "Absorb into earlier changes…", id: "absorb" }, .Absorb) }
+            if !c.here { tool(s, mut v, "edit", Tool { icon: "smallcircle.filled.circle", label: "Edit: make it the working copy", id: "edit" }, .EditHere) }
+            tool(s, mut v, "abandon", Tool { icon: "trash", label: "Abandon", id: "abandon" }, .Abandon)
         }
-        if !c.root { push(mut v, "ages", "Versions", false, .Ages(true)) }
-        // With everything else there, a narrow window has no room for it. The menu bar and the palette have it too.
+        if !c.root { tool(s, mut v, "ages", Tool { icon: "square.stack.3d.up", label: "Versions", id: "versions" }, .Ages(true)) }
         let page = s.change_page(c)
-        if !page.is_empty() && (s.diff_w() > 700.0 || !s.can_write()) { push(mut v, "hub", "Open on GitHub", false, .Browse(page)) }
+        if !page.is_empty() { tool(s, mut v, "hub", Tool { icon: "arrow.up.right.square", label: "Open on GitHub", id: "hub-change" }, .Browse(page)) }
     }
 }
 

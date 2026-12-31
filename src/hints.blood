@@ -1,0 +1,293 @@
+/// What could come next in the revset field: functions, your own aliases, bookmarks, tags, workspaces and people.
+namespace ukemi
+
+pub struct Hint {
+    pub name: str
+    pub say: str = ""
+    /// What goes in the place of what's typed, and how many bytes before its end the caret goes.
+    pub put: str
+    pub back: u64 = 0
+}
+
+/// What a function takes: nothing, other changes, or text in quotes.
+@derive(Copy, Eq) enum Takes { Nothing, Revs, Text }
+
+struct Fun { name: str, takes: Takes, say: str }
+priv fn fun(name: str, takes: Takes, say: str) -> Fun { Fun { name: name.clone(), takes, say: say.clone() } }
+
+/// Those of `jj help -k revsets`, the ones you'd use most first.
+priv fn funs() -> Vec<Fun> {
+    [
+        fun("mine", .Nothing, "Changes you wrote")
+        fun("trunk", .Nothing, "The main branch")
+        fun("bookmarks", .Text, "Bookmarks here")
+        fun("mutable", .Nothing, "What can still be rewritten")
+        fun("immutable", .Nothing, "What can't be rewritten")
+        fun("author", .Text, "By name or email")
+        fun("description", .Text, "By words in the description")
+        fun("files", .Text, "Changes to these files")
+        fun("conflicts", .Nothing, "Changes in conflict")
+        fun("divergent", .Nothing, "Changes with several versions")
+        fun("empty", .Nothing, "Changes to no files")
+        fun("merges", .Nothing, "Changes with several parents")
+        fun("remote_bookmarks", .Text, "Bookmarks on remotes")
+        fun("tags", .Text, "Tags")
+        fun("heads", .Revs, "Those with nothing on top")
+        fun("roots", .Revs, "Those with nothing below")
+        fun("latest", .Revs, "The newest ones")
+        fun("ancestors", .Revs, "With everything below")
+        fun("descendants", .Revs, "With everything on top")
+        fun("parents", .Revs, "What they're on")
+        fun("children", .Revs, "What's on them")
+        fun("subject", .Text, "By words in the first line")
+        fun("diff_lines", .Text, "By text in what changed")
+        fun("diff_lines_added", .Text, "By text in what came")
+        fun("diff_lines_removed", .Text, "By text in what went")
+        fun("author_name", .Text, "By name")
+        fun("author_email", .Text, "By email")
+        fun("author_date", .Text, "Such as after:\"2 weeks ago\"")
+        fun("committer", .Text, "By who committed it")
+        fun("committer_name", .Text, "By the committer's name")
+        fun("committer_email", .Text, "By the committer's email")
+        fun("committer_date", .Text, "Such as after:\"2 weeks ago\"")
+        fun("signed", .Nothing, "Signed changes")
+        fun("all", .Nothing, "Everything")
+        fun("none", .Nothing, "Nothing")
+        fun("root", .Nothing, "The very first one")
+        fun("visible_heads", .Nothing, "The tips of everything")
+        fun("working_copies", .Nothing, "Of every workspace")
+        fun("tracked_remote_bookmarks", .Text, "Bookmarks you track")
+        fun("untracked_remote_bookmarks", .Text, "Bookmarks you don't track")
+        fun("remote_tags", .Text, "Tags on remotes")
+        fun("tracked_remote_tags", .Text, "Tags you track")
+        fun("untracked_remote_tags", .Text, "Tags you don't track")
+        fun("forks", .Nothing, "Changes with several on top")
+        fun("connected", .Revs, "With all in between")
+        fun("reachable", .Revs, "All that's connected, within others")
+        fun("fork_point", .Revs, "Where they went apart")
+        fun("merge_point", .Revs, "Where they come together")
+        fun("first_parent", .Revs, "The first parent of each")
+        fun("first_ancestors", .Revs, "Below, by first parents only")
+        fun("bisect", .Revs, "The middle of them")
+        fun("exactly", .Revs, "An error if there are more or less")
+        fun("present", .Revs, "Nothing if it isn't there")
+        fun("coalesce", .Revs, "The first that isn't empty")
+        fun("change_id", .Revs, "By its change ID")
+        fun("commit_id", .Revs, "By its commit ID")
+        fun("at_operation", .Revs, "As of an operation")
+        fun("visible", .Nothing, "What the graph can show")
+        fun("hidden", .Nothing, "What was rewritten or abandoned")
+    ]
+}
+
+/// What an empty field offers.
+const STARTS: [(str, str); 6] = [("trunk()..@", "What you're working on"), ("mine()", "Changes you wrote"), ("mutable()", "What can still be rewritten"), ("bookmarks()", "Your bookmarks"), ("conflicts()", "Changes in conflict"), ("trunk()..", "What isn't in the main branch")]
+const HINTS_MOST: u64 = 8
+/// Whose authors and tags are offered, so that a long history doesn't slow typing down.
+const HINT_CHANGES: u64 = 5000
+
+priv fn in_symbol(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.' || b == '/' || b == '@' || b >= 128 }
+
+/// What's being typed: where it starts, whether it's in quotes, and the function whose parentheses it's in.
+@derive(Eq) pub struct Typed { pub from: u64, pub quoted: bool = false, pub within: str = "" }
+
+pub fn typed_at(text: str, caret: u64) -> Typed {
+    // The names before each parenthesis that's still open.
+    let open: Vec<str> = []
+    let (word, i): (u64, u64) = (0, 0)
+    let quote: Option<(u64, u8)> = .None
+    while i < caret {
+        let b = text.byte(i)
+        if quote is .Some(q) { if b == '\\' && q.1 == '"' { i += 1 } else if b == q.1 { quote = .None; word = i + 1 } } else if b == '"' || b == '\'' { quote = .Some((i + 1, b)) } else if b == '(' {
+            open.push(text[word..i].clone())
+            word = i + 1
+        } else if b == ')' { let _ = open.pop() ?? ""; word = i + 1 } else if !in_symbol(b) { word = i + 1 } else if b == '.' && i > 0 && text.byte(i - 1) == '.' { word = i + 1 }
+        i += 1
+    }
+    let within: str = if open.is_empty() { "" } else { open[open.len() - 1].clone() }
+    if quote is .Some(q) { Typed { from: std.num.min(q.0, caret), quoted: true, within } } else { Typed { from: std.num.min(word, caret), within } }
+}
+
+/// A name as a revset has it: in quotes if it could be read as something else.
+pub fn symbol(name: str) -> str {
+    let plain = !name.is_empty() && !name.contains("..") && !name.contains("--") && !name.contains("@")
+    for i in 0..name.len() { if !in_symbol(name.byte(i)) { plain = false } }
+    for e in ["-", ".", "/"] { if name.starts_with(e) || name.ends_with(e) { plain = false } }
+    if plain { name.clone() } else { quoted(name) }
+}
+
+priv fn is_people(f: str) -> bool { f.starts_with("author") || f.starts_with("committer") }
+
+/// Works out what to offer for where the caret is.
+pub fn State.rehint(mut s: State) {
+    s.hints.clear()
+    s.hint_at = .None
+    if !s.hinting_revs { return }
+    let text = s.field.value.clone()
+    if text.trim().is_empty() { for x in STARTS { s.hints.push(Hint { name: x.0.clone(), say: x.1.clone(), put: x.0.clone() }) }; return }
+    let sel = s.field.selection
+    let caret = std.num.min(sel.caret, text.len())
+    if sel.anchor != sel.caret { return }
+    // In the middle of a word there's nothing to complete.
+    if caret < text.len() { if in_symbol(text.byte(caret)) { return } }
+    let t = typed_at(text, caret)
+    let part = text[t.from..caret].clone()
+    let texts = t.quoted || is_people(t.within)
+    // An operator, or a space, can be followed by anything.
+    if part.is_empty() && !texts { return }
+    let found: Vec<(i64, Hint)> = []
+    if texts { s.hint_texts(t, part, text[caret..].clone(), mut found) } else { s.hint_symbols(part, text[caret..].clone(), mut found) }
+    while !found.is_empty() && s.hints.len() < HINTS_MOST {
+        let best: u64 = 0
+        for i in 1..found.len() { if found[i].0 > found[best].0 { best = i } }
+        let (_, h) = found.remove(best) ?? break
+        // What's there already is no help.
+        if h.put == part { continue }
+        s.hints.push(move h)
+    }
+}
+
+/// Names that go in quotes, for the function they're in.
+priv fn State.hint_texts(s: State, t: Typed, part: str, rest: str, mut out: Vec<(i64, Hint)>) {
+    let names: Vec<(str, str)> = []
+    if is_people(t.within) {
+        let by_name = t.within.ends_with("_name")
+        for p in s.people {
+            let n = if by_name { (p.0.clone(), p.1.clone()) } else { (p.1.clone(), p.0.clone()) }
+            let had = false
+            for x in names { if x.0 == n.0 { had = true } }
+            if !n.0.is_empty() && !had { names.push(n) }
+        }
+    } else if t.within.ends_with("bookmarks") { for m in s.log.marks { if !(m.place is .Gone) && !names.contains((m.name.clone(), "Bookmark")) { names.push((m.name.clone(), "Bookmark")) } } } else if t.within.ends_with("tags") { for n in s.all_tags { names.push((n.clone(), "Tag")) } }
+    for n in names {
+        // Either of a person's names finds them.
+        let f = fits(n.0, part) ?? (fits(n.1, if is_people(t.within) { part } else { "\n" }) ?? continue)
+        let q = quoted(n.0)
+        let put = if t.quoted { q[1..if rest.starts_with("\"") { q.len() - 1 } else { q.len() }].clone() } else { q }
+        out.push((f, Hint { name: n.0.clone(), say: n.1.clone(), put }))
+    }
+}
+
+priv fn State.hint_symbols(s: State, part: str, rest: str, mut out: Vec<(i64, Hint)>) {
+    let low = part.lower()
+    let taken: Vec<str> = []
+    let calls = rest.starts_with("(")
+    for f in funs() {
+        taken.push(f.name.clone())
+        // The aliases of `jj` itself could be missing from an older one, but not once it said what it has.
+        let n = fits(f.name.replace("_", " "), part.replace("_", " ")) ?? continue
+        let (put, back): (str, u64) = if calls { (f.name.clone(), 0) } else { match f.takes { .Nothing => ("${f.name}()", 0), .Revs => ("${f.name}()", 1), .Text => ("${f.name}(\"\")", 2) } }
+        out.push((n + 60, Hint { name: if f.takes == Takes.Nothing { "${f.name}()" } else { "${f.name}(…)" }, say: f.say.clone(), put, back }))
+    }
+    for a in s.words {
+        let end = a.find("(") ?? a.len()
+        let name = a[0..end].clone()
+        if taken.contains(name) || name.starts_with("builtin_") { continue }
+        let n = fits(name.replace("_", " "), part.replace("_", " ")) ?? continue
+        let args = end + 2 < a.len()
+        out.push((n + 90, Hint { name: a.clone(), say: "Your alias", put: if end == a.len() || calls { name } else { "$name()" }, back: if args && !calls { 1 } else { 0 } }))
+    }
+    for m in s.log.marks {
+        if m.place is .Gone { continue }
+        let far = !(m.place is .Here)
+        let name = if far { m.key() } else { m.name.clone() }
+        let n = fits(name, part) ?? continue
+        out.push((n + (if far { 0 } else { 120 }), Hint { name, say: "Bookmark", put: if far { "${symbol(m.name)}@${symbol(m.remote)}" } else { symbol(m.name) } }))
+    }
+    for t in s.all_tags { if fits(t, part) is .Some(n) { out.push((n, Hint { name: t.clone(), say: "Tag", put: symbol(t) })) } }
+    for w in s.log.spaces { let name = "${w.name}@"; if fits(name, part) is .Some(n) { out.push((n + 20, Hint { name: name.clone(), say: "Workspace", put: "${symbol(w.name)}@" })) } }
+    // A letter or two in the middle of a word is chance.
+    if low.len() < 3 { out.retain { x => x.0 >= 1200 || x.1.name.lower().starts_with(low) } }
+}
+
+/// Who wrote the changes, and the tags on them. While a revset narrows the list, those from before that stay.
+priv fn State.learn_names(mut s: State) {
+    if !s.asked.is_empty() && s.names_of == s.root { return }
+    let seen: std.Set<str> = std.Set.new()
+    let people: Vec<(str, str)> = []
+    let tags: Vec<str> = []
+    for i in 0..std.num.min(s.log.changes.len(), HINT_CHANGES) {
+        let c = s.log.changes[i]
+        if !c.root && seen.insert("${c.author}\n${c.email}") { people.push((c.author.clone(), c.email.clone())) }
+        for t in c.tags { let n = bare_name(t.replace("*", "")); if !tags.contains(n) { tags.push(n) } }
+    }
+    s.people = move people
+    s.all_tags = move tags
+    s.names_of = s.root.clone()
+}
+
+/// Starts offering, and asks for your aliases the first time.
+pub fn State.hint_revs(mut s: State) {
+    if !s.hinting_revs { s.learn_names() }
+    s.hinting_revs = true
+    if s.words_of != s.root && s.words_seq != s.seq && !s.root.is_empty() {
+        s.words_seq = s.seq
+        s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Words })
+    }
+    s.rehint()
+}
+pub fn State.end_hints(mut s: State) { s.hinting_revs = false; s.hints.clear(); s.hint_at = .None }
+
+/// Your aliases are on their way.
+pub fn State.awaits_words(s: State) -> bool { s.hinting_revs && s.words_of != s.root && s.words_seq == s.seq }
+
+/// The next one in the list, or the one before. Before the first one is the field itself.
+pub fn State.step_hint(mut s: State, down: bool) {
+    let n = s.hints.len()
+    if n == 0 { return }
+    s.hint_at = match s.hint_at { .None => if down { .Some(0) } else { .Some(n - 1) }, .Some(i) => if down { if i + 1 < n { .Some(i + 1) } else { .None } } else if i > 0 { .Some(i - 1) } else { .None } }
+}
+
+/// Puts one of them in the place of what's typed.
+pub fn State.take_hint(mut s: State, i: u64) {
+    if i >= s.hints.len() { return }
+    let h = s.hints[i].clone()
+    let text = s.field.value.clone()
+    let caret = std.num.min(s.field.selection.caret, text.len())
+    let from = if text.trim().is_empty() { 0 } else { typed_at(text, caret).from }
+    s.field.set("${text[0..from]}${h.put}${text[caret..]}")
+    let to = from + h.put.len() - h.back
+    s.field.select(to, to)
+    s.rehint()
+}
+
+/// The list under the field. It covers only what it's over, as `tip` does.
+pub fn hint_list(s: State, mut v: ui.View<Msg>) {
+    if s.hints.is_empty() { return }
+    let w = std.num.max<f32>(s.split - 24.0, 440.0)
+    v.row("hints", ui.Box { h: .Fixed(0.0), align: .Start, pad: ui.Insets { left: 12.0 } }) { mut v =>
+        let look = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(rgb(v, TOAST)), border_w: 1.0, border: .Some(rgb(v, 0x474F5B)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, clip_children: true })
+        v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(s.hints.len().to_f32() * HINT_ROW_H + 8.0), pad: ui.Insets.xy(4.0, 4.0), style: look }) { mut v =>
+            for i in 0..s.hints.len() {
+                let h = s.hints[i]
+                let on = s.hint_at == .Some(i)
+                let st = v.style(ui.Style { bg: if on { .Some(rgb(v, PICKED)) } else { .None }, hover_bg: .Some(rgb(v, if on { PICKED } else { 0x343A44 })), radius: 5.0 })
+                v.row_ix(i, ui.Box { h: .Fixed(HINT_ROW_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+                    v.on_click(.TakeHint(i))
+                    let font = ui.Font.sized(12.0, ui.FACE_MONO)
+                    let name = cut_to(mut v, h.name, w * 0.6, font)
+                    let left = w - 80.0 - v.measure_text(name, font)
+                    say(mut v, "n", name, 12.0, ui.FACE_MONO, TEXT)
+                    v.space()
+                    clipped(mut v, "s", h.say, left, 11.5, ui.FACE_REGULAR, MUTED)
+                    // Tab takes the first one when you're at none.
+                    if on || (i == 0 && s.hint_at is .None) { say(mut v, "k", if on { "↩" } else { "⇥" }, 11.5, ui.FACE_REGULAR, FAINT) }
+                }
+                if on { v.describe(ui.SELECTED, "") }
+            }
+        }
+    }
+}
+const HINT_ROW_H: f32 = 26.0
+
+/// The names of your revset aliases, and those that come with `jj`.
+pub fn read_words(out: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for l in out.lines() {
+        let at = l.find(".") ?? continue
+        let name = l[at + 1..].trim()
+        if name.len() > 1 && (name.starts_with("\"") || name.starts_with("'")) { name = name[1..name.len() - 1].clone() }
+        if !name.is_empty() { all.push(name) }
+    }
+    all
+}
