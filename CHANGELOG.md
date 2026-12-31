@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 - 2026-12-30
+
+- What's new in an update opens in the middle of the window.
+- An update that's downloading can also be stopped in the settings.
+- If an update failed while Ukemi was closed, the message about it stays until you close it.
+
 ## 0.2.0 - 2026-12-30
 
 - Right-click a change, file, bookmark or workspace for a menu of what you can do with it, with the keyboard shortcuts.
