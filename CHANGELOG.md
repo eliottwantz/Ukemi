@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 - 2026-12-31
+
+- Ukemi has a new look, the same as Oxblood's.
+- The files of a change are listed beside its diff.
+
 ## 0.2.1 - 2026-12-30
 
 - What's new in an update opens in the middle of the window.
