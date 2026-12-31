@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 - 2026-12-31
+
+- Ukemi is built with a newer version of Blood, the language it's written in. Everything works as before.
+
 ## 0.3.0 - 2026-12-31
 
 - Ukemi has a new look, the same as Oxblood's.
