@@ -6,7 +6,8 @@
 # updater shows them, commit and push. Then `mise run release:draft`, approve it in Sealwax, and publish the draft on GitHub.
 #
 # Once per Mac: the team's Developer ID Application certificate in the keychain, a login for Apple's notary service
-# (`xcrun notarytool store-credentials notary-profile`), and `mise use -g packslip zstd`.
+# (`xcrun notarytool store-credentials notary-profile`), `mise use -g packslip zstd`, and
+# Sealwax 0.4.0 or later.
 #
 # The update key is "Ukemi update key" in the Sealwax vault of 1Password, and its public half is assets/update-key.pub and
 # UPDATE_KEY in src/updates.blood. Installed copies only take what it signed, so without it nobody can update anymore.
@@ -59,7 +60,13 @@ READY=$OUT/ready
 sign_update() {
   command -v sealwax >/dev/null || die "sealwax isn't installed, and it has the update key"
   say "Signing the update. Approve it in Sealwax, on your iPhone or this Mac, within an hour"
-  sealwax run --secret "UKEMI_UPDATE_KEY=$KEY_REF" -- scripts/sign-update.sh ||
+  # It starts the script without your PATH, so this names the folders of the tools it runs.
+  local tools="" tool at
+  for tool in gh packslip zstd; do
+    at=$(command -v "$tool") || die "$tool isn't installed. The top of this script has the setup"
+    tools+="$(dirname "$at"):"
+  done
+  sealwax run --stdin "$KEY_REF" --env "PATH=$tools/usr/bin:/bin:/usr/sbin:/sbin" -- scripts/sign-update.sh ||
     die "the update isn't signed and uploaded. The app is ready, so to try only this part again: mise run release:sign"
   # Signing it twice would make a second draft.
   rm -f "$READY"
