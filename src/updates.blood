@@ -3,7 +3,7 @@
 namespace ukemi
 
 /// `scripts/bump.sh` raises it, together with the one in `package.blood`.
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.2.0"
 pub const PROJECT: str = "eliottwantz/Ukemi"
 /// The public half of the key that updates are signed with: `assets/update-key.pub`.
 pub const UPDATE_KEY: str = "untrusted comment: minisign public key 1B7F317077D49A28\nRWQomtR3cDF/GyJn7EU+HN5hzcUYQDNthzkjjpApR9C3HeV1vyALiyEh\n"
