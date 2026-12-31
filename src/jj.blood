@@ -37,6 +37,8 @@ pub const NO_JJ: str = "Can't find jj. Install it, or set UKEMI_JJ to where it i
     pub parents: Vec<str> = []
     pub near: Vec<str> = []
     pub reach: Vec<str> = []
+    /// The remotes on GitHub that have it, one on each line.
+    pub sent: str = ""
 }
 
 pub fn Change.title(c: Change) -> str {
@@ -76,6 +78,8 @@ pub struct Log {
     /// Every bookmark. Empty for a preview.
     pub marks: Vec<Mark> = []
     pub remotes: Vec<str> = []
+    /// Those of them that are on GitHub.
+    pub hubs: Vec<Hub> = []
     /// Every workspace. Empty for a preview.
     pub spaces: Vec<Space> = []
     /// The commits that took lines in, in the preview of an absorb.
@@ -234,13 +238,14 @@ pub const EVERY: str = "all()"
 pub fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")}\"" }
 
 /// The template that writes one `Change`. A parent that `revset` leaves out is followed to the
-/// nearest ancestors it has.
-pub fn log_template(revset: str) -> str {
+/// nearest ancestors it has. `hubs` are the remotes to say of whether they have it.
+pub fn log_template(revset: str, hubs: Vec<Hub>) -> str {
     let within = "contained_in(${quoted(revset)})"
     let reach = "revset(\"heads(::\" ++ commit_id ++ \"- & (\" ++ ${quoted(revset)} ++ \"))\").map(|c| c.commit_id())"
     let near = "parents.filter(|p| p.$within).map(|p| p.commit_id())"
     // With every change listed no parent is left out, and there's nothing to look for.
     if revset == EVERY { near = "parents.map(|p| p.commit_id())"; reach = near.clone() } else { reach = "if(parents.all(|p| p.$within), $near, $reach)" }
+    let sent: Vec<str> = ["if(self.contained_in(${quoted("::remote_bookmarks(remote=${exact(h.remote)})")}), ${quoted(h.remote)})" for h in hubs]
     let fields: Vec<(str, str)> = [
         ("id", "commit_id"), ("change", "change_id")
         ("head", "change_id.shortest(8).prefix()"), ("rest", "change_id.shortest(8).rest()")
@@ -251,7 +256,7 @@ pub fn log_template(revset: str) -> str {
         ("spaces", "working_copies.map(|w| stringify(w.name()))")
         ("here", "current_working_copy"), ("fixed", "immutable"), ("empty", "empty"), ("torn", "conflict")
         ("split", "divergent"), ("root", "root"), ("parents", "parents.map(|p| p.commit_id())")
-        ("reach", move reach), ("near", move near)
+        ("reach", move reach), ("near", move near), ("sent", if sent.is_empty() { "\"\"" } else { "stringify(separate(\"\\n\", ${std.text.join(sent, ", ")}))" })
     ]
     let parts: Vec<str> = ["${quoted(f.0)} => ${f.1}" for f in fields]
     "json({${std.text.join(parts, ", ")}}) ++ \"\\n\""
@@ -356,28 +361,29 @@ priv fn run_log(jj: Jj, at: str, asked: str, op: str) -> Result<Log, str> needs 
         revset = match run_jj(jj, root, ["config", "get", "revsets.log", "--ignore-working-copy"]) { .Ok(o) => o.out.trim(), .Err(e) => return .Err(e.clone()) }
     }
     // The one command that records what changed in your files, as any `jj` command in a terminal does.
-    let got = list(jj, root, revset, op, jj.most, false)
+    let far = if op.is_empty() { run_remote_list(jj, root) } else { "" }
+    let hubs = read_hubs(far)
+    let got = list(jj, root, hubs, revset, op, jj.most, false)
     let stale = if got is .Err(e) { e.contains("working copy is stale") } else { false }
-    if stale { got = list(jj, root, revset, op, jj.most, true) }
+    if stale { got = list(jj, root, hubs, revset, op, jj.most, true) }
     let (changes, more): (Vec<Change>, bool) = match move got { .Ok(l) => move l, .Err(e) => return .Err(move e) }
     // You want to see one that's further down.
     if more && !jj.find.is_empty() {
         let there = false
         for c in changes { if c.id == jj.find { there = true } }
-        if !there { if place_of(jj, root, revset, op) is .Some(n) { if list(jj, root, revset, op, n + PAGE, true) is .Ok(l) { changes = l.0.clone(); more = l.1 } } }
+        if !there { if place_of(jj, root, revset, op) is .Some(n) { if list(jj, root, hubs, revset, op, n + PAGE, true) is .Ok(l) { changes = l.0.clone(); more = l.1 } } }
     }
     let links: Vec<Links> = [c.links() for c in changes]
     let ops = if op.is_empty() { run_ops(jj, root, OPS) } else { [] }
     let marks: Vec<Mark> = if op.is_empty() { run_marks(jj, root, "") } else { unstar(mut changes, run_marks(jj, root, op)); [] }
-    let remotes: Vec<str> = if op.is_empty() { run_remotes(jj, root) } else { [] }
-    .Ok(Log { marks: move marks, spaces: if op.is_empty() { run_spaces(jj, root) } else { [] }, remotes: move remotes, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops, more })
+    .Ok(Log { marks: move marks, spaces: if op.is_empty() { run_spaces(jj, root) } else { [] }, remotes: remote_names(far), hubs: move hubs, root: move root, revset: move revset, knots: lay_graph(links), changes: move changes, stale, ops: move ops, more })
 }
 
 /// The first `most` changes that a revset picks, and whether there are more.
-priv fn list(jj: Jj, root: str, revset: str, op: str, most: u64, as_is: bool) -> Result<(Vec<Change>, bool), str> needs { std.sys.Process } {
+priv fn list(jj: Jj, root: str, hubs: Vec<Hub>, revset: str, op: str, most: u64, as_is: bool) -> Result<(Vec<Change>, bool), str> needs { std.sys.Process } {
     let args: Vec<str> = [
         // One more than that says whether there's more.
-        "log", "--revision=$revset", "--limit=${most + 1}", "--template=${log_template(revset)}"
+        "log", "--revision=$revset", "--limit=${most + 1}", "--template=${log_template(revset, hubs)}"
         // Your own look of the graph could make its lines hard to tell from ours.
         "--config=ui.graph.style=\"ascii\"", "--config=templates.log_node='\"o\"'", "--config=ui.log-word-wrap=false"
     ]
@@ -402,7 +408,7 @@ priv fn place_of(jj: Jj, root: str, revset: str, op: str) -> Option<u64> needs {
 }
 
 priv fn run_more(jj: Jj, at: str, revset: str, op: str) -> Found needs { std.sys.Process } {
-    match move list(jj, at, revset, op, jj.most, true) {
+    match move list(jj, at, if op.is_empty() { read_hubs(run_remote_list(jj, at)) } else { [] }, revset, op, jj.most, true) {
         .Ok(l) => {
             let (changes, more) = move l
             if !op.is_empty() { unstar(mut changes, run_marks(jj, at, op)) }
@@ -465,7 +471,7 @@ priv fn fetch(jj: Jj, at: str) -> Found needs { std.sys.Process } {
     if own { return act(jj, at, ["git", "fetch"], "") }
     let all = act(jj, at, ["git", "fetch", "--all-remotes"], "")
     if !(all is .Failed(_)) { return move all }
-    let remotes = run_remotes(jj, at)
+    let remotes = remote_names(run_remote_list(jj, at))
     if remotes.len() < 2 { return move all }
     // After a no, the others are fetched without asking anything again.
     let turned = if all is .Failed(e) { turned_down(e) } else { false }

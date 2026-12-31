@@ -83,7 +83,7 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
             if n >= 0 { s.run_bar(n.to_u64(), mut cmds) }
         }
         .CopyThis(text) => if !text.is_empty() && ui.engine.host_clipboard_write(host, text) { s.note = "Copied ${text}" }
-        .Browse(url) => {
+        .Browse(url) => if !url.is_empty() {
             let there = if s.link_first(url) is .Some(l) { ukemi.Mac.open_oxblood(std.bytes.of_str(l), std.bytes.of_str(url)) == 1 } else { false }
             if !there { ui.desktop.open_url(url) ?? { s.note = "Couldn't open $url" } }
         }

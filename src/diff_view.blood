@@ -215,7 +215,32 @@ priv fn acts(s: State, c: Change, mut v: ui.View<Msg>) {
             push(mut v, "abandon", "Abandon", false, .Abandon)
         }
         if !c.root { push(mut v, "ages", "Versions", false, .Ages(true)) }
+        // With everything else there, a narrow window has no room for it. The menu bar and the palette have it too.
+        let page = s.change_page(c)
+        if !page.is_empty() && (s.diff_w() > 700.0 || !s.can_write()) { push(mut v, "hub", "Open on GitHub", false, .Browse(page)) }
     }
+}
+
+/// One line of text, in which the issues and pull requests it names are links.
+priv fn cited(mut v: ui.View<Msg>, text: str, links: Vec<Cite>, font: ui.Font, ink: u32) {
+    let st = v.style(ui.Style { font, color: .Some(rgb(v, ink)) })
+    if links.is_empty() { v.text("t", text, st); return }
+    let link = v.style(ui.Style { font, color: .Some(rgb(v, ACCENT)) })
+    // A button has room around its text, which would show as gaps in the line.
+    let back = v.style(ui.Style { hover_bg: .Some(rgb(v, ACCENT).with_alpha(0.18)), radius: 4.0 })
+    let at: u64 = 0
+    for i in 0..links.len() {
+        let l = links[i]
+        if l.from > at { v.text("t$i", text[at..l.from].clone(), st) }
+        let name = text[l.from..l.to].clone()
+        v.row("l$i", ui.Box { w: .Hug, style: back }) { mut v =>
+            v.on_click(.Browse(l.url.clone()))
+            v.describe(0, name)
+            v.text("t", name, link)
+        }
+        at = l.to
+    }
+    if at < text.len() { v.text("end", text[at..].clone(), st) }
 }
 
 priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
@@ -224,7 +249,10 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
         if s.dropped is .None { acts(s, c, mut v) }
         if s.draft() is .Some(d) { v.row("gap", ui.Box { h: .Fixed(4.0) }) { _v => }; text_box(s, d.text, "What does this change do?", BOX_LINES, first_row(d.text, s.box_cols()), "", mut v) } else { v.row("title", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
             let title = c.title()
-            clipped(mut v, "t", if title.is_empty() { "(no description)" } else { title }, w, 16.0, ui.FACE_SEMIBOLD, if title.is_empty() { FAINT } else { TEXT })
+            if title.is_empty() { say(mut v, "t", "(no description)", 16.0, ui.FACE_SEMIBOLD, FAINT); return }
+            let shown = cut_to(mut v, title, w, ui.Font.sized(16.0, ui.FACE_SEMIBOLD))
+            let links = s.cites(shown, true)
+            cited(mut v, shown, links, ui.Font.sized(16.0, ui.FACE_SEMIBOLD), TEXT)
         } }
         v.row("who", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0 }) { mut v =>
             v.row("id", ui.Box { w: .Hug }) { mut v => say(mut v, "h", c.head, 12.0, ui.FACE_MONO, VIOLET); say(mut v, "r", c.rest, 12.0, ui.FACE_MONO, FAINT) }
@@ -236,9 +264,9 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
             if c.split { chip(mut v, "split", "Divergent", RED) }
             if !c.root { clipped(mut v, "a", "${c.author} <${c.email}>  ·  ${ago(s.now, c.at)}", std.num.max<f32>(w - 330.0, 60.0), 12.0, ui.FACE_REGULAR, MUTED) }
         }
-        let ls = s.body_lines()
+        let ls = s.body_rows()
         if ls.len() > 0 && s.draft() is .None {
-            v.scroll("body", ui.Box { h: .Fixed(s.body_h() - 6.0) }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box { h: .Fixed(BODY_LINE) }) { mut v => say(mut v, "t", ls[i], 12.0, ui.FACE_MONO, 0xC3CAD4) } } }
+            v.scroll("body", ui.Box { h: .Fixed(s.body_h() - 6.0) }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box { h: .Fixed(BODY_LINE) }) { mut v => cited(mut v, ls[i].0, ls[i].1, ui.Font.sized(12.0, ui.FACE_MONO), 0xC3CAD4) } } }
         }
     }
 }

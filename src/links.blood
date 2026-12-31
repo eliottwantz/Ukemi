@@ -28,7 +28,9 @@ pub fn oxblood_link(url: str) -> Option<str> {
         "releases" => n == 3 || (n > 4 && parts[3] == "tag")
         "commit" => n == 4
         "compare" => page.contains("...") || !page.contains("..")
-        "tree" | "blob" => n > 3
+        // It takes what follows a slash in a branch for a folder.
+        "tree" => n == 4
+        "blob" => n > 3
         _ => false
     })
     if has { .Some("oxblood://github.com/$path") } else { .None }
@@ -36,3 +38,111 @@ pub fn oxblood_link(url: str) -> Option<str> {
 
 /// The link to try in Oxblood first, if that's what you chose.
 pub fn State.link_first(s: State, url: str) -> Option<str> { if s.prefs.oxblood { oxblood_link(url) } else { .None } }
+
+/// A remote on GitHub, and its `owner/repo` there.
+@derive(Eq) pub struct Hub { pub remote: str, pub repo: str }
+
+/// The `owner/repo` of a remote's address, if that's on GitHub.
+pub fn hub_repo(address: str) -> Option<str> {
+    let low = address.lower()
+    for start in ["https://github.com/", "http://github.com/", "git@github.com:", "ssh://git@github.com/", "ssh://git@github.com:22/", "ssh://git@ssh.github.com:443/", "git://github.com/"] {
+        if !low.starts_with(start) { continue }
+        let rest = address[start.len()..].clone()
+        while rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() }
+        if rest.ends_with(".git") { rest = rest[0..rest.len() - 4].clone() }
+        let parts: Vec<str> = [p.clone() for p in rest.split("/")]
+        return if parts.len() == 2 && is_name(parts[0]) && is_name(parts[1]) { .Some(rest) } else { .None }
+    }
+    // The name and password that an address can have aren't passed on.
+    if low.starts_with("https://") && low.contains("@github.com/") { let at = low.find("@github.com/") ?? 0; return if low[8..at].contains("/") { .None } else { hub_repo("https://${address[at + 1..]}") } }
+    .None
+}
+priv fn is_name(t: str) -> bool {
+    for i in 0..t.len() { if !in_name(t.byte(i)) { return false } }
+    !t.is_empty()
+}
+priv fn in_name(b: u8) -> bool { is_word(b) || b == '-' || b == '.' }
+priv fn is_word(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' }
+
+/// Those of `jj git remote list` that are on GitHub: `origin` first, then as they come.
+pub fn read_hubs(out: str) -> Vec<Hub> {
+    let (first, all): (Vec<Hub>, Vec<Hub>) = ([], [])
+    for l in out.lines() {
+        let bits: Vec<str> = [b.clone() for b in l.split(" ") if !b.is_empty()]
+        if bits.len() < 2 { continue }
+        let repo = hub_repo(bits[1]) ?? continue
+        let h = Hub { remote: bits[0].clone(), repo }
+        if h.remote == "origin" { first.push(h) } else { all.push(h) }
+    }
+    for h in all { first.push(h.clone()) }
+    first
+}
+
+/// `name` as part of an address, with its slashes.
+priv fn escaped(name: str) -> str {
+    let out: str = ""
+    for b in std.bytes.of_str(name) {
+        if is_word(b) || b == '/' || b == '-' || b == '.' || b == '~' { out.push(std.text.from_scalar(b.to_u32())); continue }
+        out.push("%")
+        out.push(std.text.from_scalar(std.enc.hex_digit_upper(b.to_u64() / 16).to_u32()))
+        out.push(std.text.from_scalar(std.enc.hex_digit_upper(b.to_u64() % 16).to_u32()))
+    }
+    out
+}
+
+/// The pages on GitHub of the repository, of a change that's there, and of a bookmark that's there. Nothing if there's none.
+pub fn State.repo_page(s: State) -> str { if s.log.hubs.is_empty() { "" } else { "https://github.com/${s.log.hubs[0].repo}" } }
+pub fn State.change_page(s: State, c: Change) -> str {
+    for h in s.log.hubs { for r in c.sent.lines() { if r == h.remote { return "https://github.com/${h.repo}/commit/${c.id}" } } }
+    ""
+}
+pub fn State.mark_page(s: State, m: Mark) -> str {
+    for h in s.log.hubs {
+        let there = !(m.place is .Here) && m.remote == h.remote
+        for r in m.far { if r.present && r.remote == h.remote { there = true } }
+        if there { return "https://github.com/${h.repo}/tree/${escaped(m.name)}" }
+    }
+    ""
+}
+
+/// Where a text names an issue or a pull request, and its page.
+@derive(Eq) pub struct Cite { pub from: u64, pub to: u64, pub url: str }
+
+/// Every `#12` and `owner/repo#12` of a line. GitHub leads from an issue's address to the pull request of that number,
+/// and Oxblood only has pull requests, so it's one of those only when the words around it say so.
+pub fn State.cites(s: State, t: str, in_title: bool) -> Vec<Cite> {
+    let out: Vec<Cite> = []
+    if s.log.hubs.is_empty() || !t.contains("#") { return out }
+    // In a fork the numbers are those of what it was forked from.
+    let home = s.log.hubs[0].repo.clone()
+    for h in s.log.hubs { if h.remote == "upstream" { home = h.repo.clone() } }
+    let at: u64 = 0
+    while at < t.len() {
+        let mark = t.find_from("#", at) ?? break
+        let end = mark + 1
+        while end < t.len() && t.byte(end) >= '0' && t.byte(end) <= '9' { end += 1 }
+        at = std.num.max(end, mark + 1)
+        let no = t[mark + 1..end].clone()
+        // A title that was cut may have lost the end of its number.
+        if !is_number(no) || no.starts_with("0") || no.len() > 9 || t[end..].starts_with("…") || (end < t.len() && (is_word(t.byte(end)) || t.byte(end) == '-')) { continue }
+        let from = mark
+        while from > 0 && (in_name(t.byte(from - 1)) || t.byte(from - 1) == '/') { from -= 1 }
+        let named = t[from..mark].clone()
+        let repo = home.clone()
+        if !named.is_empty() {
+            let cut = named.find("/") ?? 0
+            if cut == 0 || !is_name(named[0..cut]) || !is_name(named[cut + 1..]) { continue }
+            repo = named.clone()
+        }
+        if from > 0 { let b = t.byte(from - 1); if b != ' ' && b != '(' && b != '[' && b != ',' && b != ':' && b != ';' && b != '"' && b != '\t' { continue } }
+        let before = t[0..from].trim().lower()
+        let is_pull = before == "pr" || before.ends_with(" pr") || before.ends_with("(pr") || before.ends_with("pull request") || (in_title && before.ends_with("(") && t[end..].trim() == ")")
+        out.push(Cite { from, to: end, url: "https://github.com/$repo/${if is_pull { "pull" } else { "issues" }}/$no" })
+    }
+    out
+}
+
+/// The parts of `all` that are in `from..to` of their line, counted from there.
+pub fn cites_in(all: Vec<Cite>, from: u64, to: u64) -> Vec<Cite> {
+    [Cite { from: std.num.max(c.from, from) - from, to: std.num.min(c.to, to) - from, url: c.url.clone() } for c in all if c.from < to && c.to > from]
+}

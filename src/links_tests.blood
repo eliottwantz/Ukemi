@@ -2,10 +2,10 @@
 namespace ukemi
 
 test "Oxblood gets the pages it has, and the browser the others" {
-    for p in ["o/r", "o/r/pull/12", "o/r/pull/12/files", "o/r/pulls", "o/r/releases", "o/r/releases/tag/v0.1.1", "o/r/tags", "o/r/actions", "o/r/actions/runs/5/job/6", "o/r/commit/c0ffee1", "o/r/commits/main", "o/r/compare/a...b", "o/r/tree/main/src", "o/r/blob/main/a%20b.go#L3"] {
+    for p in ["o/r", "o/r/pull/12", "o/r/pull/12/files", "o/r/pulls", "o/r/releases", "o/r/releases/tag/v0.1.1", "o/r/tags", "o/r/actions", "o/r/actions/runs/5/job/6", "o/r/commit/c0ffee1", "o/r/commits/main", "o/r/compare/a...b", "o/r/tree/main", "o/r/blob/main/a%20b.go#L3"] {
         assert oxblood_link("https://github.com/$p") == .Some("oxblood://github.com/$p")
     }
-    for u in ["https://github.com", "https://github.com/o", "https://github.com/o/r/issues/4", "https://github.com/o/r/pull/x", "https://github.com/o/r/compare/a..b", "https://github.com/settings/tokens", "https://example.com/o/r", "https://github.com.example.com/o/r", "https://docs.jj-vcs.dev/latest/"] { assert oxblood_link(u) is .None }
+    for u in ["https://github.com", "https://github.com/o", "https://github.com/o/r/issues/4", "https://github.com/o/r/tree/fix/one", "https://github.com/o/r/pull/x", "https://github.com/o/r/compare/a..b", "https://github.com/settings/tokens", "https://example.com/o/r", "https://github.com.example.com/o/r", "https://docs.jj-vcs.dev/latest/"] { assert oxblood_link(u) is .None }
 }
 
 test "the notes of the new version go to Oxblood unless you say no" {
@@ -19,4 +19,42 @@ test "the notes of the new version go to Oxblood unless you say no" {
     assert s.save_prefs && s.link_first(url) is .None
     // Settings from before it have it on.
     assert (std.json.decode<Settings>("{\"low\":true}") ?? Settings { oxblood: false }).oxblood
+}
+
+test "a remote on GitHub is known by its address" {
+    for a in ["https://github.com/o/r.git", "https://github.com/o/r", "https://github.com/o/r/", "git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "ssh://git@ssh.github.com:443/o/r.git", "https://me:secret@github.com/o/r.git", "https://GitHub.com/o/r"] { std.test.assert_eq(a, hub_repo(a) ?? "none", "o/r") }
+    for a in ["https://gitlab.com/o/r.git", "/tmp/github.com/o/r", "https://example.com/x@github.com/o/r", "https://github.com/o", "git@github.com:o/r/x", "https://github.com.example.com/o/r"] { assert hub_repo(a) is .None }
+    let all = read_hubs("fork git@github.com:me/r.git\nlocal /tmp/r.git\norigin https://github.com/o/r.git (push: git@github.com:o/r.git)\n")
+    assert all == [Hub { remote: "origin", repo: "o/r" }, Hub { remote: "fork", repo: "me/r" }]
+}
+
+priv fn urls_in(s: State, t: str, in_title: bool) -> str { std.text.join(["${t[c.from..c.to]} ${c.url[19..]}" for c in s.cites(t, in_title)], ", ") }
+
+test "issues and pull requests in a text are links" {
+    let s = State {}
+    std.test.assert_eq("no remote on GitHub", urls_in(s, "Fix #12", false), "")
+    s.log.hubs = [Hub { remote: "origin", repo: "me/r" }]
+    std.test.assert_eq("title", urls_in(s, "Add a thing (#12)", true), "#12 me/r/pull/12")
+    std.test.assert_eq("body", urls_in(s, "Add a thing (#12)", false), "#12 me/r/issues/12")
+    std.test.assert_eq("merge", urls_in(s, "Merge pull request #7 from a/b", true), "#7 me/r/pull/7")
+    std.test.assert_eq("several", urls_in(s, "Closes #1, #2 and a/b.c#3. See PR #4.", false), "#1 me/r/issues/1, #2 me/r/issues/2, a/b.c#3 a/b.c/issues/3, #4 me/r/pull/4")
+    for t in ["#", "# 1", "#0", "#012", "#1a", "#1-2", "color #123456abc", "x#12", "a/b/c#1", "/b#1", "é#1", "(#12…", "https://e.com/a#12", "&#39;"] { std.test.assert_eq(t, urls_in(s, t, true), "") }
+    s.log.hubs.push(Hub { remote: "upstream", repo: "o/r" })
+    std.test.assert_eq("fork", urls_in(s, "é Fixes #12", false), "#12 o/r/issues/12")
+    // One that the end of a row cuts is the same link in both.
+    let two = cites_in([Cite { from: 4, to: 8, url: "u" }], 0, 6)
+    assert two == [Cite { from: 4, to: 6, url: "u" }] && cites_in([Cite { from: 4, to: 8, url: "u" }], 6, 9) == [Cite { from: 0, to: 2, url: "u" }]
+}
+
+test "a change and a bookmark have a page only on a remote that has them" {
+    let s = State {}
+    let c = Change { id: "abc", change: "z", head: "z", rest: "", sent: "fork" }
+    let m = Mark { place: .Here, name: "fix/ü 1", far: [Ref { name: "fix/ü 1", remote: "fork", tracked: true }] }
+    assert s.change_page(c) == "" && s.mark_page(m) == "" && s.repo_page() == ""
+    s.log.hubs = [Hub { remote: "origin", repo: "o/r" }, Hub { remote: "fork", repo: "me/r" }]
+    std.test.assert_eq("change", s.change_page(c), "https://github.com/me/r/commit/abc")
+    std.test.assert_eq("mark", s.mark_page(m), "https://github.com/me/r/tree/fix/%C3%BC%201")
+    assert s.change_page(Change { sent: "", ..c.clone() }) == "" && s.repo_page() == "https://github.com/o/r"
+    assert s.mark_page(Mark { place: .Far, name: "x", remote: "origin" }) == "https://github.com/o/r/tree/x"
+    assert s.mark_page(Mark { place: .Here, name: "x", far: [Ref { name: "x", remote: "origin", present: false }] }) == ""
 }

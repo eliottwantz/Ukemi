@@ -116,6 +116,18 @@ pub fn State.body_lines(s: State) -> Vec<str> {
     for l in body.lines() { let t = expand_tabs(l); for r in wrap_cols(t, 0, t.len(), s.body_cols()) { out.push(t[r.0..r.1].clone()) } }
     out
 }
+/// The same lines, each with the links in it. One that goes on in the next line is a link in both.
+pub fn State.body_rows(s: State) -> Vec<(str, Vec<Cite>)> {
+    let out: Vec<(str, Vec<Cite>)> = []
+    let .Some(c) = s.picked() else { return out }
+    if c.body().is_empty() { return out }
+    for l in c.body().lines() {
+        let t = expand_tabs(l)
+        let links = s.cites(t, false)
+        for r in wrap_cols(t, 0, t.len(), s.body_cols()) { out.push((t[r.0..r.1].clone(), cites_in(links, r.0, r.1))) }
+    }
+    out
+}
 pub fn State.body_h(s: State) -> f32 {
     let n = s.body_lines().len()
     if n == 0 { 0.0 } else { std.num.min(n, BODY_LINES).to_f32() * BODY_LINE + 10.0 }
@@ -212,10 +224,13 @@ pub fn say(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color:
 
 /// Text cut with an ellipsis to fit `width` points, for one-line rows.
 pub fn clipped(mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, face: u8, color: u32) {
-    let font = ui.Font.sized(size, face)
+    let shown = cut_to(mut v, text, width, ui.Font.sized(size, face))
+    say(mut v, key, shown, size, face, color)
+}
+pub fn cut_to(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> str {
     // No font has 400 characters in this little room.
     let whole = if text.len() > 400 { text[0..text.floor_char_boundary(400)].clone() } else { text.clone() }
-    if v.measure_text(whole, font) <= width { say(mut v, key, whole, size, face, color); return }
+    if v.measure_text(whole, font) <= width { return whole }
     let lo: u64 = 0
     let hi = whole.len()
     while lo < hi {
@@ -224,7 +239,7 @@ pub fn clipped(mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, 
         if v.measure_text("${whole[0..cut]}…", font) <= width { lo = mid } else { hi = mid - 1 }
     }
     let cut = whole.floor_char_boundary(lo)
-    say(mut v, key, "${whole[0..cut]}…", size, face, color)
+    "${whole[0..cut]}…"
 }
 
 pub fn chip(mut v: ui.View<Msg>, key: str, text: str, color: u32) {

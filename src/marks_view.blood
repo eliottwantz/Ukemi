@@ -42,6 +42,8 @@ priv fn mark_row(s: State, r: u64, i: u64, mut v: ui.View<Msg>) {
                 if to.len() == 1 { push_to(mut v, m, to[0], "Push to ${to[0]}…") }
                 small(mut v, "name", "Rename", m, .Rename)
             }
+            let page = s.mark_page(m)
+            if !page.is_empty() { push(mut v, "hub", "Open on GitHub", false, .Browse(page)) }
             if m.sent() { small(mut v, "un", "Untrack", m, .Untrack) }
             if m.place is .Here { small(mut v, "del", "Delete", m, .Delete) }
         }

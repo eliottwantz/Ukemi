@@ -28,3 +28,6 @@
 - The icon in the Dock follows the Mac, not the colors chosen in Ukemi: macOS picks which one is shown.
 - The graph stops at 100,000 changes. A revset gets to what's older.
 - In the Edit menu, Undo and Redo send `⌘Z` and `⇧⌘Z`, also when you gave those keys to something else. The ones in the Repository menu always undo an operation.
+- A `#12` opens in Oxblood only where the text says that it's a pull request: `(#12)` at the end of a title, or after “PR” or “pull request”. The others go to the browser, since Oxblood has no issues.
+- A bookmark with a slash in its name opens in the browser: in a link, Oxblood takes what follows the slash for a folder.
+- A remote whose SSH address uses a name from your SSH config isn't known to be on GitHub.

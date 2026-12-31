@@ -33,7 +33,7 @@ pub fn shared_age(a: Vec<Age>, b: Vec<Age>) -> str {
 /// The versions of a change that are in the repository, whether or not the graph lists them.
 pub fn run_rifts(jj: Jj, at: str, change: str, key: str) -> Found needs { std.sys.Process } {
     let bad = "Couldn't read the versions of this change"
-    let o = match move run_jj(jj, at, ["log", "--no-graph", "--revision=change_id($change)", "--template=${log_template("all()")}", "--ignore-working-copy"]) { .Ok(o) => move o, .Err(e) => return .Rifts { key: key.clone(), rifts: [], why: move e } }
+    let o = match move run_jj(jj, at, ["log", "--no-graph", "--revision=change_id($change)", "--template=${log_template("all()", [])}", "--ignore-working-copy"]) { .Ok(o) => move o, .Err(e) => return .Rifts { key: key.clone(), rifts: [], why: move e } }
     let all = try { read_log(o.out)? } catch { std.json.Bad { .. } => return .Rifts { key: key.clone(), rifts: [], why: move bad } }
     let kin: Vec<Relative> = match move run_kin(jj, at, change) { .Ok(k) => move k, .Err(_) => [] }
     let out: Vec<Rift> = []

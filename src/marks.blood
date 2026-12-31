@@ -125,11 +125,11 @@ pub fn unstar(mut all: Vec<Change>, marks: Vec<Mark>) {
     for c in mut all { for i in 0..c.marks.len() { if same.contains(c.marks[i]) { c.marks[i] = c.marks[i][0..c.marks[i].len() - 1].clone() } } }
 }
 
-/// The names of the remotes. None of them if they can't be read.
-pub fn run_remotes(jj: Jj, at: str) -> Vec<str> needs { std.sys.Process } {
-    let .Ok(o) = run_jj(jj, at, ["git", "remote", "list", "--ignore-working-copy"]) else { return [] }
-    [l[0..l.find(" ") ?? l.len()].clone() for l in o.out.lines() if !l.is_empty()]
+/// The remotes as `jj` lists them: a name and its address on each line. Nothing if they can't be read.
+pub fn run_remote_list(jj: Jj, at: str) -> str needs { std.sys.Process } {
+    match run_jj(jj, at, ["git", "remote", "list", "--ignore-working-copy"]) { .Ok(o) => o.out.clone(), .Err(_) => "" }
 }
+pub fn remote_names(list: str) -> Vec<str> { [l[0..l.find(" ") ?? l.len()].clone() for l in list.lines() if !l.is_empty()] }
 
 /// The remotes to offer for a bookmark that they don't have. With only one there's nothing to choose.
 pub fn Log.lacking(l: Log, m: Mark) -> Vec<str> {

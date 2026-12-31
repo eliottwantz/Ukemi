@@ -46,6 +46,8 @@ pub fn deeds() -> Vec<Deed> {
         deed("copy-change", "Copy the change ID", [.Repo], [])
         deed("copy-commit", "Copy the commit ID", [.Repo], [])
         deed("copy-path", "Copy the repository's path", [.Repo], [])
+        deed("hub-change", "Open the change on GitHub", [.Repo], [])
+        deed("hub-repo", "Open the repository on GitHub", [.Repo], [])
         deed("finder", "Show in Finder", [.Repo], [])
         deed("leave", "Back to the list of repositories", [.Repo], [])
 
@@ -110,6 +112,8 @@ pub fn State.deed_msg(s: State, id: str) -> Msg {
         "copy-change" => .CopyThis(if s.picked() is .Some(c) { c.change.clone() } else { "" })
         "copy-commit" => .CopyThis(if s.picked() is .Some(c) { c.id.clone() } else { "" })
         "copy-path" => .CopyThis(s.root.clone())
+        "hub-change" => .Browse(if s.picked() is .Some(c) { s.change_page(c) } else { "" })
+        "hub-repo" => .Browse(s.repo_page())
         "finder" => .Finder
         "refresh" => .Refresh
         "fetch" => .Fetch
@@ -181,6 +185,8 @@ pub fn State.can_do(s: State, id: str) -> bool {
         "smaller" => s.prefs.text > TEXT_LEAST
         "plain" => s.prefs.text != Settings {}.text
         "copy-change" | "copy-commit" => s.picked() is .Some(_)
+        "hub-change" => if s.picked() is .Some(c) { !s.change_page(c).is_empty() } else { false }
+        "hub-repo" => !s.repo_page().is_empty()
         "find" => s.can_seek()
         "copy" => s.sel is .Some(_)
         "fetch" | "push" | "new" => still

@@ -84,10 +84,10 @@ pub fn State.write_bar(mut s: State) -> str {
     b.deeds(s, [("bigger", ""), ("smaller", ""), ("plain", "")])
 
     b.title("M", "Change")
-    b.deeds(s, [("new", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("", ""), ("abandon", "")])
+    b.deeds(s, [("new", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("hub-change", ""), ("", ""), ("abandon", "")])
 
     b.title("M", "Repository")
-    b.deeds(s, [("fetch", ""), ("push", "Push…"), ("", "")])
+    b.deeds(s, [("fetch", ""), ("push", "Push…"), ("hub-repo", ""), ("", "")])
     let last: str = if open { if next_undo(s.log.ops) is .Some(o) { o.said() } else { "" } } else { "" }
     b.deeds(s, [("undo", about_what("Undo", last)), ("redo", "")])
 

@@ -688,3 +688,29 @@ test "a file is read with all of its lines, also when it was renamed, and its ed
         assert doing(at, .Whole { id: move id, path: "nope", was: "", op: "" }) is .Whole { file: .None, .. }
     }
 }
+
+test "a change says which remotes on GitHub have it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, far) = ("${t.path()}/one", "${t.path()}/far.git")
+        std.sys.Fs.make_dir_all(at)?
+        sample(at)?
+        let _ = jj(at, ["config", "set", "--repo", "git.sign-on-push", "false"])?
+        let git = std.sys.command("git")
+        for a in ["init", "--bare", "--quiet", far.clone()] { std.sys.arg(mut git, a) }
+        let _ = std.sys.Process.run(git)?
+        let _ = jj(at, ["git", "remote", "add", "origin", far.clone()])?
+        let _ = jj(at, ["git", "push", "--bookmark=base"])?
+        assert log_of(at, "").hubs.is_empty()
+        // From here on it's one on GitHub, which nothing here talks to.
+        let _ = jj(at, ["git", "remote", "set-url", "origin", "git@github.com:o/r.git"])?
+        let _ = jj(at, ["git", "remote", "add", "odd", "https://github.com/me/r"]) ?? ""
+        let l = log_of(at, "")
+        assert l.hubs[0] == Hub { remote: "origin", repo: "o/r" } && l.hubs[1].remote == "odd"
+        let (there, here) = (0u64, 0u64)
+        for c in l.changes { if c.sent == "origin" { there += 1 } else { assert c.sent.is_empty(); here += 1 } }
+        assert there > 0 && here > 0 && titled(l, "first \"quoted\" {\"a\": 1}").sent == "origin"
+        for c in l.changes { if c.here { assert c.sent.is_empty() } }
+    }
+}
