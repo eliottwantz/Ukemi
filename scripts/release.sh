@@ -8,9 +8,9 @@
 #
 # Once per Mac: the team's Developer ID Application certificate in the keychain, a login for Apple's notary service
 # (`xcrun notarytool store-credentials notary-profile`), `mise use -g packslip zstd`, and
-# Sealwax 0.4.0 or later.
+# Sealwax 0.5.0 or later, with its sealed room turned on.
 #
-# The update key is "Ukemi update key" in the Sealwax vault of 1Password, and its public half is assets/update-key.pub and
+# The update key is "Ukemi update key" in Sealwax, and its public half is assets/update-key.pub and
 # UPDATE_KEY in src/updates.blood. Installed copies only take what it signed, so without it nobody can update anymore.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,7 +25,7 @@ usage: scripts/release.sh [--publish | --draft | --sign | --rehearse]
   --rehearse   does everything but Apple's part and the upload; the DMG isn't for sharing
 
 UKEMI_NOTARY_PROFILE   the saved notarization login (default: notary-profile)
-UKEMI_KEY_REF          where the private update key is in the Sealwax vault of 1Password
+UKEMI_KEY              the name of the private update key in Sealwax (default: Ukemi update key)
 TEXT
 }
 say() { printf '\n==> %s\n' "$*"; }
@@ -53,7 +53,7 @@ OUT=build/release
 APP=$OUT/Ukemi.app
 DMG=$OUT/Ukemi-$VERSION.dmg
 PROFILE=${UKEMI_NOTARY_PROFILE:-notary-profile}
-KEY_REF=${UKEMI_KEY_REF:-op://Sealwax/Ukemi update key/password}
+KEY=${UKEMI_KEY:-Ukemi update key}
 # Installed copies only take updates by the team they know.
 TEAM=$(sed -n 's/^pub const UPDATE_TEAM: str = "\(.*\)"/\1/p' src/updates.blood)
 PROJECT=$(sed -n 's/^pub const PROJECT: str = "\(.*\)"/\1/p' src/updates.blood)
@@ -62,17 +62,11 @@ READY=$OUT/ready
 # There when that release is to be published, and not left as a draft.
 PUBLIC=$OUT/public
 
-# Sealwax asks on your iPhone and this Mac, and gives the key to that one script.
+# Sealwax asks on your iPhone and this Mac, once the files of the update are made, and only for what signs them.
 sign_update() {
   command -v sealwax >/dev/null || die "sealwax isn't installed, and it has the update key"
-  say "Signing the update. Approve it in Sealwax, on your iPhone or this Mac, within an hour"
-  # It starts the script without your PATH, so this names the folders of the tools it runs.
-  local tools="" tool at
-  for tool in gh packslip zstd; do
-    at=$(command -v "$tool") || die "$tool isn't installed. The top of this script has the setup"
-    tools+="$(dirname "$at"):"
-  done
-  sealwax run --stdin "$KEY_REF" --env "PATH=$tools/usr/bin:/bin:/usr/sbin:/sbin" -- scripts/sign-update.sh ||
+  say "Making the update, then signing it. Approve that in Sealwax, on your iPhone or this Mac, within an hour"
+  SEALWAX_KEY=$KEY scripts/sign-update.sh ||
     die "the update isn't signed and uploaded. The app is ready, so to try only this part again: mise run release:sign"
   # Signing it twice would make a second draft.
   rm -f "$READY"

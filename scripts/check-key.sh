@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the private update key matches assets/update-key.pub, by signing a file that's thrown away. It publishes
 # nothing. Run it with:
-#   sealwax run --stdin 'op://Sealwax/Ukemi update key/password' --env PATH -- scripts/check-key.sh
+#   sealwax run --stdin 'Ukemi update key' --tool packslip --file assets/update-key.pub -- scripts/check-key.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ ! -t 0 ]] || { echo "check-key: run this through sealwax" >&2; exit 1; }

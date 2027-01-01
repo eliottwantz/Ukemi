@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stands in for packslip while sign-update.sh runs, because that's first in its PATH. What signs goes through Sealwax, which
+# asks you first: packslip then runs in the sealed room, with only the files of this release, and reaches only the public
+# log. Everything else goes straight to the real one.
+set -euo pipefail
+REAL=${SEALWAX_PACKSLIP:?run scripts/release.sh --sign}
+[[ ${1:-} == create ]] || exec "$REAL" "$@"
+IN=build/release/update OUT=build/release/signed
+ARGS=(create) FILES=()
+shift
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    # The room gives back a whole folder, and the files to sign can't be in it.
+    --out) ARGS+=(--out "$OUT"); shift 2; continue ;;
+    x-patch=asset:"$IN"/*) FILES+=(--file "${1#x-patch=asset:}") ;;
+    "$IN"/*:darwin/arm64) FILES+=(--file "${1%:darwin/arm64}") ;;
+  esac
+  ARGS+=("$1")
+  shift
+done
+rm -rf "$OUT"
+SITES=(--site rekor.sigstore.dev)
+[[ " ${ARGS[*]} " != *" --no-log "* ]] || SITES=()
+sealwax run --stdin "$SEALWAX_KEY" "${FILES[@]}" --result "$OUT/" ${SITES[@]+"${SITES[@]}"} -- "$REAL" "${ARGS[@]}" </dev/null
+mv "$OUT/packslip.sigstore.json" "$IN/"
+rmdir "$OUT"
