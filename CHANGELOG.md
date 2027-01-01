@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 - 2027-01-01
+
+- Built with Blood 0.0.30. Everything works as before.
+
 ## 0.3.1 - 2026-12-31
 
 - Ukemi is built with a newer version of Blood, the language it's written in. Everything works as before.
