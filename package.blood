@@ -19,6 +19,6 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["uk_*"]
-        macos: Link { c_sources: ["mac/ukemi_mac.m"], include_dirs: ["mac"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit"] }
+        macos: Link { c_sources: ["mac/ukemi_mac.m"], include_dirs: ["mac"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit", "CoreServices"] }
     }
 }

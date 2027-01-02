@@ -54,6 +54,7 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
 
     group(mut v, "Repositories") { mut v =>
         pref(mut v, "Open the last one at the start", "Instead of the list") { mut v => toggle(mut v, "Open the last one at the start", p.reopen, Settings { reopen: !p.reopen, ..p.clone() }) }
+        pref(mut v, "Follow along", "Shows what you do in a terminal or an editor as it happens. Otherwise only when you come back to Ukemi.") { mut v => toggle(mut v, "Follow along", p.live, Settings { live: !p.live, ..p.clone() }) }
         pref(mut v, "Fetch by itself", "Every so many minutes. An SSH agent may still ask you to approve.") { mut v => pick_one(mut v, [(if n == 0 { "Never" } else { "$n" }, p.fetch == n, Settings { fetch: n, ..p.clone() }) for n in [0u64, 5, 15, 30, 60]]) }
     }
 

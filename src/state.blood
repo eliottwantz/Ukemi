@@ -10,6 +10,8 @@ pub enum Msg {
     Paint(Colors)
     /// The Mac may have turned light or dark.
     MacLook
+    /// Something changed in these folders of the repository, and whether the window can be seen.
+    Saw { folders: Vec<str>, seen: bool }
     /// Shows the open panel. `main.blood` answers with `Open`.
     Choose
     Open(str)
@@ -48,6 +50,8 @@ pub enum Msg {
     /// Shows what squashing the change into its parent comes to.
     Squash
     OpenFile(str)
+    /// Previews a file of the change without what the change did to it.
+    Discard(u64)
     Reveal(str)
     /// The graph is as wide as it came.
     EvenOut
@@ -263,6 +267,8 @@ pub enum Msg {
     Settle
     /// Each line goes to the earlier change that last touched it. There's no change it's dropped on.
     Absorb
+    /// Some files of the change go back to how they were before it. There's no change it's dropped on.
+    Discard
     /// Only a bookmark moves, from the one change to the other.
     Mark
 }
@@ -287,6 +293,8 @@ pub struct Move {
     pub old: Option<Age> = .None
     /// How a divergent change is settled, when it's that.
     pub rift: Option<Settle> = .None
+    /// The files that go back, when it's that: the one you clicked, and where it was before if it was renamed.
+    pub paths: Vec<str> = []
     /// The bookmark that moves, when it's that, and whether it goes to something on top of where it was.
     pub mark: str = ""
     pub ahead: bool = false
@@ -310,6 +318,9 @@ pub struct Move {
     pub left: bool = false
 }
 
+/// What's to be done, without what came of it.
+pub fn Move.plan(m: Move) -> Move { Move { op: "", on: "", why: "", note: "", changed: 0, torn: 0, mended: 0, gone: 0, made: 0, settled: 0, rifts: 0, into: 0, left: false, ..m.clone() } }
+
 /// What the strip above the bottom bar says or asks, when there's no preview.
 pub enum Ask { Trouble(str), UndoEdits(str), Abandon { rev: str, name: str }, UndoFar { on: str, space: str, said: str }, Remove { name: str, root: str, lost: Vec<str>, on: str }, Push { lines: Vec<str>, on: str, args: Vec<str>, first: Vec<str> } }
 
@@ -319,7 +330,7 @@ pub struct Draft { pub change: str, pub text: Edit }
 @derive(Copy) pub struct Pull { pub row: u64, pub x: f32, pub y: f32, pub far: bool }
 
 /// The job that has the repository to itself. There's never more than one, so that `jj` has nothing to reconcile.
-@derive(Copy, Eq, Show) pub enum Doing { Nothing, Listing, Acting, Trying, Planning }
+@derive(Copy, Eq, Show) pub enum Doing { Nothing, Listing, Looking, Acting, Trying, Planning }
 
 pub struct Held { pub what: What, pub doing: Doing, pub label: str }
 
@@ -412,6 +423,18 @@ pub struct State {
     pub held: Option<Held> = .None
     /// Something changed meanwhile, so the graph has to be asked for again.
     pub again: bool = false
+    /// Where something changed in the repository since it was last looked at, and when that was.
+    pub touched: Set<str> = Set.new()
+    pub looked_at: i64 = 0
+    /// Folders where what changed made no difference, such as those a build writes to.
+    pub dull: Set<str> = Set.new()
+    /// What the look that's going on is for, and whether that may be something you did here.
+    pub seeing: Set<str> = Set.new()
+    pub own_doing: bool = false
+    /// The repository that's watched for that.
+    pub watching: str = ""
+    /// Nothing of the window can be seen.
+    pub unseen: bool = false
     /// The next graph picks the working copy.
     pub to_here: bool = false
     pub asks: Option<Ask> = .None
@@ -439,6 +462,9 @@ pub struct State {
     pub diff_error: str = ""
     /// The commit that `rows` are of.
     pub drawn: str = ""
+    /// Its change, and whether that was rewritten: what's shown is from before, until the diff of what it is now is here.
+    pub drawn_of: str = ""
+    pub late: bool = false
     pub rows: Vec<Row> = []
     pub heights: Vec<f32> = []
     pub diff_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 0.0)
@@ -675,17 +701,52 @@ pub fn State.shows_taken(s: State) -> bool { s.drawn.contains("..") }
 /// Whether what's picked has lines that could go to earlier changes.
 pub fn State.can_absorb(s: State) -> bool { if s.picked() is .Some(c) { s.can_write() && !c.empty } else { false } }
 
+/// Whether files of the diff that's shown can go back to how they were before the change.
+pub fn State.can_discard(s: State) -> bool { s.idle() && s.can_write() && !s.cuts() && !s.shows_ages() && !s.shows_rifts() && !s.shows_marks() && !s.shows_times() && !s.shows_solve() }
+
 /// Shows what's picked: its diff at once if it's kept, or asks for it.
 pub fn State.reshow(mut s: State) { s.show() }
 priv fn State.show(mut s: State) {
     s.want_rifts()
     s.want_ages()
     let id: str = if s.picked() is .Some(c) { s.diff_id(c) } else { "" }
-    if id != s.drawn { s.drawn = id.clone(); s.diff_error = ""; s.reflow(true) }
-    if id.is_empty() || s.diff() is .Some(_) || !s.diffing.is_empty() || !s.diff_error.is_empty() { return }
+    let of: str = if s.picked() is .Some(c) { c.change.clone() } else { "" }
+    if id == s.drawn { s.late = false } else {
+        // A change that was rewritten is shown as it was until it's here, and then where you were in it.
+        let same = of == s.drawn_of && s.dropped is .None && !id.contains("..") && !s.drawn.contains("..") && s.diff() is .Some(_)
+        let here = false
+        for d in s.diffs { if d.id == id { here = true } }
+        s.diff_error = if same && !here && s.late { s.diff_error.clone() } else { "" }
+        if same && !here && s.diff_error.is_empty() { s.late = true } else {
+            let at: Option<(str, f32)> = if same { s.diff_place() } else { .None }
+            s.late = false
+            s.drawn = id.clone()
+            s.reflow(!same)
+            if at is .Some(x) { s.go_place(x.0, x.1) }
+        }
+    }
+    s.drawn_of = move of
+    if id.is_empty() || (!s.late && s.diff() is .Some(_)) || !s.diffing.is_empty() || !s.diff_error.is_empty() { return }
     s.diffing = id.clone()
     let op: str = if s.dropped is .Some(m) { m.op.clone() } else { "" }
     s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Diff { id: move id, op }, around: s.prefs.around })
+}
+
+/// Where the diff is scrolled to: the file at the top, and how far into it.
+priv fn State.diff_place(s: State) -> Option<(str, f32)> {
+    let off = ui.engine.points(s.diff_list.offset())
+    let top: f32 = 0.0
+    let at: Option<(u64, f32)> = .None
+    for i in 0..s.rows.len() { if top > off { break }; if s.rows[i] is .Head(f) { at = .Some((f, off - top)) }; top += s.heights[i] }
+    let x = at ?? return .None
+    if s.diff() is .Some(d) { .Some((d.files[x.0].path.clone(), x.1)) } else { .None }
+}
+priv fn State.go_place(mut s: State, path: str, by: f32) {
+    let top: f32 = 0.0
+    for i in 0..s.rows.len() {
+        if s.rows[i] is .Head(f) { if s.diff() is .Some(d) { if d.files[f].path == path { let _ = s.diff_list.scroll_to(ui.engine.units(top + by)); return } } }
+        top += s.heights[i]
+    }
 }
 
 /// Scrolls the graph so that what's picked is in sight.
@@ -701,7 +762,7 @@ priv fn State.start(mut s: State, at: str, move what: What, doing: Doing, label:
     s.seq += 1
     s.doing = doing
     s.label = label.clone()
-    let find: str = if what is .Log { .. } { s.hunting = s.hunt.clone(); s.hunt.clone() } else { "" }
+    let find: str = if what is .Log { .. } || what is .Look { .. } { s.hunting = s.hunt.clone(); s.hunt.clone() } else { "" }
     s.outbox.push(Job { seq: s.seq, at: at.clone(), what: move what, most: s.reach(), find: move find })
 }
 
@@ -752,6 +813,7 @@ pub fn State.wake(mut s: State) {
         if by != 0.0 { let _ = s.diff_list.scroll_by(by); s.take_over(c.0, c.1) }
     } }
     s.fetch_when_due()
+    s.look_when_due()
     s.grow()
 }
 /// Starts picking lines of what's shown.
@@ -793,7 +855,18 @@ pub fn State.ask(mut s: State, at: str) {
     if s.doing != Doing.Nothing || s.dropped is .Some(_) { s.again = true; return }
     s.again = false
     let revset = s.revset()
+    // It shows all of that.
+    s.touched.clear()
+    s.looked_at = s.now
     s.start(at, .Log { revset: move revset }, .Listing, "Working…")
+}
+
+/// Asks whether what changed made a difference.
+pub fn State.look(mut s: State) {
+    let (at, revset, op) = (s.root.clone(), s.revset(), s.last_op())
+    s.seeing = std.mem.replace(mut s.touched, Set.new())
+    s.looked_at = s.now
+    s.start(at, .Look { revset: move revset, op: move op }, .Looking, "")
 }
 
 /// Runs something that needs the repository to itself, now or right after what's running.
@@ -806,7 +879,7 @@ pub fn State.run(mut s: State, move what: What, doing: Doing, label: str) {
 }
 
 /// Whether nothing that changes the repository is running or about to. A second press does nothing.
-pub fn State.idle(s: State) -> bool { !s.root.is_empty() && s.held is .None && (s.doing == Doing.Nothing || s.doing == Doing.Listing) }
+pub fn State.idle(s: State) -> bool { !s.root.is_empty() && s.held is .None && (s.doing == Doing.Nothing || s.doing == Doing.Listing || s.doing == Doing.Looking) }
 
 pub fn State.act(mut s: State, move args: Vec<str>, on: str, label: str) { s.run(.Act { args: move args, on: on.clone() }, .Acting, label) }
 
@@ -845,6 +918,8 @@ priv fn State.close(mut s: State) {
     s.doing = .Nothing
     s.held = .None
     s.again = false
+    s.touched.clear()
+    s.dull.clear()
     s.to_here = false
     s.asks = .None
     s.note = ""
@@ -995,6 +1070,17 @@ priv fn State.take_log(mut s: State, move l: Log) {
     s.run(.Torn { id: move newer }, .Planning, "Reading the conflicts again…")
 }
 
+/// Takes a graph that you didn't ask for. What's in sight stays where it is.
+priv fn State.take_look(mut s: State, move l: Log) {
+    let off = ui.engine.points(s.list.offset())
+    let high = s.row_h()
+    let top = (off / high).to_u64()
+    let first: Option<Change> = if off > 0.0 && top < s.log.changes.len() { .Some(s.log.changes[top].clone()) } else { .None }
+    s.take_log(move l)
+    if first is .None { let _ = s.list.scroll_to(ui.engine.units(off)) }
+    if first is .Some(c) { let _ = s.list.scroll_to(ui.engine.units(if s.find(c) is .Some(i) { i.to_f32() * high + off - top.to_f32() * high } else { off })) }
+}
+
 /// Where a change is in the graph: the same commit, or else what it was rewritten to.
 priv fn State.find(s: State, c: Change) -> Option<u64> {
     let now: Option<u64> = .None
@@ -1042,7 +1128,7 @@ priv fn State.take_try(mut s: State, move l: Log, op: str, on: str) {
     for c in before.changes { was.insert(c.change.clone(), c.torn); ids.insert(c.id.clone()) }
     let now: Set<str> = Set.new()
     let fresh: Set<str> = Set.new()
-    let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), rift: m.rift.clone(), mark: m.mark.clone(), ahead: m.ahead, op: op.clone(), on: on.clone(), note: m.note.clone() }
+    let next = Move { op: op.clone(), on: on.clone(), note: m.note.clone(), ..m.plan() }
     // Of a list that isn't whole, some are only past its end.
     let part = before.more || l.more
     let came: Set<str> = Set.new()
@@ -1111,6 +1197,7 @@ pub fn move_args(m: Move) -> Vec<str> {
         // That's a `Mend`, and a `Settle`.
         .Solve | .Settle => []
         .Old => ["restore", "--from=${if m.old is .Some(a) { a.id.clone() } else { "none()" }}", "--into=${m.from.rev()}"]
+        .Discard => { let all: Vec<str> = ["restore", "--changes-in=${m.from.rev()}"]; for p in m.paths { all.push("root-file:${quoted(p)}") }; all }
         // It may go backwards: the preview says so.
         .Mark => ["bookmark", "move", exact(m.mark), "--to=${m.onto.rev()}", "--allow-backwards"]
         .Absorb => ["absorb", "--from=${m.from.rev()}"]
@@ -1221,9 +1308,26 @@ priv fn State.take_in(mut s: State, move a: Answer) {
         .Ages { id, ages } => s.take_ages(id, move ages, "")
         .BadAges { id, why } => s.take_ages(id, [], why)
         .Rifts { key, rifts, why } => s.take_rifts(key, move rifts, why)
-        .Log(l) => {
+        .Same => {
             if seq != s.seq { return }
             s.doing = .Nothing
+            s.end_look(false)
+            s.next()
+        }
+        .Log(l) => {
+            if seq != s.seq { return }
+            let looked = s.doing == Doing.Looking
+            s.doing = .Nothing
+            if looked {
+                s.end_look(true)
+                // You started something meanwhile that this would break off.
+                if !s.is_calm() { s.touched.insert("@"); s.next(); return }
+                // That may be over as soon as the other program is done.
+                if l.stale && !s.log.stale { s.touched.insert("@") }
+                s.take_look(move l)
+                s.next()
+                return
+            }
             let root = l.root.clone()
             s.remember(root)
             s.take_log(move l)
@@ -1242,6 +1346,7 @@ priv fn State.take_in(mut s: State, move a: Answer) {
         .Did(said) => {
             if seq != s.seq { return }
             s.doing = .Nothing
+            s.own_doing = true
             if !s.saving.is_empty() { let done = std.mem.take(mut s.saving); s.drafts.retain { d => d.change != done }; s.typing = false }
             if s.naming { s.naming = false; s.renaming = ""; s.mark_field.set("") }
             s.note = note_of(said)
@@ -1278,7 +1383,7 @@ priv fn State.take_in(mut s: State, move a: Answer) {
             s.to_here = false
             if s.dropped is .Some(m) {
                 // What you said yes to isn't what you'd get.
-                let next = Move { from: m.from.clone(), onto: m.onto.clone(), how: m.how, cut: m.cut.clone(), mend: m.mend.clone(), past: m.past.clone(), old: m.old.clone(), rift: m.rift.clone(), mark: m.mark.clone(), ahead: m.ahead, op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview." }
+                let next = Move { op: m.op.clone(), on: m.on.clone(), note: "The repository changed, so this is a new preview.", ..m.plan() }
                 s.dropped = .Some(move next)
                 s.try_move()
                 // If you say no, the graph isn't what it was either.
@@ -1371,6 +1476,8 @@ priv fn State.take_in(mut s: State, move a: Answer) {
         .BadDiff { id, why } => {
             if id != s.diffing { return }
             s.diffing = ""
+            // There's nothing better to show than that.
+            if s.late { s.late = false; s.drawn = id.clone(); s.reflow(true) }
             if id == s.drawn { s.diff_error = move why }
             s.show()
         }
@@ -1379,7 +1486,7 @@ priv fn State.take_in(mut s: State, move a: Answer) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // Whatever you did, the button may be gone, or do something else now.
-    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Update(.Updater { .. }) || msg is .Update(.Wake) || msg is .Toast(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
+    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Saw { .. } || msg is .Update(.Updater { .. }) || msg is .Update(.Wake) || msg is .Toast(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
     if !still && s.tip is .Some(_) { s.end_tip() }
     if !still && s.hinting_revs && !(msg is .Type(_) || msg is .StepHint(_) || msg is .TakeHint(_) || msg is .OnEdge(_)) { s.end_hints() }
     if !still && !(msg is .Cut) { s.cut_due = "" }
@@ -1391,6 +1498,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 
 priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Saw { folders, seen } => { s.unseen = !seen; for f in folders { s.touched.insert(f.clone()) }; s.look_when_due() }
         .Tick | .Choose | .MacLook | .CopyThis(_) | .Browse(_) | .Finder => {}
         .ForgetAll => { s.recent.clear(); s.save_recent = true }
         .Paint(c) => { s.colors = c; s.save_prefs = true }
@@ -1466,6 +1574,13 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.marking = false; s.spacing = false
             s.timing = false
             s.dropped = .Some(Move { from: s.log.changes[s.at].clone(), onto: s.log.changes[i].clone(), how: .Squash })
+            s.try_move()
+        }
+        .Discard(i) => {
+            if !s.can_discard() { return }
+            let paths: Vec<str> = if s.diff() is .Some(d) { if i >= d.files.len() { return }; let f = d.files[i]; if f.was.is_empty() || f.was == f.path { [f.path.clone()] } else { [f.path.clone(), f.was.clone()] } } else { return }
+            let c = s.log.changes[s.at].clone()
+            s.dropped = .Some(Move { from: c.clone(), onto: move c, how: .Discard, paths: move paths })
             s.try_move()
         }
         .EvenOut => { s.grabbed = false; let to = Settings {}.side.to_f32(); update(mut s, .Split(to), mut cmds); s.keep_split() }
@@ -1588,7 +1703,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let .Some(m) = s.dropped else { return }
             if s.doing == Doing.Acting || m.how == how { return }
             // What's shown stays until the next preview is here.
-            s.dropped = .Some(Move { from: m.from.clone(), onto: m.onto.clone(), how, cut: m.cut.clone(), op: m.op.clone(), on: m.on.clone() })
+            s.dropped = .Some(Move { how, op: m.op.clone(), on: m.on.clone(), ..m.plan() })
             s.try_move()
         }
         .Yes => {

@@ -28,3 +28,11 @@ uint32_t uk_open_oxblood(const uint8_t *link, size_t link_n, const uint8_t *url,
 uint64_t uk_window_keep(const uint8_t *path, size_t n);
 // Writes that down now, before the app quits.
 void uk_window_save(void);
+// Watches the repository in the folder at `path`, or nothing if that's empty. There's something to read when its files,
+// its operations or its branches in Git change.
+void uk_watch(const uint8_t *path, size_t n);
+// The folders in it that changed since the last time, one on each line: "." for its own, "@" for what isn't files.
+// Returns how much it wrote.
+uint64_t uk_watched(uint8_t *out, size_t room);
+// 0 while nothing of the window can be seen.
+uint32_t uk_in_sight(void);

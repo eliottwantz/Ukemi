@@ -169,6 +169,8 @@ pub struct Job { pub seq: u64, pub at: str, pub what: What, pub most: u64 = MOST
 pub enum What {
     /// Everything about the repository at `at`. An empty revset is your own default.
     Log { revset: str }
+    /// The same, if the repository isn't as it was after the operation `op` anymore, or if files were edited since.
+    Look { revset: str, op: str }
     /// The same list with more of it, as it was after the operation `op`: that's what's shown.
     More { revset: str, op: str }
     /// `op` is the preview it's in, or empty. An `id` such as `old..new` is what was added to a commit when it was
@@ -208,6 +210,8 @@ pub enum What {
 
 pub enum Found {
     Log(Log)
+    /// Nothing is different.
+    Same
     Bad(str)
     More { revset: str, op: str, changes: Vec<Change>, knots: Vec<Knot>, more: bool }
     NoMore { revset: str, op: str, why: str }
@@ -605,6 +609,12 @@ pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std
     let jj = Jj { path: any.path.clone(), env: any.env.clone(), tmp: any.tmp.clone(), most: job.most, find: job.find.clone() }
     let got: Found = match job.what {
         .Log { revset } => match move run_log(jj, job.at, revset, "") { .Ok(l) => .Log(move l), .Err(e) => .Bad(move e) }
+        .Look { revset, op } => {
+            let now = settled(jj, job.at)
+            // Another `jj` may be between recording what it did and writing the files. Until then the workspace looks stale.
+            if now is .Err(_) { std.time.sleep(std.time.millis(400)); now = settled(jj, job.at) }
+            if now is .Ok(n) && n == op { .Same } else { match move run_log(jj, job.at, revset, "") { .Ok(l) => .Log(move l), .Err(e) => .Bad(move e) } }
+        }
         .More { revset, op } => run_more(jj, job.at, revset, op)
         .Diff { id, op } => {
             let args = diff_args(id, op)

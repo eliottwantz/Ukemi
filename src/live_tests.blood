@@ -1,0 +1,115 @@
+/// Following along, and putting a file back.
+namespace ukemi
+
+/// A look that's due is asked for, and nothing else is.
+priv fn look(mut s: State, folders: Vec<str>) -> Option<Job> needs { std.test.Asserts } {
+    go(mut s, .Saw { folders: folders.clone(), seen: true })
+    if s.outbox.is_empty() { return .None }
+    let j = job(mut s)
+    assert j.what is .Look { .. }
+    .Some(j)
+}
+
+test "what changes elsewhere is looked at, once at a time" {
+    let s = opened([("1", "a"), ("2", "b")])
+    s.log.ops = [Op { id: "op1", text: "x" }]
+    s.now = 100
+    let j = look(mut s, ["src"]) ?? Job { seq: 0, at: "", what: .Words }
+    assert j.what is .Look { op, .. } && op == "op1"
+    // It isn't called work, and doesn't stop you from doing something.
+    assert s.doing == Doing.Looking && s.idle()
+    assert look(mut s, ["src"]) is .None
+    s.take(Answer { seq: j.seq, got: .Same })
+    assert s.doing == Doing.Nothing
+    // What came meanwhile is next, and that folder takes longer by now.
+    s.now = 102
+    s.wake()
+    assert s.outbox.is_empty() && s.is_due()
+    s.now = 105
+    s.wake()
+    let k = job(mut s)
+    s.take(Answer { seq: k.seq, got: .Log(log([("1", "a2"), ("2", "b")])) })
+    // It did matter this time, and the diff from before stays until the new one is here.
+    assert s.dull.len() == 0 && s.drawn == "a" && s.late && !s.can_cut() && s.rows.len() > 0
+    let d = job(mut s)
+    std.test.assert_eq("diff", diff_of(d), "a2")
+    s.take(Answer { seq: d.seq, got: a_diff("a2") })
+    assert s.drawn == "a2" && !s.late && s.rows.len() > 0
+}
+
+test "a folder of a build doesn't slow down the others" {
+    let s = opened([("1", "a")])
+    s.now = 100
+    let j = look(mut s, ["target/debug/one"]) ?? Job { seq: 0, at: "", what: .Words }
+    s.take(Answer { seq: j.seq, got: .Same })
+    s.now = 102
+    assert look(mut s, ["target/debug/two"]) is .None
+    assert look(mut s, ["src"]) is .Some(_)
+}
+
+test "nothing is taken from under you" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    s.now = 100
+    // The drag begins while it's looking.
+    let j = look(mut s, ["@"]) ?? Job { seq: 0, at: "", what: .Words }
+    go(mut s, .Drag { row: 0, x: 200.0, y: 110.0 })
+    s.take(Answer { seq: j.seq, got: .Log(log([("4", "d"), ("1", "a"), ("2", "b"), ("3", "c")])) })
+    assert s.pull is .Some(_) && s.log.changes.len() == 3
+    s.now = 110
+    s.wake()
+    assert s.outbox.is_empty()
+    go(mut s, .LetGo { row: 0, done: false })
+    // Neither is a window that nobody sees, and one you turned it off in.
+    go(mut s, .Saw { folders: [], seen: false })
+    assert s.outbox.is_empty() && !s.is_due()
+    s.prefs.live = false
+    go(mut s, .Saw { folders: [], seen: true })
+    assert s.outbox.is_empty()
+    s.prefs.live = true
+    assert look(mut s, []) is .Some(_)
+}
+
+test "the graph stays where you scrolled it" {
+    let ids: Vec<(str, str)> = [("$i", "x$i") for i in 0..100]
+    let s = opened(ids)
+    s.now = 100
+    go(mut s, .WheelLog(ROW_H * 20.0 + 7.0))
+    let j = look(mut s, ["@"]) ?? Job { seq: 0, at: "", what: .Words }
+    let more: Vec<(str, str)> = [("new", "n")]
+    for x in ids { more.push(x.clone()) }
+    s.take(Answer { seq: j.seq, got: .Log(log(more)) })
+    assert s.log.changes.len() == 101
+    std.test.assert_eq("offset", "${ui.engine.points(s.list.offset())}", "${ROW_H * 21.0 + 7.0}")
+}
+
+test "a look lists only what's different, and a file goes back to how it was" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        sample(at)?
+        let l = log_of(at, "")
+        let op = l.ops[0].id.clone()
+        assert doing(at, .Look { revset: "", op: op.clone() }) is .Same
+        std.sys.write_text("$at/a.txt", "one\nTWO\nthree\n")?
+        std.sys.write_text("$at/c 1.txt", "c\n")?
+        let s = State { root: at.clone() }
+        if doing(at, .Look { revset: "", op: op.clone() }) is .Log(n) { assert n.ops[0].id != op; s.log = n.clone() } else { assert false }
+        for i in 0..s.log.changes.len() { if s.log.changes[i].here { s.at = i } }
+        s.reshow()
+        let d = job(mut s)
+        s.take(Answer { seq: d.seq, got: doing(at, d.what) })
+        let which: u64 = 9
+        if s.diff() is .Some(d) { for i in 0..d.files.len() { if d.files[i].path == "c 1.txt" { which = i } } }
+        go(mut s, .Discard(which))
+        let j = job(mut s)
+        std.test.assert_eq("args", args_of(j), "restore --changes-in=${s.log.changes[s.at].rev()} root-file:\"c 1.txt\"")
+        s.take(Answer { seq: j.seq, got: doing(at, j.what) })
+        assert s.previews() && std.sys.Fs.exists("$at/c 1.txt")?
+        s.outbox.clear()
+        go(mut s, .Yes)
+        assert doing(at, job(mut s).what) is .Did(_)
+        assert !(std.sys.Fs.exists("$at/c 1.txt")?)
+        std.test.assert_eq("the other file", std.sys.Fs.read_text("$at/a.txt")?, "one\nTWO\nthree\n")
+    }
+}

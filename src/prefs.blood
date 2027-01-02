@@ -24,6 +24,8 @@ namespace ukemi
     pub ask_abandon: bool = false
     /// Opens the last repository when the app starts.
     pub reopen: bool = false
+    /// Shows what other programs do in the repository as it happens.
+    pub live: bool = true
     /// Minutes between two fetches that you didn't ask for, or 0 for never.
     pub fetch: u64 = 0
     pub keys: Vec<Bind> = []

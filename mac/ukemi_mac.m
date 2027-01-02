@@ -1,7 +1,11 @@
 // What Ukemi asks macOS by itself: whether the Mac is light or dark, to hear when that changes, and the menu bar.
 #import <AppKit/AppKit.h>
+#include <CoreServices/CoreServices.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <objc/runtime.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include "ukemi_mac.h"
 
@@ -341,4 +345,102 @@ uint64_t uk_window_keep(const uint8_t *path, size_t n) {
     if (!(w >= 200 && w <= 20000 && h >= 200 && h <= 20000)) return 0;
     g_place = was;
     return (uint64_t)w << 32 | (uint64_t)h;
+}
+
+// What changes in the repository that's open. FSEvents only says in which folder.
+static FSEventStreamRef g_stream = NULL;
+static dispatch_queue_t g_watch_queue = nil;
+static NSLock *g_watch_lock = nil;
+static NSMutableOrderedSet<NSString *> *g_touched = nil;
+static NSString *g_watch_root = nil, *g_watch_heads = nil;
+
+// The path without links in it, which is how FSEvents writes them.
+static NSString *real_path(NSString *path) {
+    char all[PATH_MAX];
+    return realpath(path.fileSystemRepresentation, all) ? [NSFileManager.defaultManager stringWithFileSystemRepresentation:all length:strlen(all)] : path;
+}
+
+static bool is_in(NSString *path, NSString *folder) { return [path isEqualToString:folder] || [path hasPrefix:[folder stringByAppendingString:@"/"]]; }
+
+// What to say of a folder that changed, or nil if it's about nothing that shows.
+static NSString *touched(NSString *path) {
+    while (path.length > 1 && [path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
+    if (is_in(path, g_watch_heads)) return @"@";
+    if ([path isEqualToString:g_watch_root]) return @".";
+    if (!is_in(path, g_watch_root)) return nil;
+    NSString *in = [path substringFromIndex:g_watch_root.length + 1];
+    // A commit or a fetch with Git. `jj` keeps refs of its own next to these.
+    for (NSString *refs in @[@".git/refs/heads", @".git/refs/remotes", @".git/refs/tags", @".git/logs"]) if (is_in(in, refs)) return @"@";
+    for (NSString *part in in.pathComponents) if ([part isEqualToString:@".git"] || [part isEqualToString:@".jj"]) return nil;
+    return [in containsString:@"\n"] ? @"." : in;
+}
+
+static void heard(ConstFSEventStreamRef stream, void *info, size_t n, void *paths, const FSEventStreamEventFlags flags[], const FSEventStreamEventId ids[]) {
+    (void)stream; (void)info; (void)flags; (void)ids;
+    NSArray<NSString *> *all = (__bridge NSArray *)paths;
+    bool some = false;
+    [g_watch_lock lock];
+    for (size_t i = 0; i < n; i++) {
+        NSString *what = touched(all[i]);
+        if (!what) continue;
+        some = true;
+        // With this many, which ones doesn't matter.
+        if (g_touched.count < 500) [g_touched addObject:what];
+    }
+    [g_watch_lock unlock];
+    if (some) tell();
+}
+
+void uk_watch(const uint8_t *path, size_t n) {
+    if (!g_watch_lock) {
+        g_watch_lock = [NSLock new];
+        g_touched = [NSMutableOrderedSet new];
+        g_watch_queue = dispatch_queue_create("com.develiott.Ukemi.watch", DISPATCH_QUEUE_SERIAL);
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil usingBlock:^(NSNotification *note) { if (note.object == g_window) tell(); }];
+    }
+    if (g_stream) {
+        FSEventStreamStop(g_stream);
+        FSEventStreamInvalidate(g_stream);
+        FSEventStreamRelease(g_stream);
+        g_stream = NULL;
+        // One that's being told of something right now is done after this.
+        dispatch_sync(g_watch_queue, ^{});
+    }
+    [g_watch_lock lock];
+    [g_touched removeAllObjects];
+    [g_watch_lock unlock];
+    NSString *root = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
+    if (!root.length) return;
+    g_watch_root = real_path(root);
+    // In a workspace that was added to a repository, this is a file that says where that is.
+    NSString *inside = [g_watch_root stringByAppendingPathComponent:@".jj"];
+    NSString *repo = [inside stringByAppendingPathComponent:@"repo"];
+    BOOL folder = NO;
+    if ([NSFileManager.defaultManager fileExistsAtPath:repo isDirectory:&folder] && !folder) {
+        NSString *to = [NSString stringWithContentsOfFile:repo encoding:NSUTF8StringEncoding error:nil];
+        if (to.length) repo = to.isAbsolutePath ? to : [inside stringByAppendingPathComponent:to];
+    }
+    g_watch_heads = [real_path(repo) stringByAppendingPathComponent:@"op_heads"];
+    NSMutableArray<NSString *> *all = [NSMutableArray arrayWithObject:g_watch_root];
+    if (!is_in(g_watch_heads, g_watch_root)) [all addObject:g_watch_heads];
+    g_stream = FSEventStreamCreate(NULL, heard, NULL, (__bridge CFArrayRef)all, kFSEventStreamEventIdSinceNow, 0.25, kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer);
+    if (!g_stream) return;
+    FSEventStreamSetDispatchQueue(g_stream, g_watch_queue);
+    FSEventStreamStart(g_stream);
+}
+
+uint64_t uk_watched(uint8_t *out, size_t room) {
+    if (!g_watch_lock) return 0;
+    [g_watch_lock lock];
+    NSData *all = [[g_touched.array componentsJoinedByString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    [g_touched removeAllObjects];
+    [g_watch_lock unlock];
+    if (all.length > room) { if (room == 0) return 0; out[0] = '.'; return 1; }
+    memcpy(out, all.bytes, all.length);
+    return all.length;
+}
+
+uint32_t uk_in_sight(void) {
+    NSWindow *win = g_window;
+    return !win || (win.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }

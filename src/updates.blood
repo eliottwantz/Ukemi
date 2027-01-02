@@ -23,7 +23,7 @@ pub fn State.habits(s: State) -> updater.Habits { updater.Habits { looks: s.pref
 
 /// What a restart now would lose or break off, or nothing.
 fn State.unfinished(s: State) -> str {
-    if s.doing != Doing.Nothing && s.doing != Doing.Listing { return "Wait until jj is done, then restart." }
+    if s.doing != Doing.Nothing && s.doing != Doing.Listing && s.doing != Doing.Looking { return "Wait until jj is done, then restart." }
     if !s.drafts.is_empty() { return "Save or cancel the description you're writing first." }
     if s.cutting { return "Finish or cancel the split first." }
     if s.solve is .Some(v) { if !v.undo.is_empty() || s.shows_solve() { return "Finish or cancel resolving conflicts first." } }

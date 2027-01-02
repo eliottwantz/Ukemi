@@ -63,6 +63,7 @@ priv fn State.file_pop(s: State, i: u64, mut b: Bar) {
     b.item(BarItem { label: if twin { "Show in one column" } else { "Show side by side" }, chord: s.chord_for("beside"), msg: if twin { .Some(.Beside) } else if s.can_beside() { .Some(.TwinFile(i)) } else { .None } })
     b.deeds(s, [("find", "Find in the diff…"), ("", "")])
     if s.cuts() { b.item(BarItem { label: "Pick the whole file", on: s.file_much(i) == Much.All, msg: .Some(.CutFile(i)) }) } else { b.item(BarItem { label: "Split this file off…", chord: s.chord_for("split"), msg: if s.idle() && s.can_cut() { .Some(.CutOff(i)) } else { .None } }) }
+    b.item(BarItem { label: "Discard its edits…", msg: if s.can_discard() { .Some(.Discard(i)) } else { .None } })
     b.rule()
     b.item(BarItem { label: "Copy path", msg: .Some(.CopyThis(f.path.clone())) })
     b.item(BarItem { label: "Copy full path", msg: .Some(.CopyThis("${s.root}/${f.path}")) })

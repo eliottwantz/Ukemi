@@ -22,6 +22,12 @@ pub extern service Mac {
     /// Keeps where the window is in that file, and opens it there. The size it had: the width above 32 bits, or 0.
     fn window_keep(path: [u8]) -> u64 = "uk_window_keep"
     fn window_save() = "uk_window_save"
+    /// Says when something changes in the repository at that path, or stops that if it's empty. Then there's something
+    /// to read, and `watched` writes down in which folders.
+    fn watch(path: [u8]) = "uk_watch"
+    fn watched(mut out: [u8]) -> u64 = "uk_watched"
+    /// 0 while nothing of the window can be seen.
+    fn in_sight() -> u32 = "uk_in_sight"
 }
 
 /// The one part another task calls: it wakes the window.

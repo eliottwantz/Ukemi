@@ -97,6 +97,7 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
                 return
             }
             if m.old is .Some(a) { say(mut v, "to", "with its files as they were ${ago(s.now, a.at)}", 12.5, ui.FACE_REGULAR, MUTED); return }
+            if m.how == How.Discard && m.paths.len() > 0 { say(mut v, "to", "without its edits to", 12.5, ui.FACE_REGULAR, MUTED); clipped(mut v, "file", m.paths[0], room, 12.5, ui.FACE_SEMIBOLD, TEXT); return }
             if m.how == How.Mark { say(mut v, "to", "gets the bookmark", 12.5, ui.FACE_REGULAR, MUTED); chip(mut v, "mk", m.mark, VIOLET); return }
             if m.how == How.Absorb { say(mut v, "to", "absorbed into the changes that last touched its lines", 12.5, ui.FACE_REGULAR, MUTED); return }
             say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
@@ -163,7 +164,7 @@ pub fn foot(s: State, mut v: ui.View<Msg>) {
             if still && next_undo(ops) is .Some(_) { tool(s, mut v, "undo", Tool { icon: "arrow.uturn.backward", label: "Undo", id: "undo" }, .Undo) }
             if still && can_redo(ops) { tool(s, mut v, "redo", Tool { icon: "arrow.uturn.forward", label: "Redo", id: "redo" }, .Redo) }
             let room = std.num.max<f32>(s.w - 330.0, 60.0)
-            if s.doing != Doing.Nothing && s.doing != Doing.Listing { say(mut v, "doing", s.label, 12.0, ui.FACE_REGULAR, TEXT) } else if !s.note.is_empty() { clipped(mut v, "note", s.note, room, 12.0, ui.FACE_REGULAR, TEXT) } else if ops.len() > 0 {
+            if s.doing != Doing.Nothing && s.doing != Doing.Listing && s.doing != Doing.Looking { say(mut v, "doing", s.label, 12.0, ui.FACE_REGULAR, TEXT) } else if !s.note.is_empty() { clipped(mut v, "note", s.note, room, 12.0, ui.FACE_REGULAR, TEXT) } else if ops.len() > 0 {
                 let last = ops[0]
                 let text = "Last: ${last.said()}  ·  ${ago(s.now, last.at)}"
                 // After an undo, the next one takes back something else.

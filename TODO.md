@@ -31,3 +31,4 @@
 - A `#12` opens in Oxblood only where the text says that it's a pull request: `(#12)` at the end of a title, or after “PR” or “pull request”. The others go to the browser, since Oxblood has no issues.
 - A bookmark with a slash in its name opens in the browser: in a link, Oxblood takes what follows the slash for a folder.
 - A remote whose SSH address uses a name from your SSH config isn't known to be on GitHub.
+- While Ukemi follows along, each burst of edits becomes an operation, as `jj` in a terminal would make it. Undo takes back one at a time; the timeline goes past several at once.

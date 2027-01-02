@@ -1,0 +1,40 @@
+/// Following along: what you do in a terminal, and what an editor or an agent writes, shows by itself.
+/// `mac/ukemi_mac.m` says where something changed, and then `jj` is asked whether that made a difference.
+namespace ukemi
+
+/// Seconds between two looks, and where changes made no difference so far.
+const LOOKS_S: i64 = 1
+const DULL_S: i64 = 4
+
+/// The part of the repository that a folder is in. A build writes to many folders, all in one like that.
+priv fn top_of(folder: str) -> str { let end = folder.find("/") ?? folder.len(); folder[0..end].clone() }
+
+/// Nothing is open or held that another graph would take away from under you.
+pub fn State.is_calm(s: State) -> bool {
+    let selecting = if s.sel is .Some(x) { x.live } else { false }
+    !selecting && s.pull is .None && s.dropped is .None && s.asks is .None && s.cut_from is .None && !s.push_open && !s.cutting && s.solve is .None && !s.reread && !s.grabbed
+}
+
+/// There's something to look at as soon as it's time.
+pub fn State.is_due(s: State) -> bool { s.prefs.live && !s.touched.is_empty() && !s.unseen && !s.root.is_empty() && s.doing == Doing.Nothing && s.held is .None && s.is_calm() }
+
+pub fn State.look_when_due(mut s: State) {
+    if !s.is_due() { return }
+    let dull = true
+    for f in s.touched.items_view() { if !s.dull.contains(top_of(f)) { dull = false } }
+    let since = s.now - s.looked_at
+    // The clock may have been set back.
+    if since >= 0 && since < (if dull { DULL_S } else { LOOKS_S }) { return }
+    s.look()
+}
+
+/// What was touched made a difference, or it didn't.
+pub fn State.end_look(mut s: State, found: bool) {
+    for f in std.mem.take(mut s.seeing).items_view() {
+        if f == "@" { continue }
+        let part = top_of(f)
+        // What `jj` wrote for you is shown already, so that says nothing about the folder.
+        if found { s.dull.remove(part) } else if !s.own_doing { s.dull.insert(move part) }
+    }
+    s.own_doing = false
+}

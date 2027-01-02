@@ -81,6 +81,10 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
             s.mac_light = ukemi.Mac.look_light() == 1
             let n = ukemi.Mac.chosen()
             if n >= 0 { s.run_bar(n.to_u64(), mut cmds) }
+            let room = Vec.filled<u8>(65_536, 0)
+            let wrote = ukemi.Mac.watched(mut room)
+            let folders = std.text.from_utf8_lossy(room[0..wrote])
+            ukemi.update(mut s, .Saw { folders: if folders.is_empty() { [] } else { folders.split("\n") }, seen: ukemi.Mac.in_sight() == 1 }, mut cmds)
         }
         .CopyThis(text) => if !text.is_empty() && ui.engine.host_clipboard_write(host, text) { s.note = "Copied ${text}" }
         .Browse(url) => if !url.is_empty() {
@@ -97,6 +101,8 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
     let out = std.mem.take(mut s.outbox)
     for j in move out { let _ = jobs.send(move j) }
     save_prefs(mut s, recent)
+    let watch: str = if s.prefs.live { s.root.clone() } else { "" }
+    if watch != s.watching && !recent.is_empty() { ukemi.Mac.watch(std.bytes.of_str(watch)); s.watching = move watch }
     if s.pop is .Some(_) { let menu = s.write_pop(); if !menu.is_empty() && !recent.is_empty() { ukemi.Mac.pop(std.bytes.of_str(menu), if s.is_light() { 1 } else { 0 }) } }
     if !recent.is_empty() && !moves && ukemi.Mac.menu_open() == 0 {
         let bar = s.write_bar()
@@ -215,7 +221,7 @@ pub fn main() -> u8 {
                     if pressed >= 0 { sh.fd(pressed, .Update(.Wake)) }
                     sh.on_change { info => .Window(info) }
                     // Looks for answers often while there's one to come, and otherwise only moves the clock.
-                    if s.is_busy() || s.drags() || !shots.is_empty() { sh.every("busy", std.time.millis(16), .Tick) } else { sh.every("idle", std.time.seconds(30), .Tick) }
+                    if s.is_busy() || s.drags() || !shots.is_empty() { sh.every("busy", std.time.millis(16), .Tick) } else if s.is_due() { sh.every("due", std.time.millis(250), .Tick) } else { sh.every("idle", std.time.seconds(30), .Tick) }
                 },
                 { _w, s, mut v => ukemi.draw(s, mut v) },
                 { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) },
