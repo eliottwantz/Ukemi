@@ -12,7 +12,7 @@ priv fn top_of(folder: str) -> str { let end = folder.find("/") ?? folder.len();
 /// Nothing is open or held that another graph would take away from under you.
 pub fn State.is_calm(s: State) -> bool {
     let selecting = if s.sel is .Some(x) { x.live } else { false }
-    !selecting && s.pull is .None && s.dropped is .None && s.asks is .None && s.cut_from is .None && !s.push_open && !s.cutting && s.solve is .None && !s.reread && !s.grabbed
+    !selecting && s.pull is .None && s.dropped is .None && s.asks is .None && s.cut_from is .None && !s.push_open && !s.stacking.open && !s.cutting && s.solve is .None && !s.reread && !s.grabbed
 }
 
 /// There's something to look at as soon as it's time.

@@ -1,0 +1,212 @@
+/// Pull requests in the graph, and pushing a stack of them.
+namespace ukemi
+
+priv fn one_pr(n: u64, head: str, base: str) -> Pr { Pr { number: n, url: "https://github.com/o/r/pull/$n", head: head.clone(), repo: "o/r", base: base.clone() } }
+priv fn with_hub(mut s: State, all: Vec<Pr>) { s.log.hubs = [Hub { remote: "origin", repo: "o/r" }]; s.prs = [Prs { repo: "o/r", trunk: "main", all: all.clone() }] }
+
+const SOME_PRS: str = "{\"data\":{\"repo\":{\"trunk\":{\"name\":\"main\"},\"open\":{\"nodes\":[{\"number\":12,\"title\":\"Two\",\"url\":\"https://github.com/o/r/pull/12\",\"state\":\"OPEN\",\"draft\":false,\"head\":\"two\",\"oid\":\"bb\",\"base\":\"one\",\"review\":null,\"from\":{\"name\":\"o/r\"},\"commits\":{\"nodes\":[{\"commit\":{\"rollup\":{\"state\":\"FAILURE\"}}}]},\"stack\":{\"number\":3,\"entries\":{\"nodes\":[{\"position\":2,\"pr\":{\"number\":12,\"state\":\"OPEN\"}},{\"position\":1,\"pr\":{\"number\":11,\"state\":\"OPEN\"}},{\"position\":0,\"pr\":{\"number\":9,\"state\":\"MERGED\"}}]}}}]},\"merged\":{\"nodes\":[{\"number\":9,\"title\":\"Nine\",\"url\":\"u\",\"state\":\"MERGED\",\"draft\":false,\"head\":\"nine\",\"oid\":\"cc\",\"base\":\"main\",\"review\":\"APPROVED\",\"from\":null,\"commits\":{\"nodes\":[{\"commit\":{\"rollup\":null}}]},\"stack\":null}]}}}}"
+
+test "what GitHub answers becomes pull requests with their checks, reviews and stack" {
+    let .Some(l) = read_prs("o/r", SOME_PRS) else { assert false; return }
+    assert l.trunk == "main" && l.all.len() == 2
+    assert l.all[0].checks == Checks.Bad && l.all[0].mates == [11, 12] && l.all[0].stack == 3 && l.all[0].review == "" && l.all[0].repo == "o/r"
+    assert l.all[1].merged && l.all[1].checks == Checks.None && l.all[1].review == "APPROVED" && l.all[1].repo == ""
+    assert read_prs("o/r", "{\"data\":{\"repo\":null}}") is .None && read_prs("o/r", "<html>") is .None
+    std.test.assert_eq("words", gh_reason("{\"message\":\"Validation Failed\",\"errors\":[{\"message\":\"No commits between a and b\"}]}", "gh: Validation Failed (HTTP 422)"), "No commits between a and b")
+    std.test.assert_eq("plain", gh_reason("", "gh: Not Found (HTTP 404)\n"), "Not Found (HTTP 404)")
+    std.test.assert_eq("signed out", gh_reason("", "To get started with GitHub CLI, please run:  gh auth login"), NO_GH)
+}
+
+test "the chip says first what needs you" {
+    let p = one_pr(7, "x", "main")
+    assert p.chip().0 == "#7" && p.chip().1 == ACCENT && p.said() == "Open"
+    p.checks = .Good
+    p.review = "CHANGES_REQUESTED"
+    assert p.chip().0 == "#7 ✓" && p.chip().1 == RED && p.said() == "Open, checks passed, changes requested"
+    p.review = "APPROVED"
+    assert p.chip().1 == GREEN
+    p.checks = .Going
+    p.draft = true
+    assert p.chip().1 == AMBER && p.said().starts_with("Draft")
+    p.merged = true
+    assert p.chip().0 == "#7 merged"
+}
+
+test "pull requests become a stack by adding to one, or by making a new one" {
+    assert stack_step([1, 2], [(5, [1, 2])]) is .Nothing && stack_step([2, 3], [(5, [1, 2, 3, 4])]) is .Nothing
+    assert stack_step([1, 2, 0], [(5, [1, 2])]) == StackStep.Add { to: 5, more: [0] }
+    assert stack_step([2, 1], [(5, [1, 2])]) == StackStep.Anew([5]) && stack_step([1, 2], []) == StackStep.Anew([])
+    assert stack_step([1, 2, 3], [(5, [1, 2]), (6, [3, 4])]) == StackStep.Anew([5, 6])
+}
+
+test "pull requests are asked for when it's time, and an old list is kept without an answer" {
+    let s = opened([("a", "1"), ("b", "2")])
+    s.log.hubs = [Hub { remote: "origin", repo: "o/r" }]
+    s.now = 10_000
+    s.prs_when_due()
+    let j = job(mut s)
+    assert j.what is .Prs(_) && !s.pr_job.is_empty()
+    s.prs_when_due()
+    s.ask_prs()
+    assert s.outbox.is_empty()
+    s.take(Answer { seq: j.seq, got: .Prs([Prs { repo: "o/r", trunk: "main", all: [one_pr(4, "b", "main")] }]) })
+    assert s.pr_job.is_empty() && s.prs[0].all.len() == 1
+    s.now = 10_100
+    s.prs_when_due()
+    assert s.outbox.is_empty()
+    // Sooner while checks are running.
+    s.prs[0].all[0].checks = .Going
+    s.prs_when_due()
+    let k = job(mut s)
+    s.take(Answer { seq: k.seq, got: .Prs([Prs { repo: "o/r", why: "GitHub can't be reached" }]) })
+    assert s.prs[0].all.len() == 1 && s.prs[0].trunk == "main" && !s.prs[0].why.is_empty()
+    s.prefs.prs = false
+    s.now = 20_000
+    s.prs_when_due()
+    assert s.outbox.is_empty()
+}
+
+test "a stack is planned from the picked change down, by bookmark or by change" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        row_of_four(at)?
+        let s = state_of(at)
+        let n = s.log.changes.len()
+        assert n == 6
+        // The top one is empty and has no description.
+        s.pick(0)
+        with_hub(mut s, [])
+        let all = s.tower()
+        std.test.assert_eq("why", all.why, "")
+        assert s.each_floor() && all.floors.len() == 4 && all.left == 0 && !all.is_done()
+        assert all.floors[0].base == "main" && all.floors[1].base == all.floors[0].name && all.floors[0].fresh && all.floors[0].name.starts_with("push-")
+        // With bookmarks, the ones without belong to the next above.
+        let _ = jj(at, ["bookmark", "create", "low", "-r", s.log.changes[3].id.clone()])?
+        let _ = jj(at, ["bookmark", "create", "main", "-r", s.log.changes[4].id.clone()])?
+        s = state_of(at)
+        s.pick(0)
+        with_hub(mut s, [one_pr(4, "low", "other"), Pr { merged: true, ..one_pr(3, "done", "main") }])
+        let some = s.tower()
+        std.test.assert_eq("why with bookmarks", some.why, "")
+        assert !s.each_floor() && some.floors.len() == 1 && some.left == 2 && some.floors[0].name == "low" && some.floors[0].changes == 2
+        // It keeps where you made it go, unless that's merged.
+        assert some.floors[0].base == "other" && some.floors[0].said().starts_with("#4: pushed again")
+        s.prs[0].all[0].base = "done"
+        assert s.tower().floors[0].base == "main" && s.tower().floors[0].said().contains("instead of done")
+        s.stacking.each = .Some(true)
+        assert s.tower().floors.len() == 4 && s.tower().floors[1].name == "low"
+        s.prs[0].trunk = ""
+        assert !s.tower().why.is_empty()
+    }
+}
+
+test "a change that jj won't push stops the stack with a reason" {
+    let s = opened([("a", "1"), ("b", "2"), ("c", "3")])
+    s.log.changes[2].fixed = true
+    with_hub(mut s, [])
+    s.log.changes[1].text = ""
+    assert s.tower().why.contains("no description")
+    s.log.changes[1].torn = true
+    assert s.tower().why.contains("conflicts")
+    s.log.changes[0].parents = ["2", "3"]
+    assert s.tower().why.contains("merge")
+    s.log.changes[0].parents = ["9"]
+    assert s.tower().why.contains("isn't listed")
+    s.log.hubs = []
+    assert !s.can_stack() && !s.tower().why.is_empty()
+}
+
+const FAKE_GH: str = "#!/bin/sh\nhere=$$(dirname \"$$0\")\nbody=\"\"\ncase \"$$*\" in *--input*) body=$$(cat);; esac\necho \"$$3 $$6 $$body\" >> \"$$here/said\"\ncase \"$$3 $$6\" in\n\"POST repos/o/r/pulls\") n=$$(cat \"$$here/n\"); n=$$((n + 1)); echo $$n > \"$$here/n\"; if [ -f \"$$here/full\" ] && [ $$n -gt 21 ]; then echo '{\"message\":\"Too many\"}'; exit 1; fi; echo \"{\\\"number\\\":$$n}\";;\n*) echo '{}';;\nesac\n"
+
+test "a stack is pushed, opened from the bottom up, and put in another order without closing any" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (at, hub, gh) = ("${t.path()}/r", "${t.path()}/hub.git", "${t.path()}/gh")
+        std.sys.Fs.make_dir_all(at)?
+        std.sys.write_text(gh, FAKE_GH)?
+        std.sys.write_text("${t.path()}/n", "20")?
+        let c = std.sys.command("/bin/sh")
+        for a in ["-c", "chmod +x '$gh' && git init -q --bare '$hub'"] { std.sys.arg(mut c, a) }
+        let _ = std.sys.Process.run(c)?
+        row_of_four(at)?
+        let _ = jj(at, ["git", "remote", "add", "origin", hub.clone()])?
+        let tool = Jj.at("jj")
+        tool.env.push("UKEMI_GH=$gh")
+        let s = state_of(at)
+        s.pick(0)
+        with_hub(mut s, [])
+        let tower = s.tower()
+        // Something else came first.
+        let .Stacked { done: none, why: late } = run_tower(tool, at, tower, "0000") else { assert false; return }
+        assert none.is_empty() && !late.is_empty() && !(std.sys.Fs.exists("${t.path()}/said") ?? true)
+        let .Stacked { done, why } = run_tower(tool, at, tower, s.last_op()) else { assert false; return }
+        std.test.assert_eq("pushed", why, "")
+        assert done.len() == 9
+        let said = std.sys.Fs.read_text("${t.path()}/said")?.lines()
+        assert said.len() == 5 && said[0].contains("\"base\":\"main\"") && said[1].contains("\"base\":\"${tower.floors[0].name}\"")
+        std.test.assert_eq("stacked", said[4], "POST repos/o/r/stacks {\"pull_requests\":[21,22,23,24]}")
+        // Now with the two in the middle the other way around.
+        s = state_of(at)
+        s.pick(0)
+        let all: Vec<Pr> = []
+        for i in 0..4 { all.push(Pr { stack: 5, mates: [21, 22, 23, 24], ..one_pr(21 + i, tower.floors[i].name, tower.floors[i].base) }) }
+        with_hub(mut s, all)
+        assert s.tower().is_done() && !s.stack_goes(s.tower())
+        let _ = jj(at, ["rebase", "-r", tower.floors[2].name.clone(), "-B", tower.floors[1].name.clone()])?
+        s = state_of(at)
+        s.pick(0)
+        with_hub(mut s, all)
+        let again = s.tower()
+        std.test.assert_eq("again", again.why, "")
+        assert !again.is_done() && again.loses().is_empty() && again.floors[1].name == tower.floors[2].name
+        std.sys.write_text("${t.path()}/said", "")?
+        let .Stacked { done: d2, why: w2 } = run_tower(tool, at, again, s.last_op()) else { assert false; return }
+        std.test.assert_eq("moved", w2, "")
+        assert d2.len() == 4
+        let then = std.sys.Fs.read_text("${t.path()}/said")?.lines()
+        std.test.assert_eq("apart first", then[0], "POST repos/o/r/stacks/5/unstack ")
+        for i in 1..4 { assert then[i].starts_with("PATCH") && then[i].contains("\"main\"") }
+        for i in 4..7 { assert then[i].starts_with("PATCH") && !then[i].contains("\"main\"") }
+        std.test.assert_eq("anew", then[7], "POST repos/o/r/stacks {\"pull_requests\":[21,23,22,24]}")
+        // When one can't be opened, what's done by then is told.
+        std.sys.write_text("${t.path()}/n", "20")?
+        std.sys.write_text("${t.path()}/full", "")?
+        s = state_of(at)
+        s.pick(0)
+        with_hub(mut s, [])
+        let .Stacked { done: d3, why: w3 } = run_tower(tool, at, s.tower(), s.last_op()) else { assert false; return }
+        assert w3.contains("Too many") && d3.len() == 1 && d3[0].starts_with("Opened #21")
+    }
+}
+
+test "the window for a stack waits for GitHub, pushes once, and stays open with what failed" {
+    let s = opened([("a", "1"), ("b", "2"), ("c", "3")])
+    s.log.changes[2].fixed = true
+    with_hub(mut s, [])
+    s.log.ops = [Op { id: "o1" }]
+    go(mut s, .StackOpen(true))
+    let j = job(mut s)
+    assert s.stacking.open && !s.stacking.ready && j.what is .Prs(_)
+    go(mut s, .StackGo)
+    assert s.outbox.is_empty()
+    let w = ui.Scene.new<Msg>(1240.0, 840.0)
+    show(mut w, s)
+    s.take(Answer { seq: j.seq, got: .Prs(s.prs.clone()) })
+    assert s.stacking.ready && s.tower().floors.len() > 0
+    show(mut w, s)
+    go(mut s, .StackDraft(true))
+    go(mut s, .StackGo)
+    let k = job(mut s)
+    assert k.what is .Tower { .. } && s.stacking.going && s.prefs.drafts
+    go(mut s, .StackGo)
+    go(mut s, .StackOpen(false))
+    assert s.outbox.is_empty() && s.stacking.open
+    s.take(Answer { seq: k.seq, got: .Stacked { done: ["Pushed 2 bookmarks to origin"], why: "Couldn't open a pull request for a: no" } })
+    assert s.stacking.open && !s.stacking.going && !s.stacking.why.is_empty() && !s.stack_goes(s.tower())
+    show(mut w, s)
+    go(mut s, .StackOpen(false))
+    assert !s.stacking.open
+}

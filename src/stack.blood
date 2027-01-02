@@ -1,0 +1,352 @@
+/// Pushing a change and what's under it as pull requests, each going into the one below.
+namespace ukemi
+
+/// One pull request of the stack, from the changes that come with a bookmark.
+pub struct Floor {
+    pub name: str
+    /// The commit it's at, and whether the bookmark is made for it.
+    pub id: str
+    pub fresh: bool = false
+    pub title: str
+    pub body: str = ""
+    pub changes: u64 = 1
+    /// The branch it goes into.
+    pub base: str
+    /// The one there is, and whether there's something to push.
+    pub pr: Option<Pr> = .None
+    pub send: bool = true
+    /// It's on another remote, so `jj` has to be told to track it on this one.
+    pub track: bool = false
+}
+
+pub struct Tower {
+    pub repo: str = ""
+    pub remote: str = ""
+    pub trunk: str = ""
+    /// From the bottom up.
+    pub floors: Vec<Floor> = []
+    /// Why it can't be pushed, and changes on top that stay here.
+    pub why: str = ""
+    pub left: u64 = 0
+    pub draft: bool = false
+}
+
+/// The window for it.
+pub struct Stacking {
+    pub open: bool = false
+    /// The change it was opened on.
+    pub change: str = ""
+    /// Which remote it goes to, whether every change gets its own (`.None` until you choose), and whether new ones are drafts.
+    pub hub: u64 = 0
+    pub each: Option<bool> = .None
+    pub draft: bool = false
+    /// What GitHub has is known as of now, it's being pushed, and how that went.
+    pub ready: bool = false
+    pub going: bool = false
+    pub why: str = ""
+    pub done: Vec<str> = []
+}
+
+/// The changes from what's picked down to what's immutable, from the bottom up, or why there are none.
+priv fn State.line_down(s: State) -> Result<Vec<Change>, str> {
+    let .Some(start) = s.picked() else { return .Err("Select a change first") }
+    let out: Vec<Change> = []
+    let c = start.to_owned()
+    loop {
+        if c.fixed || c.root { break }
+        // The working copy is often a change that nothing is in yet.
+        if !(out.is_empty() && c.empty && c.text.trim().is_empty() && c.marks.is_empty()) { out.push(c.clone()) } else if c.parents.len() != 1 { break }
+        if c.parents.len() != 1 { return .Err("“${named(c)}” is a merge, and a stack goes in one line") }
+        let next: Option<Change> = .None
+        for o in s.log.changes { if o.id == c.parents[0] { next = .Some(o.clone()) } }
+        c = next ?? return .Err("What's under “${named(c)}” isn't listed. Empty the revset field first.")
+    }
+    if out.is_empty() { return .Err("There's nothing here to make a pull request of") }
+    .Ok([out[out.len() - 1 - i].clone() for i in 0..out.len()])
+}
+
+/// The bookmark here that a change's pull request would be of: one that has one already, or the first.
+priv fn State.floor_mark(s: State, c: Change, trunk: str) -> Option<Mark> {
+    let first: Option<Mark> = .None
+    for m in s.log.marks {
+        if !(m.place is .Here) || m.torn || m.name == trunk || m.at.len() != 1 || m.at[0] != c.id { continue }
+        if s.pr_of(m.name, "") is .Some(p) { if !p.merged { return .Some(m.clone()) } }
+        if first is .None { first = .Some(m.clone()) }
+    }
+    first
+}
+
+/// The name that `jj git push --change` would give it too.
+pub fn push_name(c: Change) -> str { "push-${c.change[0..std.num.min(c.change.len(), 12)]}" }
+
+/// Whether each change gets its own pull request. Without any bookmark that's what you want.
+pub fn State.each_floor(s: State) -> bool {
+    if s.stacking.each is .Some(b) { return b }
+    let .Ok(line) = s.line_down() else { return true }
+    for c in line { if s.floor_mark(c, "") is .Some(_) { return false } }
+    true
+}
+
+/// What pushing the stack would do.
+pub fn State.tower(s: State) -> Tower {
+    let t = Tower { draft: s.stacking.draft }
+    if s.log.hubs.is_empty() { t.why = "None of the remotes is on GitHub"; return t }
+    let h = s.log.hubs[std.num.min(s.stacking.hub, s.log.hubs.len() - 1)]
+    t.repo = h.repo.clone()
+    t.remote = h.remote.clone()
+    let known: Vec<Pr> = []
+    for l in s.prs { if l.repo == h.repo {
+        t.trunk = l.trunk.clone()
+        if !l.why.is_empty() { t.why = l.why.clone(); return t }
+        for p in l.all { if !p.merged && p.repo == h.repo { known.push(p.clone()) } }
+    } }
+    if t.trunk.is_empty() { t.why = "${h.repo} has no branch to go into yet. Push one first."; return t }
+    let line = match s.line_down() { .Ok(l) => l.clone(), .Err(e) => { t.why = e.clone(); return t } }
+    let each = s.each_floor()
+    let n: u64 = 0
+    let about: Vec<str> = []
+    let base = t.trunk.clone()
+    for c in line {
+        n += 1
+        // `jj` wouldn't push these, and so nothing on top of them either.
+        if c.torn { t.why = "“${named(c)}” has conflicts. Resolve them first."; return t }
+        if c.split { t.why = "“${named(c)}” is divergent. Settle that first."; return t }
+        if c.text.trim().is_empty() { t.why = "${c.head}${c.rest} has no description, and jj doesn't push that. Describe it first."; return t }
+        about.push("- ${c.title()}")
+        let mark = s.floor_mark(c, t.trunk)
+        if mark is .None && !each { continue }
+        let name: str = if mark is .Some(m) { m.name.clone() } else { push_name(c) }
+        if mark is .None && s.has_mark(name) { t.why = "There's already a bookmark ${name} somewhere else. Delete or move it first."; return t }
+        let (send, track): (bool, bool) = (true, false)
+        if mark is .Some(m) { for r in m.far { if r.present && r.remote == h.remote { send = !r.synced } }; if m.far.len() > 0 { track = true; for r in m.far { if r.remote == h.remote { track = false } } } }
+        let pr: Option<Pr> = .None
+        for p in known { if p.head == name { pr = .Some(p.clone()) } }
+        // You may have chosen where the lowest one goes.
+        if t.floors.is_empty() { if pr is .Some(p) { let ours = false; for o in line { if s.floor_mark(o, t.trunk) is .Some(m) { if m.name == p.base { ours = true } }; if push_name(o) == p.base { ours = true } }; if !ours && !p.base.is_empty() && !s.is_merged(h.repo, p.base) { base = p.base.clone() } } }
+        t.floors.push(Floor { name: name.clone(), id: c.id.clone(), fresh: mark is .None, title: c.title(), body: if n == 1 { c.body() } else { std.text.join(about, "\n") }, changes: n, base: base.clone(), pr: move pr, send, track })
+        base = move name
+        n = 0
+        about.clear()
+    }
+    t.left = n
+    if t.floors.is_empty() { t.why = "None of these changes has a bookmark. Choose “One for each change” to make them." }
+    t
+}
+
+/// Whether that's the branch of a pull request that was merged, so nothing goes into it anymore.
+priv fn State.is_merged(s: State, repo: str, branch: str) -> bool {
+    let was = false
+    for l in s.prs { if l.repo == repo { for p in l.all { if p.head == branch && p.repo == repo { if !p.merged { return false }; was = true } } } }
+    was
+}
+
+/// What happens to one of them, in words.
+pub fn Floor.said(f: Floor) -> str {
+    let more: str = if f.changes > 1 { ", with ${f.changes} changes" } else { "" }
+    let .Some(p) = f.pr else { return "New pull request into ${f.base}$more" }
+    let bits: Vec<str> = []
+    if f.send { bits.push("pushed again$more") }
+    if p.base != f.base { bits.push("goes into ${f.base} instead of ${p.base}") }
+    if bits.is_empty() { "Stays as it is, into ${f.base}" } else { "#${p.number}: ${std.text.join(bits, ", and ")}" }
+}
+
+/// Whether there's anything to do. The last part is whether GitHub shows them as a stack already.
+pub fn Tower.is_done(t: Tower) -> bool {
+    for f in t.floors { if f.send || (if f.pr is .Some(p) { p.base != f.base } else { true }) { return false } }
+    t.floors.len() < 2 || stack_step(t.numbers(), t.stacks()) is .Nothing
+}
+/// Whether one goes somewhere else than before.
+priv fn Tower.moves(t: Tower) -> bool { for f in t.floors { if f.pr is .Some(p) { if p.base != f.base { return true } } }; false }
+priv fn Tower.numbers(t: Tower) -> Vec<u64> { [(if f.pr is .Some(p) { p.number } else { 0 }) for f in t.floors] }
+/// The stacks that its pull requests are in, each with those that are open in it.
+priv fn Tower.stacks(t: Tower) -> Vec<(u64, Vec<u64>)> {
+    let out: Vec<(u64, Vec<u64>)> = []
+    for f in t.floors { if f.pr is .Some(p) { if p.stack > 0 { let there = false; for o in out { if o.0 == p.stack { there = true } }; if !there { out.push((p.stack, p.mates.clone())) } } } }
+    out
+}
+
+@derive(Eq, Show) pub enum StackStep {
+    Nothing
+    /// Onto the top of this one.
+    Add { to: u64, more: Vec<u64> }
+    /// These are taken apart first, since they have them in another order.
+    Anew(Vec<u64>)
+}
+/// How pull requests in this order become a stack on GitHub. A zero is one that isn't there yet.
+pub fn stack_step(want: Vec<u64>, have: Vec<(u64, Vec<u64>)>) -> StackStep {
+    if have.len() != 1 { return .Anew([h.0 for h in have]) }
+    let (n, mates) = have[0].clone()
+    // They may be a part of a taller one.
+    for at in 0..mates.len() { if at + want.len() <= mates.len() && mates[at..at + want.len()] == want[0..want.len()] { return .Nothing } }
+    if !mates.is_empty() && mates.len() < want.len() && mates[0..mates.len()] == want[0..mates.len()] { return .Add { to: n, more: [want[i] for i in mates.len()..want.len()] } }
+    .Anew([n])
+}
+
+/// What's taken out of its stack that isn't in this one.
+pub fn Tower.loses(t: Tower) -> Vec<u64> {
+    let want = t.numbers()
+    let out: Vec<u64> = []
+    if t.moves() || (t.floors.len() > 1 && stack_step(want, t.stacks()) is .Anew(_)) { for x in t.stacks() { for m in x.1 { if !want.contains(m) { out.push(m) } } } }
+    out
+}
+
+@derive(std.Json) priv struct NewPull { pub title: str, pub head: str, pub base: str, pub body: str, pub draft: bool }
+@derive(std.Json) priv struct NewBase { pub base: str }
+@derive(std.Json) priv struct NewStack { pub pull_requests: Vec<u64> }
+@derive(Copy, std.Json) priv struct MadePull { pub number: u64 = 0 }
+
+priv fn rest(jj: Jj, how: str, path: str, body: str) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } { run_gh(jj, ["api", "-X", how.clone(), "-H", "Accept: application/vnd.github+json", path.clone()], body) }
+
+/// Does all of it, if `on` is still the last operation. It stops at the first thing that fails, and says what's done by then.
+pub fn run_tower(jj: Jj, at: str, t: Tower, on: str) -> Found needs { std.sys.Process, std.sys.Fs } {
+    match settled(jj, at) { .Err(e) => return .Stacked { done: [], why: e.clone() }, .Ok(now) => if now != on { return .Stacked { done: [], why: "Something else happened in the repository first, so nothing was pushed. Look at it again." } } }
+    let done: Vec<str> = []
+    let why = climb(jj, at, t, mut done)
+    .Stacked { done: move done, why: move why }
+}
+
+priv fn climb(jj: Jj, at: str, t: Tower, mut done: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } {
+    for f in t.floors {
+        if f.fresh { if run_jj(jj, at, ["bookmark", "create", f.name.clone(), "--revision=${f.id}"]) is .Err(e) { return "Couldn't make the bookmark ${f.name}: $e" }; done.push("Made the bookmark ${f.name}") }
+        if f.track { if run_jj(jj, at, ["bookmark", "track", "${quoted(f.name)}@${quoted(t.remote)}"]) is .Err(e) { return "Couldn't track ${f.name} on ${t.remote}: $e" } }
+    }
+    let pulls = "repos/${t.repo}/pulls"
+    // In another order than before, one could be in its base as soon as that's pushed, and GitHub would close it. So they all
+    // go into the trunk until they're pushed. GitHub doesn't let go of a base in a stack, so that's taken apart before.
+    let moves = t.moves()
+    let apart: Vec<u64> = if stack_step(t.numbers(), t.stacks()) is .Anew(old) { old.clone() } else { [] }
+    if moves || (t.floors.len() > 1 && !apart.is_empty()) {
+        for n in (if moves { [x.0 for x in t.stacks()] } else { apart.clone() }) { if rest(jj, "POST", "repos/${t.repo}/stacks/$n/unstack", "") is .Err(e) { return "Couldn't take the old stack apart: $e" } }
+    }
+    let first = t.floors[0].base.clone()
+    for f in t.floors { if f.pr is .Some(p) { if p.base != f.base && p.base != t.trunk {
+        // The lowest may go somewhere else than the trunk, and then that's where it goes right away.
+        if rest(jj, "PATCH", "$pulls/${p.number}", std.json.encode(NewBase { base: if f.base == first { first.clone() } else { t.trunk.clone() } })) is .Err(e) { return "Couldn't change where #${p.number} goes: $e" }
+    } } }
+    let args: Vec<str> = ["git", "push", "--remote=${exact(t.remote)}"]
+    for f in t.floors { if f.send { args.push("--bookmark=${exact(f.name)}") } }
+    if args.len() > 3 {
+        if run_jj(jj, at, args) is .Err(e) { return "Couldn't push: $e" }
+        done.push("Pushed ${plural(args.len() - 3, "bookmark")} to ${t.remote}")
+    }
+    let numbers: Vec<u64> = []
+    for f in t.floors {
+        if f.pr is .Some(p) {
+            numbers.push(p.number)
+            if p.base != f.base {
+                if f.base != t.floors[0].base || p.base == t.trunk { if rest(jj, "PATCH", "$pulls/${p.number}", std.json.encode(NewBase { base: f.base.clone() })) is .Err(e) { return "Couldn't change where #${p.number} goes: $e" } }
+                done.push("#${p.number} goes into ${f.base} now")
+            }
+            continue
+        }
+        let made = match rest(jj, "POST", pulls, std.json.encode(NewPull { title: f.title.clone(), head: f.name.clone(), base: f.base.clone(), body: f.body.clone(), draft: t.draft })) { .Ok(o) => o.clone(), .Err(e) => return "Couldn't open a pull request for ${f.name}: $e" }
+        let n = (std.json.decode<MadePull>(made) ?? MadePull {}).number
+        if n == 0 { return "GitHub didn't say which number the pull request for ${f.name} has" }
+        numbers.push(n)
+        done.push("Opened #$n for ${f.name}")
+    }
+    if numbers.len() < 2 { return "" }
+    // Once its bases moved there's no old stack left to add to.
+    let have: Vec<(u64, Vec<u64>)> = if moves { [] } else { t.stacks() }
+    let said: Result<str, str> = match stack_step(numbers, have) {
+        .Nothing => .Ok("")
+        .Add { to, more } => rest(jj, "POST", "repos/${t.repo}/stacks/$to/add", std.json.encode(NewStack { pull_requests: more.clone() }))
+        .Anew(_) => rest(jj, "POST", "repos/${t.repo}/stacks", std.json.encode(NewStack { pull_requests: numbers.clone() }))
+    }
+    // They go into each other either way. Not every repository has stacks.
+    if said is .Err(e) { done.push("GitHub doesn't show them as a stack: $e") }
+    ""
+}
+
+/// Opens the window, and asks GitHub how things are now.
+pub fn State.open_stack(mut s: State) {
+    if !s.can_stack() { return }
+    s.stacking = Stacking { open: true, change: s.picked_change(), draft: s.prefs.drafts }
+    s.ask_prs()
+}
+pub fn State.can_stack(s: State) -> bool { s.idle() && s.dropped is .None && !s.cuts() && !s.push_open && !s.clone.open && !s.log.hubs.is_empty() && s.many.is_empty() }
+
+/// An answer that was on its way already when the window opened is as good.
+pub fn State.take_fresh_prs(mut s: State) { if s.stacking.open { s.stacking.ready = true } }
+
+/// Whether the button does something.
+pub fn State.stack_goes(s: State, t: Tower) -> bool { s.stacking.ready && !s.stacking.going && s.stacking.done.is_empty() && s.stacking.why.is_empty() && t.why.is_empty() && !t.is_done() && s.idle() }
+
+pub fn State.push_stack(mut s: State) {
+    let t = s.tower()
+    if !s.stack_goes(t) { return }
+    let on = s.last_op()
+    s.stacking.going = true
+    if s.prefs.drafts != s.stacking.draft { s.prefs.drafts = s.stacking.draft; s.save_prefs = true }
+    s.run(.Tower { tower: move t, on: move on }, .Acting, "Pushing the stack…")
+}
+
+pub fn State.take_stacked(mut s: State, move done: Vec<str>, why: str) {
+    s.stacking.going = false
+    s.prs_at = 0
+    s.ask_prs()
+    if why.is_empty() && s.stacking.open { s.stacking.open = false }
+    if !why.is_empty() { s.stacking.open = true }
+    s.stacking.why = why.clone()
+    if why.is_empty() {
+        let opened: u64 = 0
+        let other = ""
+        for d in done { if d.starts_with("Opened ") { opened += 1 }; if d.starts_with("GitHub doesn't") { other = ". $d" } }
+        s.note = "${if opened > 0 { "Opened ${plural(opened, "pull request")}" } else { "The stack is pushed" }}$other"
+    } else { s.stacking.done = move done }
+}
+
+priv fn floor_row(mut v: ui.View<Msg>, i: u64, f: Floor) {
+    v.row_ix(i, ui.Box { h: .Fixed(44.0), align: .Center, gap: 10.0 }) { mut v =>
+        v.col("t", ui.Box { gap: 2.0 }) { mut v =>
+            v.row("a", ui.Box { align: .Center, gap: 8.0 }) { mut v => clipped(mut v, "n", f.title, 330.0, 13.0, ui.FACE_MEDIUM, TEXT); clipped(mut v, "m", f.name, 170.0, 11.5, ui.FACE_REGULAR, if f.fresh { GREEN } else { VIOLET }) }
+            clipped(mut v, "s", f.said(), 510.0, 11.5, ui.FACE_REGULAR, MUTED)
+        }
+    }
+}
+
+pub fn stack_sheet(s: State, mut v: ui.View<Msg>) {
+    let k = s.stacking
+    v.key(.Escape, ui.Mods {}, .StackOpen(false))
+    v.key(.Enter, ui.Mods {}, .StackGo)
+    v.col("c", ui.Box { pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+        let t = s.tower()
+        let over = !k.why.is_empty()
+        say(mut v, "t", if over { "That didn't work" } else if k.going { "Pushing…" } else if !k.ready { "Looking at GitHub…" } else { "Push as pull requests" }, 15.0, ui.FACE_SEMIBOLD, TEXT)
+        if over {
+            lines(mut v, "why", k.why, RED)
+            if k.done.len() > 0 { lines(mut v, "done", "Done by then:\n${std.text.join(k.done, "\n")}", MUTED) }
+        } else if k.ready {
+            if !t.why.is_empty() { lines(mut v, "why", t.why, AMBER) }
+            if t.floors.len() > 0 {
+                v.col("ls", ui.Box { pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(rgb(v, BG)), radius: 9.0 }) }) { mut v =>
+                    // As in the graph: the lowest is at the bottom.
+                    let n = t.floors.len()
+                    for i in 0..std.num.min(n, 8) { floor_row(mut v, i, t.floors[n - 1 - i]) }
+                    if n > 8 { say(mut v, "more", "and ${n - 8} more below", 12.0, ui.FACE_REGULAR, MUTED) }
+                    clipped(mut v, "base", "${t.floors[0].base} in ${t.repo}", 510.0, 11.5, ui.FACE_REGULAR, FAINT)
+                }
+            }
+            if t.left > 0 && t.floors.len() > 0 { say(mut v, "left", "${plural(t.left, "change")} on top without a bookmark ${if t.left == 1 { "stays" } else { "stay" }} here.", 12.0, ui.FACE_REGULAR, MUTED) }
+            let lost = t.loses()
+            if lost.len() > 0 { say(mut v, "lost", "On GitHub, ${std.text.join(["#$n" for n in lost], ", ")} won't be in the stack anymore.", 12.0, ui.FACE_REGULAR, AMBER) }
+            if !k.going {
+                let each = s.each_floor()
+                if s.log.hubs.len() > 1 { v.row("to", ui.Box { align: .Center, gap: 8.0 }) { mut v => say(mut v, "l", "To", 12.0, ui.FACE_REGULAR, MUTED); kin.segments(mut v, "hubs", skin(v)) { mut v => for i in 0..std.num.min(s.log.hubs.len(), 4) { segment(mut v, "h$i", s.log.hubs[i].remote, i == k.hub, .StackTo(i)) } } } }
+                v.row("how", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    kin.segments(mut v, "each", skin(v)) { mut v => segment(mut v, "b", "One for each bookmark", !each, .StackEach(false)); segment(mut v, "c", "One for each change", each, .StackEach(true)) }
+                    v.space()
+                    kin.segments(mut v, "draft", skin(v)) { mut v => segment(mut v, "r", "Ready", !k.draft, .StackDraft(false)); segment(mut v, "d", "Drafts", k.draft, .StackDraft(true)) }
+                }
+            }
+        }
+        v.row("b", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            let goes = s.stack_goes(t)
+            if goes { push(mut v, "go", "Push", .Strong, .StackGo) }
+            push(mut v, "no", if over || (k.ready && !goes) { "Close" } else { "Cancel" }, if goes { .Quiet } else { .Soft }, .StackOpen(false))
+            v.space()
+            if k.ready && !over && !k.going { say(mut v, "s", if goes { "Undo doesn't take this back.  ↩ to push" } else if t.why.is_empty() { "It's all on GitHub already" } else { "" }, 11.5, ui.FACE_REGULAR, FAINT) }
+        }
+    }
+}
+priv fn lines(mut v: ui.View<Msg>, key: str, text: str, ink: u32) { let ls = text.lines(); v.col(key, ui.Box { gap: 3.0 }) { mut v => for i in 0..std.num.min(ls.len(), 10) { v.row_ix(i, ui.Box {}) { mut v => clipped(mut v, "l", ls[i], 530.0, 12.5, ui.FACE_REGULAR, ink) } } } }

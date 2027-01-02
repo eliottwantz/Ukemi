@@ -160,8 +160,10 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         23 => .Some(([.Compare], "compare"))
         24 => .Some(([.PairEnd, .Squash], "together"))
         25 => .Some(([.No, .Pick(1), .Duplicate], "copy"))
-        26 => .Some(([.No, .Leave], "first"))
-        27 => .Some(([.CloneInto("/Users/you/Dev"), .CloneOpen(true)], "clone"))
+        // Only a repository with a remote on GitHub has it.
+        26 => .Some(([.No, .GoHere, .StackOpen(true)], "stack"))
+        27 => .Some(([.StackOpen(false), .Leave], "first"))
+        28 => .Some(([.CloneInto("/Users/you/Dev"), .CloneOpen(true)], "clone"))
         _ => .None
     }
 }

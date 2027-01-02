@@ -65,7 +65,7 @@ priv fn about_what(name: str, what: str) -> str {
 /// Writes the menus down, and keeps what each item does.
 pub fn State.write_bar(mut s: State) -> str {
     // The palette goes away when you choose something here. The other two wait for an answer.
-    let b = Bar { rests: s.binding is .Some(_) || s.push_open || s.clone.open }
+    let b = Bar { rests: s.binding is .Some(_) || s.push_open || s.clone.open || s.stacking.open }
     for x in [("K", "settings"), ("U", "update")] { b.text.push("${x.0}\t${native_key(s.chord_for(x.1))}\n") }
     let open = !s.root.is_empty()
 
@@ -93,7 +93,7 @@ pub fn State.write_bar(mut s: State) -> str {
     b.deeds(s, [("new", ""), ("new-above", ""), ("new-below", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("squash", if s.many.is_empty() { "Squash into its parent…" } else { "Squash together…" }), ("duplicate", "Duplicate…"), ("revert", "Revert with a new change…"), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("hub-change", ""), ("", ""), ("more-down", ""), ("more-up", ""), ("", ""), ("abandon", if s.many.is_empty() { "" } else { "Abandon the selected changes…" })])
 
     b.title("M", "Repository")
-    b.deeds(s, [("fetch", ""), ("push", "Push…"), ("hub-repo", ""), ("", "")])
+    b.deeds(s, [("fetch", ""), ("push", "Push…"), ("stack", "Push as pull requests…"), ("hub-pr", ""), ("hub-repo", ""), ("", "")])
     let last: str = if open { if next_undo(s.log.ops) is .Some(o) { o.said() } else { "" } } else { "" }
     b.deeds(s, [("undo", about_what("Undo", last)), ("redo", "")])
 
@@ -112,7 +112,7 @@ pub fn State.write_bar(mut s: State) -> str {
 
 /// You chose an item of the menu bar. What it does is sent rather than done here, because it may need the clipboard.
 pub fn State.run_bar(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
-    if s.binding is .Some(_) || s.push_open || s.clone.open { return }
+    if s.binding is .Some(_) || s.push_open || s.clone.open || s.stacking.open { return }
     if s.pop_msg(i) is .Some(m) { cmds.send(m.clone()); return }
     if s.pal_open { s.show_palette(false); cmds.focus(ui.Id.none()) }
     if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i == BAR_UPDATES { cmds.send(.Update(.Look)) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }

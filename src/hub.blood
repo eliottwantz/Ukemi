@@ -1,0 +1,211 @@
+/// The pull requests of a repository on GitHub, asked through its own tool `gh`, which is signed in already.
+namespace ukemi
+
+/// How the checks of a pull request went.
+@derive(Copy, Eq, Show) pub enum Checks { None, Going, Good, Bad }
+
+pub struct Pr {
+    pub number: u64
+    pub title: str = ""
+    pub url: str = ""
+    pub draft: bool = false
+    pub merged: bool = false
+    /// The branch it's of with its repository and commit, and the one it goes into.
+    pub head: str = ""
+    pub repo: str = ""
+    pub oid: str = ""
+    pub base: str = ""
+    pub checks: Checks = .None
+    /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or nothing.
+    pub review: str = ""
+    /// The number of the stack it's in, and the open ones in that from the bottom up.
+    pub stack: u64 = 0
+    pub mates: Vec<u64> = []
+}
+
+/// What's known of one repository.
+pub struct Prs { pub repo: str, pub trunk: str = "", pub all: Vec<Pr> = [], pub why: str = "" }
+
+pub const NO_GH: str = "Pull requests need GitHub's command line tool. Install gh, and sign in with “gh auth login”."
+
+@derive(std.Json) priv struct GhNum { pub number: u64 = 0, pub state: str = "" }
+@derive(std.Json) priv struct GhEntry { pub position: u64 = 0, pub pr: Option<GhNum> = .None }
+@derive(std.Json) priv struct GhEntries { pub nodes: Vec<GhEntry> = [] }
+@derive(std.Json) priv struct GhStack { pub number: u64 = 0, pub entries: GhEntries = GhEntries {} }
+@derive(std.Json) priv struct GhRollup { pub state: str = "" }
+@derive(std.Json) priv struct GhCommit { pub rollup: Option<GhRollup> = .None }
+@derive(std.Json) priv struct GhCommitNode { pub commit: GhCommit = GhCommit {} }
+@derive(std.Json) priv struct GhCommits { pub nodes: Vec<GhCommitNode> = [] }
+@derive(std.Json) priv struct GhRepoName { pub name: str = "" }
+@derive(std.Json) priv struct GhPr { pub number: u64 = 0, pub title: str = "", pub url: str = "", pub state: str = "", pub draft: bool = false, pub head: str = "", pub oid: str = "", pub base: str = "", pub review: Option<str> = .None, pub from: Option<GhRepoName> = .None, pub commits: GhCommits = GhCommits {}, pub stack: Option<GhStack> = .None }
+@derive(std.Json) priv struct GhPrs { pub nodes: Vec<GhPr> = [] }
+@derive(std.Json) priv struct GhBranch { pub name: str = "" }
+@derive(std.Json) priv struct GhRepo { pub trunk: Option<GhBranch> = .None, pub open: GhPrs = GhPrs {}, pub merged: GhPrs = GhPrs {} }
+@derive(std.Json) priv struct GhData { pub repo: Option<GhRepo> = .None }
+@derive(std.Json) priv struct GhReply { pub data: Option<GhData> = .None }
+
+const ONE_PR: str = "nodes { number title url state draft: isDraft head: headRefName oid: headRefOid base: baseRefName review: reviewDecision from: headRepository { name: nameWithOwner } commits(last: 1) { nodes { commit { rollup: statusCheckRollup { state } } } } stack { number entries(first: 100) { nodes { position pr: pullRequest { number state } } } } }"
+
+/// Those that are open, and the last ones that were merged.
+pub fn prs_query() -> str { "query($$owner: String!, $$name: String!) { repo: repository(owner: $$owner, name: $$name) { trunk: defaultBranchRef { name } open: pullRequests(first: 100, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { $ONE_PR } merged: pullRequests(first: 30, states: MERGED, orderBy: { field: UPDATED_AT, direction: DESC }) { $ONE_PR } } }" }
+
+/// The pull requests in an answer to that, or `.None` if it isn't one.
+pub fn read_prs(repo: str, out: str) -> Option<Prs> {
+    let got = std.json.decode<GhReply>(out.clone()) ?? return .None
+    let .Some(d) = got.data else { return .None }
+    let .Some(r) = d.repo else { return .None }
+    let all: Vec<Pr> = []
+    for list in [r.open.nodes.clone(), r.merged.nodes.clone()] { for p in list {
+        let state: str = if p.commits.nodes.len() > 0 { if p.commits.nodes[0].commit.rollup is .Some(x) { x.state.clone() } else { "" } } else { "" }
+        let checks: Checks = match state { "SUCCESS" => .Good, "FAILURE" | "ERROR" => .Bad, "PENDING" | "EXPECTED" => .Going, _ => .None }
+        let (stack, mates): (u64, Vec<u64>) = (0, [])
+        if p.stack is .Some(x) {
+            stack = x.number
+            let n: u64 = 0
+            // They come in order, but nothing says so.
+            while mates.len() < x.entries.nodes.len() && n <= 200 { for e in x.entries.nodes { if e.position == n { if e.pr is .Some(q) { if q.state == "OPEN" { mates.push(q.number) } } } }; n += 1 }
+        }
+        all.push(Pr { number: p.number, title: p.title.clone(), url: p.url.clone(), draft: p.draft, merged: p.state == "MERGED", head: p.head.clone(), oid: p.oid.clone(), base: p.base.clone(), checks, review: if p.review is .Some(x) { x.clone() } else { "" }, repo: if p.from is .Some(f) { f.name.clone() } else { "" }, stack, mates: move mates })
+    } }
+    .Some(Prs { repo: repo.clone(), trunk: if r.trunk is .Some(b) { b.name.clone() } else { "" }, all: move all })
+}
+
+/// Finds `gh`. `UKEMI_GH` says where it is, and otherwise it's looked for like other programs, and then the login shell is asked.
+priv fn find_gh(env: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } {
+    let (home, shell): (str, str) = ("", "/bin/zsh")
+    let places: Vec<str> = []
+    for e in env {
+        if e.starts_with("UKEMI_GH=") { return e[9..].clone() }
+        if e.starts_with("HOME=") { home = e[5..].clone() }
+        if e.starts_with("SHELL=") { shell = e[6..].clone() }
+        if e.starts_with("PATH=") { for p in e[5..].clone().split(":") { places.push("$p/gh") } }
+    }
+    for p in ["$home/.local/bin/gh", "$home/.local/share/mise/shims/gh", "$home/.nix-profile/bin/gh", "/opt/local/bin/gh"] { places.push(p.clone()) }
+    for p in places { if p.starts_with("/") && (std.sys.Fs.exists(p) ?? false) { return p.clone() } }
+    let sh = std.sys.command(shell)
+    for a in ["-l", "-c", "command -v gh"] { std.sys.arg(mut sh, a) }
+    sh.timeout_ns = 5_000_000_000
+    // As just its name it's then reported as missing.
+    try { let found = std.sys.Process.run_status(sh)?.stdout.trim(); if found.starts_with("/") { found } else { "gh" } } catch { std.sys.IoError { .. } => "gh" }
+}
+
+/// One request through `gh`, with what's sent along on its stdin: the answer, or why there's none.
+pub fn run_gh(jj: Jj, args: Vec<str>, body: str) -> Result<str, str> needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command(find_gh(jj.env))
+    for a in args { std.sys.arg(mut cmd, a) }
+    if !body.is_empty() { for a in ["--input", "-"] { std.sys.arg(mut cmd, a) } }
+    cmd.env = .Some(jj.env.clone())
+    cmd.timeout_ns = 60_000_000_000
+    try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let _ = try { child.write_all(body)?; true } catch { std.sys.IoError { .. } => false }
+        child.close_stdin()
+        let o = std.sys.IoChild.close(move child)?
+        if o.timed_out { return .Err("GitHub took too long to answer") }
+        if o.status is .Code(0) { return .Ok(o.stdout.clone()) }
+        .Err(gh_reason(o.stdout, o.stderr))
+    } catch { std.sys.IoError { kind, .. } => .Err(if kind is .NotFound { NO_GH.clone() } else { "Couldn't run gh: ${kind.message()}" }) }
+}
+
+@derive(std.Json) priv struct GhFault { pub message: str = "" }
+@derive(std.Json) priv struct GhFaults { pub message: str = "", pub errors: Vec<GhFault> = [] }
+
+/// What GitHub says went wrong. Its answer has more than what `gh` makes of it.
+pub fn gh_reason(out: str, err: str) -> str {
+    if err.contains("gh auth login") { return NO_GH.clone() }
+    let f = std.json.decode<GhFaults>(out.trim()) ?? GhFaults {}
+    for e in f.errors { if !e.message.is_empty() { return e.message.clone() } }
+    if !f.message.is_empty() { return f.message.clone() }
+    let t = err.trim()
+    if t.contains("error connecting to") || t.contains("dial tcp") || t.contains("no such host") { return "GitHub can't be reached" }
+    let first = t[0..t.find("\n") ?? t.len()].clone()
+    if first.is_empty() { "GitHub didn't say why" } else if first.starts_with("gh: ") { first[4..].clone() } else { first }
+}
+
+pub fn run_prs(jj: Jj, repos: Vec<str>) -> Vec<Prs> needs { std.sys.Process, std.sys.Fs } { [look_up(jj, r) for r in repos] }
+priv fn look_up(jj: Jj, repo: str) -> Prs needs { std.sys.Process, std.sys.Fs } {
+    let cut = repo.find("/") ?? return Prs { repo: repo.clone() }
+    match run_gh(jj, ["api", "graphql", "-f", "query=${prs_query()}", "-f", "owner=${repo[0..cut]}", "-f", "name=${repo[cut + 1..]}"], "") {
+        .Ok(out) => read_prs(repo, out) ?? Prs { repo: repo.clone(), why: "Couldn't read what GitHub answered" }
+        .Err(e) => Prs { repo: repo.clone(), why: e.clone() }
+    }
+}
+
+/// Seconds until they're asked for again: sooner while checks are running.
+const PRS_S: i64 = 180
+const PRS_SOON_S: i64 = 30
+
+/// Asks for the pull requests of every remote that's on GitHub, unless that's going on.
+pub fn State.ask_prs(mut s: State) {
+    if !s.pr_job.is_empty() || s.root.is_empty() || s.log.hubs.is_empty() { return }
+    let repos: Vec<str> = []
+    for h in s.log.hubs { if !repos.contains(h.repo) && repos.len() < 4 { repos.push(h.repo.clone()) } }
+    s.pr_job = std.text.join(repos, " ")
+    s.prs_at = s.now
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Prs(move repos) })
+}
+
+/// The same when it's time, and you're there to see it.
+pub fn State.prs_when_due(mut s: State) {
+    if !s.prefs.prs || s.unseen || !s.focused || s.root.is_empty() { return }
+    let soon = false
+    for l in s.prs { for p in l.all { if p.checks == Checks.Going && !p.merged { soon = true } } }
+    let since = s.now - s.prs_at
+    if since >= 0 && since < (if soon { PRS_SOON_S } else { PRS_S }) { return }
+    s.ask_prs()
+}
+
+pub fn State.take_prs(mut s: State, move got: Vec<Prs>) {
+    if s.pr_job != std.text.join([l.repo.clone() for l in got], " ") { return }
+    s.pr_job = ""
+    let next: Vec<Prs> = []
+    for l in move got {
+        // Without an answer, what was known is better than nothing.
+        if !l.why.is_empty() { for o in s.prs { if o.repo == l.repo { l.trunk = o.trunk.clone(); l.all = o.all.clone() } } }
+        next.push(move l)
+    }
+    s.prs = move next
+    s.take_fresh_prs()
+}
+
+/// The pull request of a bookmark, by its name and the remote it's on. Without a remote it's the one here.
+pub fn State.pr_of(s: State, name: str, remote: str) -> Option<Pr> {
+    let done: Option<Pr> = .None
+    for h in s.log.hubs {
+        if !remote.is_empty() && h.remote != remote { continue }
+        for l in s.prs { for p in l.all { if p.head == name && p.repo == h.repo { if !p.merged { return .Some(p.clone()) }; if done is .None { done = .Some(p.clone()) } } } }
+    }
+    done
+}
+
+/// The pull requests of a change, by the bookmarks on it. A merged one only if that's the commit that was merged.
+pub fn State.prs_of(s: State, c: Change) -> Vec<Pr> {
+    let out: Vec<Pr> = []
+    if s.prs.is_empty() { return out }
+    for m in c.marks {
+        let (name, remote) = mark_of(m)
+        let .Some(p) = s.pr_of(name, remote) else { continue }
+        if p.merged && p.oid != c.id { continue }
+        let there = false
+        for o in out { if o.url == p.url { there = true } }
+        if !there { out.push(move p) }
+    }
+    out
+}
+
+/// What the graph has of it, and in which color: that it needs you comes before that it's fine.
+pub fn Pr.chip(p: Pr) -> (str, u32) {
+    if p.merged { return ("#${p.number} merged", VIOLET) }
+    let mark = match p.checks { .Good => " ✓", .Bad => " ✕", .Going => " …", .None => "" }
+    let ink = if p.checks == Checks.Bad || p.review == "CHANGES_REQUESTED" { RED } else if p.checks == Checks.Going { AMBER } else if p.draft { MUTED } else if p.review == "APPROVED" || p.checks == Checks.Good { GREEN } else { ACCENT }
+    ("#${p.number}$mark", ink)
+}
+/// The same in words.
+pub fn Pr.said(p: Pr) -> str {
+    let out: Vec<str> = [if p.merged { "Merged" } else if p.draft { "Draft" } else { "Open" }]
+    match p.checks { .Good => out.push("checks passed"), .Bad => out.push("checks failed"), .Going => out.push("checks running"), .None => {} }
+    match p.review { "APPROVED" => out.push("approved"), "CHANGES_REQUESTED" => out.push("changes requested"), "REVIEW_REQUIRED" => out.push("waits for a review"), _ => {} }
+    std.text.join(out, ", ")
+}
+/// The page of the pull request of what's picked.
+pub fn State.pr_page(s: State) -> str { if s.picked() is .Some(c) { let ps = s.prs_of(c); if ps.len() > 0 { return ps[0].url.clone() } }; "" }

@@ -37,3 +37,9 @@
 - Who changed each line is shown without wrapping: the end of a long line is cut off. The history of a file doesn't follow it past a rename.
 - A file's edits are discarded whole. To drop only some lines, split them off and abandon that.
 - Several changes can be moved, copied, squashed, reverted and abandoned together, but not split or absorbed.
+- A clone shows no progress, and can't be stopped from the app.
+- Pull requests are read and made through `gh`, on github.com only: the last 100 that changed and are open, and the last 30 that were merged.
+- Ukemi makes pull requests within one repository. From a fork into the original, make them on GitHub.
+- A pull request's title and text come from the descriptions when it's made. Later edits to those aren't sent, and templates aren't filled in.
+- A bookmark made for a pull request is called `push-` and the change's ID, whatever `templates.git_push_bookmark` says.
+- Pushing a stack can't be undone here: undo takes back the bookmarks it made, not what's on GitHub.

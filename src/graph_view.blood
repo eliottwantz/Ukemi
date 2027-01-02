@@ -86,12 +86,15 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
                 let mine = names.len()
                 for m in mine_first(c.marks) { if s.prefs.far || !m.contains("@") { names.push((m.clone(), mark_color(m))) } }
                 let marks = names.len()
+                let prs = s.prs_of(c)
+                for p in prs { names.push(p.chip()) }
                 for t in c.tags { names.push((t.clone(), AMBER)) }
                 for n in 0..names.len() {
                     // Names leave at least half of the row to the description.
                     let w = v.measure_text(names[n].0, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + kin.CHIP_PAD * 2.0 + 6.0
                     if left - w < room / 2.0 { let more = "+${names.len() - n}"; chip(mut v, "more", more, FAINT); left -= 38.0; break }
                     chip(mut v, "n$n", names[n].0, names[n].1)
+                    if n >= marks && n < marks + prs.len() { v.on_click(.Browse(prs[n - marks].url.clone())); v.describe_click_label("Open the pull request") }
                     if n >= mine && n < marks { let (name, remote) = mark_of(names[n].0); v.on_right_click(.Pop(.Mark { name, remote })) }
                     if n >= mine && n < marks && !names[n].0.contains("@") {
                         let name = bare_name(names[n].0.replace("*", "").replace("??", ""))

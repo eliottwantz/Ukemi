@@ -183,6 +183,9 @@ pub enum What {
     /// Gets a repository from an address into a folder, and starts one in the folder the job is at.
     Clone { from: str, into: str }
     Begin
+    /// The pull requests of repositories on GitHub, and pushing some if `on` is still the last operation.
+    Prs(Vec<str>)
+    Tower { tower: Tower, on: str }
     /// The names of the revset aliases.
     Words
     /// Where the lines of a file come from, as it is in a commit.
@@ -227,6 +230,9 @@ pub enum Found {
     /// `.None` if it couldn't be read, or is too large.
     Whole { id: str, path: str, file: Option<File> }
     Pic(Pic)
+    Prs(Vec<Prs>)
+    /// What was done, and why it ended there, if it wasn't all.
+    Stacked { done: Vec<str>, why: str }
     /// `why` is empty if it worked.
     Cloned { into: str, why: str }
     Begun { at: str, why: str }
@@ -654,6 +660,8 @@ pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std
         .Pic { id, was, now, op } => run_pic(jj, job.at, id, (was.clone(), now.clone()), op)
         .Clone { from, into } => run_clone(jj, from, into)
         .Begin => run_begin(jj, job.at)
+        .Prs(repos) => .Prs(run_prs(jj, repos))
+        .Tower { tower, on } => run_tower(jj, job.at, tower, on)
         // Without them there's less to offer, which is no trouble.
         .Words => .Words(match run_jj(jj, job.at, ["config", "list", "revset-aliases", "--include-defaults", "--template=name ++ \"\\n\"", "--ignore-working-copy"]) { .Ok(o) => read_words(o.out), .Err(_) => [] })
         .Blame { id, path } => run_blame(jj, job.at, id, path)

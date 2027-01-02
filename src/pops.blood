@@ -15,7 +15,7 @@ const POP_FIRST: u64 = 20_000
 
 /// A right click: picks what it's on, as a click would.
 pub fn State.pop_at(mut s: State, move x: Spot) {
-    if s.binding is .Some(_) || s.push_open || s.clone.open || s.pal_open { return }
+    if s.binding is .Some(_) || s.push_open || s.clone.open || s.stacking.open || s.pal_open { return }
     if x is .Change(i) { if i >= s.log.changes.len() { return }; if i != s.at && !s.has_many(s.log.changes[i].id) { s.pick(i) } }
     s.pop = .Some(move x)
 }
@@ -56,6 +56,8 @@ priv fn State.change_pop(s: State, mut b: Bar) {
     b.item(BarItem { label: "Split…", chord: s.chord_for("split"), msg: if cut { .Some(.Cut) } else { .None } })
     b.deeds(s, [("absorb", "Absorb into earlier changes…"), ("squash", "Squash into its parent…"), ("duplicate", "Duplicate…"), ("revert", "Revert with a new change…"), ("", ""), ("bookmarks", "Bookmarks…"), ("versions", "Versions"), ("compare", "Compare with the working copy"), ("beside", "Side by side"), ("", ""), ("copy-change", "Copy change ID"), ("copy-commit", "Copy commit ID")])
     b.item(BarItem { label: "Copy description", msg: if c.text.trim().is_empty() { .None } else { .Some(.CopyThis(c.text.trim())) } })
+    if !s.log.hubs.is_empty() { b.deeds(s, [("", ""), ("stack", "Push as pull requests…")]) }
+    if !s.pr_page().is_empty() { b.deeds(s, [("hub-pr", "Open the pull request")]) }
     if !s.change_page(c).is_empty() { b.deeds(s, [("hub-change", "Open on GitHub")]) }
     b.deeds(s, [("", ""), ("abandon", "Abandon")])
 }
@@ -110,6 +112,7 @@ priv fn State.mark_pop(s: State, name: str, remote: str, mut b: Bar) {
     b.rule()
     if here && m.at.len() == 1 { for r in m.far { if r.present && r.target != m.at[0] && !r.target.is_empty() { b.item(BarItem { label: "Compare with ${r.remote}", msg: if s.dropped is .None { .Some(.CompareMark { name: name.clone(), remote: r.remote.clone() }) } else { .None } }) } } }
     b.item(BarItem { label: "Copy name", msg: .Some(.CopyThis(if here { m.name.clone() } else { m.key() })) })
+    if s.pr_of(m.name, m.remote) is .Some(p) { b.item(BarItem { label: "Open pull request #${p.number}", msg: .Some(.Browse(p.url.clone())) }) }
     let page = s.mark_page(m)
     if !page.is_empty() { b.item(BarItem { label: "Open on GitHub", msg: .Some(.Browse(page)) }) }
     b.deeds(s, [("bookmarks", if s.shows_marks() { "Close the bookmarks" } else { "All bookmarks" })])

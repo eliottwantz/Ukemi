@@ -15,6 +15,12 @@ pub enum Msg {
     /// Shows the open panel. `main.blood` answers with `Open`.
     Choose
     Open(str)
+    /// The window that pushes a stack of pull requests, what you choose in it, and doing it.
+    StackOpen(bool)
+    StackTo(u64)
+    StackEach(bool)
+    StackDraft(bool)
+    StackGo
     /// The window for a clone: whether it's open, the address, the folder (`main.blood` asks for it), and doing it.
     CloneOpen(bool)
     CloneFrom(ui.FieldChange)
@@ -461,6 +467,11 @@ pub struct State {
     pub tried: str = ""
     pub beginning: str = ""
     pub clone: Clone = Clone {}
+    /// Pull requests on GitHub, when they were asked for, and the repositories that they're being asked for.
+    pub prs: Vec<Prs> = []
+    pub prs_at: i64 = 0
+    pub pr_job: str = ""
+    pub stacking: Stacking = Stacking {}
     pub log: Log = Log {}
     /// The field, and what it last picked: empty is your default.
     pub field: ui.TextField = ui.TextField {}
@@ -670,7 +681,7 @@ pub struct State {
 
 pub fn State.picked(s: State) -> Option<view Change> { s.log.changes.get_view(s.at) }
 
-pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.pic_job.is_empty() || !s.clone.going.is_empty() || !s.beginning.is_empty() || !s.age_job.is_empty() || !s.blame_job.is_empty() || !s.rift_job.is_empty() || s.growing || s.awaits_words() }
+pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.pic_job.is_empty() || !s.pr_job.is_empty() || !s.clone.going.is_empty() || !s.beginning.is_empty() || !s.age_job.is_empty() || !s.blame_job.is_empty() || !s.rift_job.is_empty() || s.growing || s.awaits_words() }
 
 /// `log` shows a preview.
 pub fn State.previews(s: State) -> bool { if s.dropped is .Some(m) { !m.op.is_empty() } else { false } }
@@ -944,6 +955,7 @@ pub fn State.wake(mut s: State) {
     } }
     s.fetch_when_due()
     s.look_when_due()
+    s.prs_when_due()
     s.grow()
 }
 /// Starts picking lines of what's shown.
@@ -1033,7 +1045,7 @@ priv fn State.next(mut s: State) {
 /// Both sides again, after the space at the bottom changed.
 priv fn State.refit(mut s: State) { s.relist(); s.reflow(false) }
 
-priv fn State.last_op(s: State) -> str { if s.log.ops.len() > 0 { s.log.ops[0].id.clone() } else { "" } }
+pub fn State.last_op(s: State) -> str { if s.log.ops.len() > 0 { s.log.ops[0].id.clone() } else { "" } }
 
 pub fn State.pick(mut s: State, i: u64) {
     if i >= s.log.changes.len() { return }
@@ -1126,6 +1138,10 @@ priv fn State.close(mut s: State) {
     s.exact = false
     s.cut_file = ""
     s.flips = Set.new()
+    s.prs.clear()
+    s.prs_at = 0
+    s.pr_job = ""
+    s.stacking = Stacking {}
     s.drop_pics()
     s.drawn = ""
     s.beside = false
@@ -1528,6 +1544,16 @@ priv fn State.take_in(mut s: State, move a: Answer) {
         }
         .Whole { id, path, file } => s.take_whole_file(id, path, move file)
         .Pic(p) => s.take_pic(move p)
+        .Prs(all) => s.take_prs(move all)
+        .Stacked { done, why } => {
+            if seq != s.seq { return }
+            s.doing = .Nothing
+            s.own_doing = true
+            s.take_stacked(move done, why)
+            s.again = true
+            s.refit()
+            s.next()
+        }
         .Cloned { into, why } => s.take_clone(into, why)
         .Begun { at, why } => s.take_begun(at, why)
         .Words(words) => { s.words = move words; s.words_of = s.root.clone(); s.rehint() }
@@ -1727,6 +1753,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Saw { folders, seen } => { s.unseen = !seen; for f in folders { s.touched.insert(f.clone()) }; s.look_when_due() }
+        .StackOpen(on) => if on { s.open_stack() } else if !s.stacking.going { s.stacking.open = false }
+        .StackTo(i) => s.stacking.hub = i
+        .StackEach(on) => s.stacking.each = .Some(on)
+        .StackDraft(on) => s.stacking.draft = on
+        .StackGo => if s.stacking.open { s.push_stack() }
         .CloneOpen(on) => if on { s.open_clone(mut cmds) } else { s.clone.open = false; s.clone.why = ""; cmds.focus(ui.Id.none()) }
         .CloneFrom(c) => { let _ = s.clone.from.apply_change(c) }
         .CloneInto(path) => { s.clone.into = move path; cmds.focus(clone_field_id()) }
@@ -1747,6 +1778,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.reflow(false)
             }
             // You may have edited files or run `jj` meanwhile.
+            if back && s.now - s.prs_at > 20 { s.prs_at = 0 }
             if back && !s.root.is_empty() { let root = s.root.clone(); s.ask(root) }
         }
         .Open(path) => s.open_at(path)
