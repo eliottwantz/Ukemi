@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 # Drafts the notes of the version in package.blood, at the top of CHANGELOG.md, from the commits since the last
-# release. Read them before you commit: the updater shows them to people.
+# release. Read them before you commit: the update window shows them to people. `--print VERSION` prints the notes of one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)
 FILE=CHANGELOG.md
+if [[ ${1:-} == --print ]]; then
+  NOTES=$(awk -v v="$2" '/^## /{on = $2 == v; next} on' "$FILE")
+  [[ $NOTES == *[![:space:]]* ]] || { echo "notes: $FILE has none for $2" >&2; exit 1; }
+  # Without the empty line under the title.
+  sed '/./,$!d' <<<"$NOTES"
+  exit 0
+fi
 [[ -f $FILE ]] || printf '# Changelog\n' > "$FILE"
 ! grep -qE "^## \[?$VERSION\]?( |$)" "$FILE" || { echo "notes: $FILE already has $VERSION"; exit 0; }
 jj git fetch --quiet

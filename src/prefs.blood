@@ -74,7 +74,6 @@ pub fn State.adopt(mut s: State, move p: Settings) {
     let now = s.prefs.clone()
     s.save_prefs = true
     s.sure = false
-    if was.updates != now.updates { s.orders.push(.Change { habits: s.habits() }) }
     if was.fetch != now.fetch { s.fetched_at = s.now }
     if !now.prs { s.prs.clear() } else if !was.prs { s.prs_at = 0 }
     if s.root.is_empty() { return }

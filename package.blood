@@ -13,13 +13,11 @@ Package {
         Dep { name: "syntax", source: .Blood }
         Dep { name: "svg", source: .Blood }
         Dep { name: "image", source: .Blood }
-        Dep { name: "updater", source: .Git { url: "https://github.com/eliottwantz/blood-updater.git", tag: "v0.5.0", path: "updater" }, caps: [.Fs, .Process, .Env, .Clock, .Stdio], allow_ffi: true }
-        Dep { name: "updater_window", source: .Git { url: "https://github.com/eliottwantz/blood-updater.git", tag: "v0.5.0", path: "updater_window" }, caps: [.Fs, .Process, .Env, .Clock, .Stdio], allow_ffi: true }
         Dep { name: "kin", source: .Git { url: "https://github.com/eliottwantz/blood-kin.git", tag: "v0.2.2", path: "kin" }, allow_ffi: true }
         Dep { name: "toast", source: .Git { url: "https://github.com/eliottwantz/blood-kin.git", tag: "v0.2.2", path: "toast" }, allow_ffi: true }
     ]
     ffi: Ffi {
         symbols: ["uk_*"]
-        macos: Link { c_sources: ["mac/ukemi_mac.m"], include_dirs: ["mac"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit", "CoreServices"] }
+        macos: Link { c_sources: ["mac/ukemi_mac.m", "mac/ukemi_sparkle.m"], include_dirs: ["mac"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit", "CoreServices"] }
     }
 }

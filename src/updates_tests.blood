@@ -1,69 +1,56 @@
-/// What the app does with an update. The rest is tested in `updater_window`.
+/// What the app does around an update. Sparkle does the update itself.
 namespace ukemi
 
 priv fn say_it(mut s: State, all: Vec<Msg>) { let c = ui.Cmds.new<Msg>(); for m in all { update(mut s, m.clone(), mut c) } }
-priv fn news_of(version: str) -> Msg { .Update(.Updater { event: .Found { version: version.clone(), notes: [updater.Note { version: version.clone(), text: "- New" }], size: 10 } }) }
-priv fn is_here() -> Msg { .Update(.Updater { event: .Ready { version: "9.0.0" } }) }
-/// The text of the toast after an update, or "".
-priv fn said_of(s: State) -> str { if s.toasts.get(GREETING) is .Some(t) { t.text.clone() } else { "" } }
+/// The text of a toast, or "".
+priv fn said_of(s: State, which: str) -> str { if s.toasts.get(which) is .Some(t) { t.text.clone() } else { "" } }
 
-test "an update is downloaded when you ask, and then restarts the app" {
-    let s = State {}
-    assert s.habits() == updater.Habits { looks: true, installs: false, at_open: true, every_s: 3600, first_s: 2 }
-    say_it(mut s, [news_of("9.0.0")])
-    assert s.up.is_open() && s.up.stage() is .Found && s.orders.is_empty() && s.toasts.is_empty()
-    say_it(mut s, [.Update(.Install)])
-    assert s.orders == [updater.Order.Install]
-    say_it(mut s, [is_here()])
-    assert !s.restart
-    say_it(mut s, [.Update(.Install)])
-    assert s.restart
+test "a copy with Sparkle has it look, and any other leads to the download" {
+    let s = State { can_install: true }
+    say_it(mut s, [.LookForUpdate])
+    assert s.looks
+    s = State {}
+    let c = ui.Cmds.new<Msg>()
+    update(mut s, .LookForUpdate, mut c)
+    assert !s.looks && c.len() == 1
 }
 
-test "a restart waits for what it would lose" {
-    let s = State { doing: .Acting }
-    say_it(mut s, [is_here(), .Update(.Install)])
-    assert !s.restart && s.unfinished() == "Wait until jj is done, then restart." && s.up.is_open()
+test "a restart waits for what it would lose, and says so until that's done" {
+    let s = State { can_install: true }
+    assert s.unfinished() == ""
+    say_it(mut s, [.UpdateWaits])
+    assert !s.toasts.has(WAITING)
+    s.doing = .Acting
+    say_it(mut s, [.UpdateWaits])
+    assert said_of(s, WAITING) == "Ukemi restarts once jj is done"
+    say_it(mut s, [.Tick])
+    assert s.toasts.has(WAITING)
     s.doing = .Nothing
+    say_it(mut s, [.Tick])
+    assert !s.toasts.has(WAITING)
     s.drafts.push(Draft { change: "a", text: Edit.of("half a sen") })
-    say_it(mut s, [.Update(.Close), .Update(.Install)])
-    assert !s.restart && s.unfinished().starts_with("Save or cancel") && s.up.is_open()
+    assert s.unfinished().starts_with("you save or cancel")
     s.drafts.clear()
-    say_it(mut s, [.Update(.Close), .Update(.Install)])
-    assert s.restart
+    s.clone.going = "/d/r"
+    assert s.unfinished().contains("cloned")
 }
 
-test "turning it off reaches the updater, and a reset keeps the version that ran" {
+test "the first start of a newer version says so once, and a reset keeps the version that ran" {
     let s = State {}
     s.greet()
-    assert said_of(s) == "" && s.prefs.ran == VERSION && s.save_prefs
-    say_it(mut s, [.Set(Settings { updates: false, ..s.prefs.clone() })])
-    assert s.orders == [updater.Order.Change { habits: s.habits() }] && !s.habits().looks
+    assert said_of(s, GREETING) == "" && s.prefs.ran == VERSION && s.save_prefs
     say_it(mut s, [.ResetPrefs])
     assert s.prefs.updates && s.prefs.ran == VERSION
+    s.prefs.ran = "99.0.0"
+    s.greet()
+    assert said_of(s, GREETING) == "" && !s.reopens()
     s.prefs.ran = "0.0.1"
     s.greet()
-    assert said_of(s) == "Updated to $VERSION"
+    assert said_of(s, GREETING) == "Updated to $VERSION" && s.reopens()
+    assert is_later("0.10.0", "0.9.9") && !is_later("1.0.0", "1.0.0") && !is_later("1.0", "0.1.0")
 }
 
 priv fn toast_id() -> ui.Id { ui.key("root").child("toasts").child(GREETING) }
-
-test "the settings say how far an update is, and lead to its window" {
-    let s = State {}
-    assert s.update_said() == ("This is Ukemi $VERSION", "Check now")
-    say_it(mut s, [news_of("9.0.0"), .Update(.Close)])
-    assert !s.up.is_open() && s.update_said().1 == "Check now"
-    say_it(mut s, [is_here()])
-    assert !s.up.is_open() && s.update_said() == ("This is $VERSION. A new version is ready.", "Show it")
-    say_it(mut s, [.Update(.Look)])
-    assert s.up.is_open()
-}
-
-test "a button of the update window isn't something you did in this one" {
-    let s = State { cut_due: "a" }
-    say_it(mut s, [.Update(.Wake)])
-    assert s.cut_due == "a"
-}
 
 test "the toast is in the corner, and only takes the clicks on itself" {
     let s = opened([("1", "a"), ("2", "b"), ("3", "c")])

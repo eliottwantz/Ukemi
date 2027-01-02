@@ -123,7 +123,7 @@ pub fn State.deed_msg(s: State, id: str) -> Msg {
         "smaller" => .Set(Settings { text: std.num.max(s.prefs.text, TEXT_LEAST + 1) - 1, ..s.prefs.clone() })
         "plain" => .Set(Settings { text: Settings {}.text, ..s.prefs.clone() })
         "keys" => .PrefsKeys(true)
-        "update" => .Update(.Look)
+        "update" => .LookForUpdate
         "docs" => .Browse("https://docs.jj-vcs.dev/latest/")
         "revsets" => .Browse("https://docs.jj-vcs.dev/latest/revsets/")
         "copy-change" => .CopyThis(if s.picked() is .Some(c) { c.change.clone() } else { "" })

@@ -321,6 +321,7 @@ void uk_window_save(void) {
 - (void)save { uk_window_save(); }
 - (void)willFill:(NSNotification *)note { if (note.object == g_window) { uk_window_save(); g_full = true; } }
 - (void)leftFull:(NSNotification *)note { if (note.object == g_window) { g_full = false; [self later]; } }
+- (void)quits:(NSNotification *)note { uk_window_save(); }
 - (void)closes:(NSNotification *)note { if (note.object == g_window) uk_window_save(); }
 @end
 
@@ -337,6 +338,8 @@ uint64_t uk_window_keep(const uint8_t *path, size_t n) {
     [all addObserver:g_keeper selector:@selector(willFill:) name:NSWindowWillEnterFullScreenNotification object:nil];
     [all addObserver:g_keeper selector:@selector(leftFull:) name:NSWindowDidExitFullScreenNotification object:nil];
     [all addObserver:g_keeper selector:@selector(closes:) name:NSWindowWillCloseNotification object:nil];
+    // An update quits the app without closing the window first.
+    [all addObserver:g_keeper selector:@selector(quits:) name:NSApplicationWillTerminateNotification object:nil];
     // Its position, its size, and those of its screen.
     NSString *was = [NSString stringWithContentsOfFile:g_place_file encoding:NSUTF8StringEncoding error:nil];
     NSArray<NSString *> *f = [was componentsSeparatedByString:@" "];

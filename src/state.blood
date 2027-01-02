@@ -275,8 +275,10 @@ pub enum Msg {
     Finder
     /// Empties the list of repositories.
     ForgetAll
-    /// What happens to an update of the app, and to the toasts.
-    Update(updater_window.Event)
+    /// Look for a new version of the app.
+    LookForUpdate
+    /// You asked for the restart into a new version while something isn't done.
+    UpdateWaits
     /// What changed in this version.
     WhatsNew
     Toast(toast.Event)
@@ -452,12 +454,10 @@ pub struct State {
     pub fetched_at: i64 = 0
     pub hushed: bool = false
     pub outbox: Vec<Job> = []
-    /// How an update of the app goes, what the updater is to do, and the toasts.
-    pub up: updater_window.Updates = updater_window.Updates.new("Ukemi", VERSION)
-    pub orders: Vec<updater.Order> = []
+    /// This copy can update itself, and is to look for a new version: `main` has Sparkle do it.
+    pub can_install: bool = false
+    pub looks: bool = false
     pub toasts: toast.Toasts<Msg> = toast.Toasts.new<Msg>()
-    /// The app is to quit, and open again as the new version.
-    pub restart: bool = false
     /// The repository you're in, or empty on the first page.
     pub root: str = ""
     /// What's being opened, and why the last try failed.
@@ -1739,11 +1739,12 @@ priv fn State.take_in(mut s: State, move a: Answer) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // Whatever you did, the button may be gone, or do something else now.
-    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Saw { .. } || msg is .Update(.Updater { .. }) || msg is .Update(.Wake) || msg is .Toast(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
+    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Saw { .. } || msg is .UpdateWaits || msg is .Toast(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
     if !still && s.tip is .Some(_) { s.end_tip() }
     if !still && s.hinting_revs && !(msg is .Type(_) || msg is .StepHint(_) || msg is .TakeHint(_) || msg is .OnEdge(_)) { s.end_hints() }
     if !still && !(msg is .Cut) && !s.cut_due.is_empty() { s.cut_due = ""; s.end_exact() }
     act_out(mut s, move msg, mut cmds)
+    s.sync_wait()
     s.toasts.run(mut cmds) { move e => .Toast(move e) }
     s.grow()
     s.sync_pics()
@@ -2331,7 +2332,8 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
             update(mut s, move m, mut cmds)
         }
-        .Update(e) => s.take_update(e)
+        .LookForUpdate => s.ask_for_update(mut cmds)
+        .UpdateWaits => s.wait_to_restart()
         .WhatsNew => s.show_new(mut cmds)
         .Toast(e) => s.toasts.take(e)
         .Hold => if s.pal_open { cmds.focus(pal_field_id()) } else if s.binding is .Some(_) { cmds.focus(bind_id()) }

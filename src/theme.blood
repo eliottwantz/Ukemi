@@ -28,6 +28,13 @@ pub extern service Mac {
     fn watched(mut out: [u8]) -> u64 = "uk_watched"
     /// 1 while the Command key is held, or 2 for Shift.
     fn held() -> u32 = "uk_held"
+    /// Starts Sparkle, which updates the app in a window of its own. 1 when this copy can update itself.
+    fn updates_start() -> u32 = "uk_updates_start"
+    fn updates_look() = "uk_updates_look"
+    /// Whether it looks by itself, and whether a restart has to wait.
+    fn updates_set(looks: u32, busy: u32) = "uk_updates_set"
+    /// 1 when you asked for a restart that waits. Taking it forgets it.
+    fn updates_wait() -> u32 = "uk_updates_wait"
     /// 0 while nothing of the window can be seen.
     fn in_sight() -> u32 = "uk_in_sight"
 }

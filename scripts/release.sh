@@ -7,11 +7,10 @@
 # published right after. `mise run release:draft` leaves it as a draft on GitHub instead.
 #
 # Once per Mac: the team's Developer ID Application certificate in the keychain, a login for Apple's notary service
-# (`xcrun notarytool store-credentials notary-profile`), `mise use -g packslip zstd`, and
+# (`xcrun notarytool store-credentials notary-profile`), and
 # Sealwax 0.5.0 or later, with its sealed room turned on.
 #
-# The update key is "Ukemi update key" in Sealwax, and its public half is assets/update-key.pub and
-# UPDATE_KEY in src/updates.blood. Installed copies only take what it signed, so without it nobody can update anymore.
+# The update key is "Ukemi update key" in Sealwax, and its public half is assets/update-key.pub. Installed copies only take what it signed, so without it nobody can update anymore.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -54,7 +53,7 @@ APP=$OUT/Ukemi.app
 DMG=$OUT/Ukemi-$VERSION.dmg
 PROFILE=${UKEMI_NOTARY_PROFILE:-notary-profile}
 KEY=${UKEMI_KEY:-Ukemi update key}
-# Installed copies only take updates by the team they know.
+# Installed copies only take updates by the team that signed them.
 TEAM=$(sed -n 's/^pub const UPDATE_TEAM: str = "\(.*\)"/\1/p' src/updates.blood)
 PROJECT=$(sed -n 's/^pub const PROJECT: str = "\(.*\)"/\1/p' src/updates.blood)
 # The commit a finished and notarized app was built from. Without it, there's nothing to sign.
@@ -62,10 +61,10 @@ READY=$OUT/ready
 # There when that release is to be published, and not left as a draft.
 PUBLIC=$OUT/public
 
-# Sealwax asks on your iPhone and this Mac, once the files of the update are made, and only for what signs them.
+# Sealwax asks on your iPhone and this Mac, once the DMG is made, and only for what signs it.
 sign_update() {
   command -v sealwax >/dev/null || die "sealwax isn't installed, and it has the update key"
-  say "Making the update, then signing it. Approve that in Sealwax, on your iPhone or this Mac, within an hour"
+  say "Signing the update. Approve that in Sealwax, on your iPhone or this Mac, within an hour"
   SEALWAX_KEY=$KEY scripts/sign-update.sh ||
     die "the update isn't signed and uploaded. The app is ready, so to try only this part again: mise run release:sign"
   # Signing it twice would make a second draft.
@@ -100,8 +99,8 @@ if $DRAFT; then
   [[ $REPO == "$PROJECT" ]] || die "this is $REPO, but the app looks for updates in $PROJECT"
   # Installed copies read the releases without an account.
   [[ $(gh repo view --json visibility --jq .visibility) == PUBLIC ]] || die "$REPO is private, so nobody could download the app or its updates"
-  for tool in packslip zstd sealwax; do command -v "$tool" >/dev/null || die "$tool isn't installed. The top of this script has the setup"; done
-  grep -qE "^## \[?$VERSION\]?( |$)" CHANGELOG.md 2>/dev/null || die "CHANGELOG.md has no notes for $VERSION. Draft them with: mise run notes"
+  command -v sealwax >/dev/null || die "sealwax isn't installed. The top of this script has the setup"
+  scripts/notes.sh --print "$VERSION" >/dev/null || die "CHANGELOG.md has no notes for $VERSION. Draft them with: mise run notes"
   gh api "repos/$REPO/commits/$COMMIT" --silent 2>/dev/null || die "push commit ${COMMIT:0:12} to $REPO first"
   # Lists drafts too, which looking a release up by its tag wouldn't find.
   TAGS=$(gh api --paginate "repos/$REPO/releases" --jq '.[].tag_name') || die "can't read the releases of $REPO"
@@ -115,8 +114,9 @@ blood lint
 
 say "Building $VERSION"
 rm -f "$READY" "$PUBLIC"
-scripts/package.sh --out "$OUT"
-if $DRAFT; then scripts/updater.sh --build >/dev/null; fi
+rm -rf "$OUT/update"
+# Where installed copies look for updates: always the latest release.
+UKEMI_FEED=https://github.com/$PROJECT/releases/latest/download/appcast.xml scripts/package.sh --out "$OUT"
 
 TMP=$(mktemp -d)
 DONE=false
@@ -145,12 +145,14 @@ rm -f "$DMG" "$DMG.sha256"
 # Apple only notarizes apps with the hardened runtime.
 if $REHEARSE; then
   DMG=$OUT/Ukemi-$VERSION-rehearsal.dmg
+  scripts/sparkle.sh --sign "$APP" --options runtime --sign -
   codesign --force --options runtime --sign - "$APP"
 else
+  scripts/sparkle.sh --sign "$APP" --options runtime --timestamp --sign "$ID"
   codesign --force --options runtime --timestamp --sign "$ID" "$APP"
 fi
 if ! $REHEARSE; then
-  codesign --verify --strict -R "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+  codesign --verify --deep --strict -R "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
       and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = $TEAM" "$APP" ||
     die "the app isn't signed with the team's Developer ID"
 fi
@@ -179,7 +181,7 @@ if ! $REHEARSE; then codesign --timestamp --sign "$ID" "$DMG"; fi
 
 # What people will copy out of it has to be intact.
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$TMP/mount" "$DMG"
-codesign --verify --strict "$TMP/mount/Ukemi.app" || die "the app inside the DMG has a broken signature"
+codesign --verify --deep --strict "$TMP/mount/Ukemi.app" || die "the app inside the DMG has a broken signature"
 hdiutil detach -quiet "$TMP/mount"
 
 if $REHEARSE; then

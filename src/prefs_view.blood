@@ -62,10 +62,9 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     }
 
     group(mut v, "Ukemi") { mut v =>
-        let (said, button) = s.update_said()
-        pref(mut v, "Tell me about new versions", said) { mut v =>
-            push(mut v, "look", button, .Soft, .Update(.Look))
-            toggle(mut v, "Tell me about new versions", p.updates, Settings { updates: !p.updates, ..p.clone() })
+        pref(mut v, "Tell me about new versions", if s.can_install { "This is Ukemi $VERSION" } else { "This is Ukemi $VERSION, a copy that doesn't update itself" }) { mut v =>
+            push(mut v, "look", if s.can_install { "Check now" } else { "Show the last one" }, .Soft, .LookForUpdate)
+            if s.can_install { toggle(mut v, "Tell me about new versions", p.updates, Settings { updates: !p.updates, ..p.clone() }) }
         }
         pref(mut v, "Open GitHub links in Oxblood", if s.has_oxblood { "Your browser opens the pages it doesn't have" } else { "Oxblood isn't installed, so your browser opens them" }) { mut v => toggle(mut v, "Open GitHub links in Oxblood", p.oxblood, Settings { oxblood: !p.oxblood, ..p.clone() }) }
     }

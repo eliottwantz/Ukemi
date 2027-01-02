@@ -38,3 +38,12 @@ uint64_t uk_watched(uint8_t *out, size_t room);
 uint32_t uk_in_sight(void);
 // 2 while Shift is held, or 1 for Command.
 uint32_t uk_held(void);
+
+// Starts Sparkle, if the app is packed with it. 1 when it's on, so this copy can update itself. In `ukemi_sparkle.m`.
+uint32_t uk_updates_start(void);
+// Looks for an update, in Sparkle's window.
+void uk_updates_look(void);
+// Whether it looks by itself, and whether a restart has to wait. One that waited goes on once it doesn't.
+void uk_updates_set(uint32_t looks, uint32_t busy);
+// Whether you asked for a restart that has to wait. Taking it forgets it.
+uint32_t uk_updates_wait(void);

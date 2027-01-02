@@ -1,71 +1,72 @@
-/// Updating the app. The `updater` package does the work, in a task that `main.blood` starts, and `updater_window`
-/// shows how it goes in a window of its own. Nothing is downloaded before you ask, and what's here goes in place when the app quits.
+/// Updating the app. Sparkle does all of it, in its own window: see `mac/ukemi_sparkle.m`. Nothing is downloaded before
+/// you ask, unless you tell Sparkle to.
 namespace ukemi
 
 /// `scripts/bump.sh` raises it, together with the one in `package.blood`.
 pub const VERSION: str = "0.3.2"
 pub const PROJECT: str = "eliottwantz/Ukemi"
-/// The public half of the key that updates are signed with: `assets/update-key.pub`.
-pub const UPDATE_KEY: str = "untrusted comment: minisign public key 1B7F317077D49A28\nRWQomtR3cDF/GyJn7EU+HN5hzcUYQDNthzkjjpApR9C3HeV1vyALiyEh\n"
-/// The Apple team that signs the app.
+/// The Apple team that signs the app. `scripts/release.sh` reads it from here.
 pub const UPDATE_TEAM: str = "TU3N92HFXF"
 pub const BUNDLE_ID: str = "com.develiott.Ukemi"
 
-/// What the updater has to know. `home` is where your settings are.
-pub fn update_config(home: str) -> updater.Config {
-    updater.Config {
-        project: "github.com/$PROJECT", key: UPDATE_KEY.clone(), bundle_id: BUNDLE_ID.clone(), version: VERSION.clone()
-        signer: .Team { id: UPDATE_TEAM.clone() }, data: ["$home/settings.json", "$home/recent.json"], notes: home.clone()
-    }
-}
-
-pub fn State.habits(s: State) -> updater.Habits { updater.Habits { looks: s.prefs.updates, installs: false, at_open: true, every_s: 3600, first_s: 2 } }
-
-/// What a restart now would lose or break off, or nothing.
-fn State.unfinished(s: State) -> str {
-    if s.doing != Doing.Nothing && s.doing != Doing.Listing && s.doing != Doing.Looking { return "Wait until jj is done, then restart." }
-    if !s.drafts.is_empty() { return "Save or cancel the description you're writing first." }
-    if s.cutting { return "Finish or cancel the split first." }
-    if s.solve is .Some(v) { if !v.undo.is_empty() || s.shows_solve() { return "Finish or cancel resolving conflicts first." } }
+/// What a restart waits for, since it would be lost or broken off, or nothing.
+pub fn State.unfinished(s: State) -> str {
+    if s.doing != Doing.Nothing && s.doing != Doing.Listing && s.doing != Doing.Looking { return "jj is done" }
+    if !s.clone.going.is_empty() { return "the repository is cloned" }
+    if !s.drafts.is_empty() { return "you save or cancel the description you're writing" }
+    if s.cutting { return "you finish or cancel the split" }
+    if s.solve is .Some(v) { if !v.undo.is_empty() || s.shows_solve() { return "you finish or cancel resolving conflicts" } }
     ""
 }
 
 /// The page about a version.
 pub fn release_page(version: str) -> str { "https://github.com/$PROJECT/releases/tag/v$version" }
 
-pub fn State.take_update(mut s: State, e: updater_window.Event) {
-    for need in s.up.take(e) {
-        match need {
-            .Send { order } => s.orders.push(order)
-            .Restart => { let why = s.unfinished(); if why.is_empty() { s.restart = true } else { let _ = s.up.take(.Held { why }) } }
-            // The window only asks when `up.auto` is set.
-            .Auto { .. } => {}
-        }
-    }
+/// Has Sparkle look for a new version. A copy that can't update itself leads to the page with the last one.
+pub fn State.ask_for_update(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.can_install { s.looks = true } else { cmds.send(.Browse("https://github.com/$PROJECT/releases/latest")) }
 }
 
-/// How far an update is, and the button that opens the window about it.
-pub fn State.update_said(s: State) -> (str, str) {
-    match s.up.stage() {
-        .None => ("This is Ukemi $VERSION", "Check now")
-        .Found => ("This is $VERSION. A new version is out.", "Show it")
-        .Getting => ("This is $VERSION. A new version is downloading.", "Show it")
-        .Ready => ("This is $VERSION. A new version is ready.", "Show it")
-    }
+/// The toast while a restart waits.
+const WAITING: str = "waiting"
+
+/// Says why the restart you asked for doesn't come.
+pub fn State.wait_to_restart(mut s: State) {
+    let why = s.unfinished()
+    if why.is_empty() { return }
+    s.toasts.put(WAITING, toast.Toast<Msg> { sign: .Symbol { name: "info.circle.fill", ink: .Muted }, text: "Ukemi restarts once $why", stay: .Always })
 }
+/// It stays until the restart comes.
+pub fn State.sync_wait(mut s: State) { if s.toasts.has(WAITING) && s.unfinished().is_empty() { s.toasts.drop(WAITING) } }
 
 /// The toast after an update.
 const GREETING: str = "updated"
 
+/// The numbers of a version like 1.2.3.
+priv fn numbers_of(version: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for p in version.split(".") { out.push((std.num.parse_i64(p) ?? return .None).to_u64()) }
+    if out.len() == 3 { .Some(move out) } else { .None }
+}
+priv fn is_later(version: str, than: str) -> bool {
+    let a = numbers_of(version) ?? return false
+    let b = numbers_of(than) ?? return false
+    for i in 0..3 { if a[i] != b[i] { return a[i] > b[i] } }
+    false
+}
+
 /// Remembers that this version ran, and says so if it's a new one.
 pub fn State.greet(mut s: State) {
     if s.prefs.ran == VERSION { return }
-    if !s.prefs.ran.is_empty() && updater.newer(VERSION, s.prefs.ran) {
+    if is_later(VERSION, s.prefs.ran) {
         s.toasts.put(GREETING, toast.Toast<Msg> { sign: .Symbol { name: "checkmark.circle.fill", ink: .Good }, text: "Updated to $VERSION", act: toast.action("What's new", .WhatsNew), stay: .Always })
     }
     s.prefs.ran = VERSION.clone()
     s.save_prefs = true
 }
+
+/// Whether to start in the last repository: if you chose that, or to go on where an update restarted the app.
+pub fn State.reopens(s: State) -> bool { s.prefs.reopen || s.toasts.has(GREETING) }
 
 /// Opens the page about this version.
 pub fn State.show_new(mut s: State, mut cmds: ui.Cmds<Msg>) { s.toasts.drop(GREETING); cmds.send(.Browse(release_page(VERSION))) }
