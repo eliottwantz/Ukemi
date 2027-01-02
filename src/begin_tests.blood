@@ -1,0 +1,89 @@
+/// Cloning a repository, and starting one.
+namespace ukemi
+
+/// Runs every job where it's meant to.
+priv fn settle_there(mut s: State) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    for _i in 0..20 { if s.outbox.is_empty() { return }; let j = s.outbox.remove(0) ?? return; s.take(move run(Jj.at("jj"), j)) }
+    assert false
+}
+
+test "an address says what its folder is called, and a short one is on GitHub" {
+    for x in [("https://github.com/o/r.git", "r"), ("git@github.com:o/r.git", "r"), ("host:r", "r"), ("https://e.com/a/b/", "b"), ("/Users/me/x.git/", "x"), ("ssh://git@e.com:22/team/the repo.git", "the repo"), ("", ""), ("..", ""), ("https://e.com/..", "")] { std.test.assert_eq(x.0, clone_name(x.0), x.1) }
+    for x in [(" o/r ", "https://github.com/o/r.git"), ("o/r.git", "https://github.com/o/r.git"), ("https://e.com/o/r", "https://e.com/o/r"), ("git@github.com:o/r", "git@github.com:o/r"), ("./r", "./r"), ("~/r", "~/r"), ("/a/r", "/a/r"), ("o/", "o/")] { std.test.assert_eq(x.0, clone_address(x.0), x.1) }
+    let c = Clone { into: "/d" }
+    assert !c.block().is_empty() && c.to() == ""
+    c.from.set("o/r")
+    assert c.block().is_empty() && c.to() == "/d/r" && !Clone { into: "", ..c.clone() }.block().is_empty()
+    c.from.set("--upload-pack=x/y")
+    assert !c.block().is_empty()
+}
+
+test "a repository is cloned into its own folder and opened, and what fails says why" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = "${t.path()}/src"
+        std.sys.Fs.make_dir_all(at)?
+        row_of_four(at)?
+        let _ = jj(at, ["bookmark", "create", "main", "-r", "@-"])?
+        let s = State { recent: ["${t.path()}/other"] }
+        go(mut s, .CloneOpen(true))
+        // It offers the folder that your last one is in.
+        assert s.clone.open && s.clone.into == t.path()
+        s.clone.into = "${t.path()}/new folder"
+        s.clone.from.set(at)
+        go(mut s, .CloneGo)
+        assert s.is_busy() && s.outbox.len() == 1 && s.prefs.clones == s.clone.into
+        // A second press does nothing.
+        go(mut s, .CloneGo)
+        assert s.outbox.len() == 1
+        settle_there(mut s)
+        assert s.clone.why == "" && !s.clone.open && s.root.ends_with("/new folder/src") && s.log.changes.len() == 6 && !s.is_busy()
+        // The folder is taken now.
+        go(mut s, .CloneOpen(true))
+        s.clone.from.set(at)
+        go(mut s, .CloneGo)
+        go(mut s, .CloneOpen(false))
+        settle_there(mut s)
+        assert s.clone.open && s.clone.why.contains("exists") && s.root.ends_with("/new folder/src")
+        // With its window closed it only goes on the list.
+        s.clone.into = "${t.path()}/more"
+        go(mut s, .CloneGo)
+        go(mut s, .CloneOpen(false))
+        settle_there(mut s)
+        assert s.root.ends_with("/new folder/src") && s.recent[0].ends_with("/more/src") && !s.note.is_empty() && !s.clone.open
+        go(mut s, .CloneOpen(true))
+        s.clone.from.set("${t.path()}/nothing")
+        go(mut s, .CloneGo)
+        settle_there(mut s)
+        assert !s.clone.why.is_empty() && !(std.sys.Fs.exists("${t.path()}/more/nothing") ?? true)
+    }
+}
+
+test "a repository is started in an empty folder and in one of Git's" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let (bare, gits) = ("${t.path()}/bare", "${t.path()}/gits")
+        for d in [bare.clone(), gits.clone()] { std.sys.Fs.make_dir_all(d)? }
+        let c = std.sys.command("git")
+        for a in ["init", "--quiet"] { std.sys.arg(mut c, a) }
+        c.cwd = gits.clone()
+        let _ = std.sys.Process.run(c)?
+        let s = State {}
+        // Opening it says that there's none, and offers to start one.
+        for d in [bare.clone(), gits.clone()] {
+            go(mut s, .Open(d.clone()))
+            settle_there(mut s)
+            assert s.root.is_empty() && s.unbegun() == d
+            go(mut s, .Begin(d.clone()))
+            settle_there(mut s)
+            std.test.assert_eq("trouble", s.trouble, "")
+            assert s.root.ends_with(base_name(d)) && s.log.changes.len() == 2 && s.unbegun() == ""
+        }
+        // There's one already.
+        go(mut s, .Begin(bare.clone()))
+        settle_there(mut s)
+        assert s.asks is .Some(.Trouble(_)) && s.root.ends_with("/gits")
+    }
+}

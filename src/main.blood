@@ -40,9 +40,9 @@ priv fn ask(said: str) -> u8 needs { std.sys.Env, std.sys.Process } {
     if ok { 0 } else { 1 }
 }
 
-/// Asks which folder to open.
-priv fn choose() -> Option<str> needs { ui.desktop.Host } {
-    let opts = ui.desktop.OpenFileOptions { title: .Some("Open a repository"), prompt: .Some("Open"), directory: .None, can_choose_files: false, can_choose_directories: true, allows_multiple: false, allowed_extensions: [] }
+/// Asks for a folder, starting in `from` if that isn't empty.
+priv fn choose(title: str, yes: str, from: str) -> Option<str> needs { ui.desktop.Host } {
+    let opts = ui.desktop.OpenFileOptions { title: .Some(title.clone()), prompt: .Some(yes.clone()), directory: if from.is_empty() { .None } else { .Some(from.clone()) }, can_choose_files: false, can_choose_directories: true, allows_multiple: false, allowed_extensions: [] }
     let got = try { ui.desktop.open_files(opts)? } catch { e => { let _ = e; return .None } }
     let .Some(paths) = got else { return .None }
     paths.get_cloned(0)
@@ -70,7 +70,9 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
             step(mut s, move next, mut cmds, host, jobs, answers, recent)
             return
         }
-        .Choose => if choose() is .Some(p) { ukemi.update(mut s, .Open(p.clone()), mut cmds) }
+        .CloneWhere => if choose("Where the repository goes", "Choose", s.clone.into) is .Some(p) { ukemi.update(mut s, .CloneInto(p.clone()), mut cmds) }
+        .BeginWhere => if choose("Start a repository in a folder", "Start here", "") is .Some(p) { ukemi.update(mut s, .Begin(p.clone()), mut cmds) }
+        .Choose => if choose("Open a repository", "Open", "") is .Some(p) { ukemi.update(mut s, .Open(p.clone()), mut cmds) }
         .Paste => if ui.engine.host_clipboard_read(host) is .Some(t) { ukemi.update(mut s, .Write(.Insert(t.replace("\r\n", "\n"))), mut cmds) }
         .Copy { cut } => {
             let text: str = if s.editing() is .Some(e) { e.selected() } else { "" }
@@ -159,6 +161,7 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         24 => .Some(([.PairEnd, .Squash], "together"))
         25 => .Some(([.No, .Pick(1), .Duplicate], "copy"))
         26 => .Some(([.No, .Leave], "first"))
+        27 => .Some(([.CloneInto("/Users/you/Dev"), .CloneOpen(true)], "clone"))
         _ => .None
     }
 }

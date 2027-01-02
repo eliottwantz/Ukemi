@@ -39,6 +39,8 @@ namespace ukemi
     pub oxblood: bool = true
     /// How wide the graph is.
     pub side: u64 = 540
+    /// The folder that clones go in.
+    pub clones: str = ""
     /// The version that ran last.
     pub ran: str = ""
 }

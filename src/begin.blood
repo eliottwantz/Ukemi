@@ -1,0 +1,147 @@
+/// Getting a repository that isn't on this Mac yet, and starting one in a folder.
+namespace ukemi
+
+/// What the window for a clone has. The clone goes on when it's closed.
+pub struct Clone {
+    pub open: bool = false
+    pub from: ui.TextField = ui.TextField {}
+    /// The folder that the repository's own goes in.
+    pub into: str = ""
+    /// Where it goes while it's on its way, and why the last one failed.
+    pub going: str = ""
+    pub why: str = ""
+}
+
+/// The address as `jj` takes it: `owner/repo` is one on GitHub.
+pub fn clone_address(typed: str) -> str {
+    let t = typed.trim()
+    let parts: Vec<str> = [p.clone() for p in t.split("/")]
+    if parts.len() != 2 || t.contains(":") || t.contains(" ") || t.contains("@") || t.starts_with(".") || t.starts_with("~") || t.starts_with("-") || parts[0].is_empty() || parts[1].is_empty() { return move t }
+    "https://github.com/${if t.ends_with(".git") { t.clone() } else { "$t.git" }}"
+}
+
+/// The name of the folder for it, as Git would name it. Nothing if there's none in it.
+pub fn clone_name(address: str) -> str {
+    let t = address.trim()
+    while t.ends_with("/") { t = t[0..t.len() - 1].clone() }
+    if t.ends_with(".git") { t = t[0..t.len() - 4].clone() }
+    while t.ends_with("/") { t = t[0..t.len() - 1].clone() }
+    let from: u64 = 0
+    for i in 0..t.len() { if t.byte(i) == '/' || t.byte(i) == ':' { from = i + 1 } }
+    let name = t[from..].clone()
+    if name == "." || name == ".." || name == "~" { "" } else { name }
+}
+
+pub fn Clone.to(c: Clone) -> str { let name = clone_name(c.from.value); if name.is_empty() || c.into.is_empty() { "" } else if c.into == "/" { "/$name" } else { "${c.into}/$name" } }
+/// Why it can't start yet, or nothing.
+pub fn Clone.block(c: Clone) -> str {
+    let a = clone_address(c.from.value)
+    if a.is_empty() { return "Paste an address, or type owner/repo for one on GitHub" }
+    // That would be an option for `git`.
+    if a.starts_with("-") || clone_name(a).is_empty() { return "That isn't the address of a repository" }
+    if c.into.is_empty() { return "Choose the folder it goes in" }
+    ""
+}
+
+/// Hours that a clone may take.
+const CLONE_MOST_NS: u64 = 4 * 3_600_000_000_000
+
+pub fn run_clone(jj: Jj, from: str, into: str) -> Found needs { std.sys.Process, std.sys.Fs } {
+    let parent = std.path.parent(into) ?? "/"
+    std.sys.Fs.make_dir_all(parent) ?? { return .Cloned { into: into.clone(), why: "Couldn't make the folder $parent" } }
+    let why: str = match run_for(jj, parent, ["git", "clone", "--", from.clone(), into.clone()], CLONE_MOST_NS) { .Ok(_) => "", .Err(e) => e.clone() }
+    .Cloned { into: into.clone(), why: move why }
+}
+
+/// Starts a repository in the folder `at`. With Git's in it, both use the same one.
+pub fn run_begin(jj: Jj, at: str) -> Found needs { std.sys.Process } {
+    let why: str = match run_jj(jj, at, ["git", "init"]) { .Ok(_) => "", .Err(e) => e.clone() }
+    .Begun { at: at.clone(), why: move why }
+}
+
+pub fn clone_field_id() -> ui.Id { ui.key("root").child("sheet").child("hold").child("card").child("c").child("from") }
+
+/// Opens the window for it. The folder is the one you cloned into last, or the one that your last repository is in.
+pub fn State.open_clone(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.push_open || s.binding is .Some(_) { return }
+    s.clone.open = true
+    if s.clone.into.is_empty() { s.clone.into = if !s.prefs.clones.is_empty() { s.prefs.clones.clone() } else if s.recent.len() > 0 { std.path.parent(s.recent[0]) ?? "" } else { "" } }
+    cmds.focus(clone_field_id())
+}
+
+pub fn State.go_clone(mut s: State) {
+    if !s.clone.going.is_empty() || !s.clone.block().is_empty() { return }
+    let (from, into) = (clone_address(s.clone.from.value), s.clone.to())
+    s.clone.why = ""
+    s.clone.going = into.clone()
+    if s.prefs.clones != s.clone.into { s.prefs.clones = s.clone.into.clone(); s.save_prefs = true }
+    s.outbox.push(Job { seq: 0, at: s.clone.into.clone(), what: .Clone { from: move from, into: move into } })
+}
+
+/// It's here, or it isn't. With its window closed you're doing something else, so it only goes on the list.
+pub fn State.take_clone(mut s: State, into: str, why: str) {
+    if into != s.clone.going { return }
+    s.clone.going = ""
+    if !why.is_empty() {
+        s.clone.why = why.clone()
+        // You want to know, and the window has what you typed.
+        if !s.pal_open && s.binding is .None && !s.push_open { s.clone.open = true }
+        return
+    }
+    s.clone.from.set("")
+    if s.clone.open { s.clone.open = false; s.open_at(into); return }
+    s.recent.retain { r => r != into }
+    s.recent.insert(0, into.clone()) ?? ()
+    s.save_recent = true
+    s.note = "${base_name(into)} is cloned. It's in the list of repositories."
+}
+
+/// Starts a repository in a folder you chose.
+pub fn State.begin(mut s: State, at: str) {
+    if at.is_empty() || !s.beginning.is_empty() { return }
+    s.beginning = at.clone()
+    s.trouble = ""
+    s.outbox.push(Job { seq: 0, at: at.clone(), what: .Begin })
+}
+pub fn State.take_begun(mut s: State, at: str, why: str) {
+    if at != s.beginning { return }
+    s.beginning = ""
+    if why.is_empty() { s.open_at(at); return }
+    let said = "Couldn't start a repository in $at\n$why"
+    if s.root.is_empty() { s.trouble = move said } else { s.asks = .Some(.Trouble(move said)); s.relist(); s.reflow(false) }
+}
+
+/// The folder that couldn't be opened because `jj` isn't used in it yet.
+pub fn State.unbegun(s: State) -> str { if s.root.is_empty() && s.trouble.contains("no jj repo in") { s.tried.clone() } else { "" } }
+
+pub fn clone_sheet(s: State, mut v: ui.View<Msg>) {
+    let c = s.clone
+    let busy = !c.going.is_empty()
+    v.key(.Escape, ui.Mods {}, .CloneOpen(false))
+    v.col("c", ui.Box { pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+        say(mut v, "t", if busy { "Cloning ${base_name(c.going)}…" } else { "Clone a repository" }, 15.0, ui.FACE_SEMIBOLD, TEXT)
+        if busy {
+            clipped(mut v, "to", "Into ${c.going}. A large one takes a while.", 494.0, 12.5, ui.FACE_REGULAR, MUTED)
+        } else {
+            let st = v.style(field_style(v, c.from.value.is_empty()))
+            v.text_field("from", "https://…, git@…, or owner/repo on GitHub", c.from, ui.FieldSpec { h: .Fixed(32.0), style: st }) { move x => .CloneFrom(move x) }
+            v.on_key(.Enter, ui.Mods {}, .CloneGo)
+            v.on_key(.Escape, ui.Mods {}, .CloneOpen(false))
+            v.row("into", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+                let to = c.to()
+                say(mut v, "l", "Into", 12.5, ui.FACE_REGULAR, MUTED)
+                clipped(mut v, "p", if !to.is_empty() { to } else if c.into.is_empty() { "No folder chosen" } else { c.into.clone() }, 340.0, 12.5, ui.FACE_MEDIUM, if c.into.is_empty() { FAINT } else { TEXT })
+                v.space()
+                push(mut v, "dir", if c.into.is_empty() { "Choose…" } else { "Change…" }, .Soft, .CloneWhere)
+            }
+            if !c.why.is_empty() { let ls = c.why.lines(); v.col("why", ui.Box { gap: 3.0 }) { mut v => for i in 0..std.num.min(ls.len(), 6) { v.row_ix(i, ui.Box {}) { mut v => clipped(mut v, "l", ls[i], 494.0, 12.5, ui.FACE_REGULAR, RED) } } } }
+        }
+        v.row("b", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            let block = c.block()
+            if !busy { push(mut v, "go", "Clone", if block.is_empty() { .Strong } else { .Soft }, .CloneGo) }
+            push(mut v, "no", if busy { "Go on in the background" } else { "Cancel" }, .Quiet, .CloneOpen(false))
+            v.space()
+            if !busy { say(mut v, "s", if block.is_empty() { "↩ to clone" } else { block }, 11.5, ui.FACE_REGULAR, FAINT) }
+        }
+    }
+}

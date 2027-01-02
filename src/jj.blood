@@ -180,6 +180,9 @@ pub enum What {
     Whole { id: str, path: str, was: str, op: str }
     /// An image as it was and as it is, in the diff `id`. A path is empty where there is none.
     Pic { id: str, was: str, now: str, op: str }
+    /// Gets a repository from an address into a folder, and starts one in the folder the job is at.
+    Clone { from: str, into: str }
+    Begin
     /// The names of the revset aliases.
     Words
     /// Where the lines of a file come from, as it is in a commit.
@@ -224,6 +227,9 @@ pub enum Found {
     /// `.None` if it couldn't be read, or is too large.
     Whole { id: str, path: str, file: Option<File> }
     Pic(Pic)
+    /// `why` is empty if it worked.
+    Cloned { into: str, why: str }
+    Begun { at: str, why: str }
     Words(Vec<str>)
     Blame(Blame)
     Ages { id: str, ages: Vec<Age> }
@@ -342,9 +348,10 @@ priv fn jj_command(jj: Jj, at: str, args: Vec<str>) -> std.sys.Command {
 }
 
 /// `jj` with these arguments, in the folder `at`: what it wrote, or why it failed.
-pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } { run_up_to(jj, at, args, DIFF_BYTES) }
-priv fn run_up_to(jj: Jj, at: str, args: Vec<str>, most: u64) -> Result<Said, str> needs { std.sys.Process } {
-    let cmd = jj_command(jj, at, args)
+pub fn run_jj(jj: Jj, at: str, args: Vec<str>) -> Result<Said, str> needs { std.sys.Process } { run_command(jj_command(jj, at, args), DIFF_BYTES) }
+/// The same with another time that it may take.
+pub fn run_for(jj: Jj, at: str, args: Vec<str>, most_ns: u64) -> Result<Said, str> needs { std.sys.Process } { let cmd = jj_command(jj, at, args); cmd.timeout_ns = most_ns; run_command(cmd, DIFF_BYTES) }
+priv fn run_command(cmd: std.sys.Command, most: u64) -> Result<Said, str> needs { std.sys.Process } {
     try {
         let o = std.sys.run_bytes(cmd, most)?
         if o.timed_out { return .Err("jj took too long to answer") }
@@ -402,7 +409,7 @@ priv fn list(jj: Jj, root: str, hubs: Vec<Hub>, revset: str, op: str, most: u64,
     ]
     if !op.is_empty() { args.push("--at-operation=$op") }
     if as_is { args.push("--ignore-working-copy") }
-    let o = match move run_up_to(jj, root, args, LIST_BYTES) { .Ok(o) => move o, .Err(e) => return .Err(move e) }
+    let o = match move run_command(jj_command(jj, root, args), LIST_BYTES) { .Ok(o) => move o, .Err(e) => return .Err(move e) }
     if o.cut { return .Err("That's too much history to list at once. Try a narrower revset.") }
     let all = try { read_log(o.out)? } catch { std.json.Bad { .. } => return .Err("Couldn't read what jj wrote. Ukemi needs jj 0.48 or newer.") }
     let more = all.len() > most
@@ -414,7 +421,7 @@ priv fn list(jj: Jj, root: str, hubs: Vec<Hub>, revset: str, op: str, most: u64,
 priv fn place_of(jj: Jj, root: str, revset: str, op: str) -> Option<u64> needs { std.sys.Process } {
     let args: Vec<str> = ["log", "--revision=$revset", "--limit=$MOST", "--template=\"=\" ++ commit_id ++ \"\\n\"", "--ignore-working-copy", "--config=ui.graph.style=\"ascii\"", "--config=templates.log_node='\"o\"'", "--config=ui.log-word-wrap=false"]
     if !op.is_empty() { args.push("--at-operation=$op") }
-    let .Ok(o) = run_up_to(jj, root, args, LIST_BYTES) else { return .None }
+    let .Ok(o) = run_command(jj_command(jj, root, args), LIST_BYTES) else { return .None }
     let n: u64 = 0
     for l in o.out.lines() { if !l.contains("=") { continue }; if l.ends_with(jj.find) { return .Some(n) }; n += 1 }
     .None
@@ -645,6 +652,8 @@ pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std
             .Whole { id: id.clone(), path: path.clone(), file: move file }
         }
         .Pic { id, was, now, op } => run_pic(jj, job.at, id, (was.clone(), now.clone()), op)
+        .Clone { from, into } => run_clone(jj, from, into)
+        .Begin => run_begin(jj, job.at)
         // Without them there's less to offer, which is no trouble.
         .Words => .Words(match run_jj(jj, job.at, ["config", "list", "revset-aliases", "--include-defaults", "--template=name ++ \"\\n\"", "--ignore-working-copy"]) { .Ok(o) => read_words(o.out), .Err(_) => [] })
         .Blame { id, path } => run_blame(jj, job.at, id, path)

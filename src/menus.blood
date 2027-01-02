@@ -65,12 +65,12 @@ priv fn about_what(name: str, what: str) -> str {
 /// Writes the menus down, and keeps what each item does.
 pub fn State.write_bar(mut s: State) -> str {
     // The palette goes away when you choose something here. The other two wait for an answer.
-    let b = Bar { rests: s.binding is .Some(_) || s.push_open }
+    let b = Bar { rests: s.binding is .Some(_) || s.push_open || s.clone.open }
     for x in [("K", "settings"), ("U", "update")] { b.text.push("${x.0}\t${native_key(s.chord_for(x.1))}\n") }
     let open = !s.root.is_empty()
 
     b.title("M", "File")
-    b.deeds(s, [("open", "Open repository…")])
+    b.deeds(s, [("open", "Open repository…"), ("clone", "Clone repository…"), ("begin", "New repository…")])
     b.title("S", "Open recent")
     for r in s.recent { b.item(BarItem { label: base_name(r), on: r == s.root, msg: .Some(.Open(r.clone())) }) }
     if s.recent.len() > 0 { b.text.push("L\n") }
@@ -112,7 +112,7 @@ pub fn State.write_bar(mut s: State) -> str {
 
 /// You chose an item of the menu bar. What it does is sent rather than done here, because it may need the clipboard.
 pub fn State.run_bar(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
-    if s.binding is .Some(_) || s.push_open { return }
+    if s.binding is .Some(_) || s.push_open || s.clone.open { return }
     if s.pop_msg(i) is .Some(m) { cmds.send(m.clone()); return }
     if s.pal_open { s.show_palette(false); cmds.focus(ui.Id.none()) }
     if i == BAR_SETTINGS { cmds.send(.Prefs(true)) } else if i == BAR_UPDATES { cmds.send(.Update(.Look)) } else if i < s.bar.len() { cmds.send(s.bar[i].clone()) }

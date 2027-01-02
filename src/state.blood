@@ -15,6 +15,15 @@ pub enum Msg {
     /// Shows the open panel. `main.blood` answers with `Open`.
     Choose
     Open(str)
+    /// The window for a clone: whether it's open, the address, the folder (`main.blood` asks for it), and doing it.
+    CloneOpen(bool)
+    CloneFrom(ui.FieldChange)
+    CloneWhere
+    CloneInto(str)
+    CloneGo
+    /// Starts a repository in a folder. `main.blood` asks for it and answers with `Begin`.
+    BeginWhere
+    Begin(str)
     /// Back to the list of repositories.
     Leave
     Forget(str)
@@ -448,6 +457,10 @@ pub struct State {
     /// What's being opened, and why the last try failed.
     pub opening: str = ""
     pub trouble: str = ""
+    /// The folder that last was to be opened, the one where a repository is being started, and what's cloned.
+    pub tried: str = ""
+    pub beginning: str = ""
+    pub clone: Clone = Clone {}
     pub log: Log = Log {}
     /// The field, and what it last picked: empty is your default.
     pub field: ui.TextField = ui.TextField {}
@@ -657,7 +670,7 @@ pub struct State {
 
 pub fn State.picked(s: State) -> Option<view Change> { s.log.changes.get_view(s.at) }
 
-pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.pic_job.is_empty() || !s.age_job.is_empty() || !s.blame_job.is_empty() || !s.rift_job.is_empty() || s.growing || s.awaits_words() }
+pub fn State.is_busy(s: State) -> bool { s.doing != Doing.Nothing || !s.diffing.is_empty() || !s.wholing.is_empty() || !s.pic_job.is_empty() || !s.clone.going.is_empty() || !s.beginning.is_empty() || !s.age_job.is_empty() || !s.blame_job.is_empty() || !s.rift_job.is_empty() || s.growing || s.awaits_words() }
 
 /// `log` shows a preview.
 pub fn State.previews(s: State) -> bool { if s.dropped is .Some(m) { !m.op.is_empty() } else { false } }
@@ -1048,6 +1061,15 @@ priv fn State.find_many(mut s: State) {
     s.many = if rows.len() > 1 && rows.contains(s.at) { [s.log.changes[i].clone() for i in rows] } else { [] }
 }
 
+/// Opens the repository that's in a folder, or around it.
+pub fn State.open_at(mut s: State, path: str) {
+    s.close()
+    s.prefs_open = false
+    s.trouble = ""
+    s.opening = path.clone()
+    s.tried = path.clone()
+    s.ask(path)
+}
 priv fn State.close(mut s: State) {
     // Answers still on their way are for what's being closed.
     s.seq += 1
@@ -1506,6 +1528,8 @@ priv fn State.take_in(mut s: State, move a: Answer) {
         }
         .Whole { id, path, file } => s.take_whole_file(id, path, move file)
         .Pic(p) => s.take_pic(move p)
+        .Cloned { into, why } => s.take_clone(into, why)
+        .Begun { at, why } => s.take_begun(at, why)
         .Words(words) => { s.words = move words; s.words_of = s.root.clone(); s.rehint() }
         .Blame(b) => s.take_blame(move b)
         .Ages { id, ages } => s.take_ages(id, move ages, "")
@@ -1703,7 +1727,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Saw { folders, seen } => { s.unseen = !seen; for f in folders { s.touched.insert(f.clone()) }; s.look_when_due() }
-        .Tick | .Choose | .MacLook | .CopyThis(_) | .Browse(_) | .Finder => {}
+        .CloneOpen(on) => if on { s.open_clone(mut cmds) } else { s.clone.open = false; s.clone.why = ""; cmds.focus(ui.Id.none()) }
+        .CloneFrom(c) => { let _ = s.clone.from.apply_change(c) }
+        .CloneInto(path) => { s.clone.into = move path; cmds.focus(clone_field_id()) }
+        .CloneGo => s.go_clone()
+        .Begin(path) => s.begin(path)
+        .Tick | .CloneWhere | .BeginWhere | .Choose | .MacLook | .CopyThis(_) | .Browse(_) | .Finder => {}
         .ForgetAll => { s.recent.clear(); s.save_recent = true }
         .Paint(c) => { s.colors = c; s.save_prefs = true }
         .Window(i) => {
@@ -1720,13 +1749,7 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // You may have edited files or run `jj` meanwhile.
             if back && !s.root.is_empty() { let root = s.root.clone(); s.ask(root) }
         }
-        .Open(path) => {
-            s.close()
-            s.prefs_open = false
-            s.trouble = ""
-            s.opening = path.clone()
-            s.ask(path)
-        }
+        .Open(path) => s.open_at(path)
         .Leave => { s.close(); s.prefs_open = false; s.opening = ""; s.trouble = "" }
         .Forget(path) => { s.recent.retain { r => r != path }; s.save_recent = true }
         .Refresh => if !s.root.is_empty() { s.diff_error = ""; let root = s.root.clone(); s.ask(root) }

@@ -74,11 +74,15 @@ priv fn first_page(s: State, mut v: ui.View<Msg>) {
     v.scroll("first", ui.Box { h: .Fill }) { mut v => v.row("mid", ui.Box { justify: .Center }) { mut v => v.col("card", ui.Box { w: .Fixed(FIRST_W), gap: 14.0, pad: ui.Insets.xy(0.0, 14.0) }) { mut v =>
         v.row("do", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             push(mut v, "open", if s.opening.is_empty() { "Open a repository…" } else { "Opening ${base_name(s.opening)}…" }, .Strong, .Choose)
+            push(mut v, "clone", if s.clone.going.is_empty() { "Clone…" } else { "Cloning ${base_name(s.clone.going)}…" }, .Soft, .CloneOpen(true))
+            push(mut v, "begin", if s.beginning.is_empty() { "New repository…" } else { "Starting one in ${base_name(s.beginning)}…" }, .Soft, .BeginWhere)
             if s.recent.is_empty() { say(mut v, "t", "Any folder that jj or Git works in", 12.0, ui.FACE_REGULAR, FAINT) }
         }
         if !s.trouble.is_empty() {
             let ls = s.trouble.lines()
             v.col("bad", ui.Box { gap: 2.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => for i in 0..ls.len() { v.row_ix(i, ui.Box {}) { mut v => clipped(mut v, "l", ls[i], FIRST_W - 24.0, 12.5, ui.FACE_REGULAR, RED) } } }
+            let at = s.unbegun()
+            if !at.is_empty() && s.beginning.is_empty() { v.row("here", ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v => push(mut v, "b", "Start using jj in ${base_name(at)}", .Strong, .Begin(at.clone())) } }
         }
         if s.recent.len() > 0 { v.col("recent", ui.Box {}) { mut v => for i in 0..s.recent.len() {
             let r = s.recent[i]

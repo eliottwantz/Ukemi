@@ -123,5 +123,5 @@ priv fn bind_sheet(s: State, b: Binding, mut v: ui.View<Msg>) {
 }
 
 pub fn sheets(s: State, mut v: ui.View<Msg>) {
-    if s.pal_open { sheet(mut v, 90.0, PAL_W, .Palette(false)) { mut v => palette(s, mut v) } } else if s.binding is .Some(b) { sheet(mut v, 160.0, 460.0, .BindEnd) { mut v => bind_sheet(s, b, mut v) } } else if s.push_open { sheet(mut v, 150.0, 540.0, .No) { mut v => push_sheet(s, mut v) } }
+    if s.pal_open { sheet(mut v, 90.0, PAL_W, .Palette(false)) { mut v => palette(s, mut v) } } else if s.binding is .Some(b) { sheet(mut v, 160.0, 460.0, .BindEnd) { mut v => bind_sheet(s, b, mut v) } } else if s.clone.open { sheet(mut v, 150.0, 540.0, .CloneOpen(false)) { mut v => clone_sheet(s, mut v) } } else if s.push_open { sheet(mut v, 150.0, 540.0, .No) { mut v => push_sheet(s, mut v) } }
 }

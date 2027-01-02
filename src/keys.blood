@@ -27,6 +27,8 @@ pub fn deeds() -> Vec<Deed> {
         deed("palette", "Command palette", [.Always], ["cmd+k"])
         deed("settings", "Settings", [.Always], ["cmd+,"])
         deed("open", "Open a repository", [.Always], ["cmd+o"])
+        deed("clone", "Clone a repository", [.Always], ["shift+cmd+o"])
+        deed("begin", "Start a repository", [.Always], [])
         deed("light", "Light or dark", [.Always], ["shift+cmd+l"])
         deed("bigger", "Larger code", [.Always], ["cmd+plus", "cmd+="])
         deed("smaller", "Smaller code", [.Always], ["cmd+-"])
@@ -112,6 +114,8 @@ pub fn State.deed_msg(s: State, id: str) -> Msg {
         "palette" => .Palette(true)
         "settings" => .Prefs(!s.prefs_open)
         "open" => .Choose
+        "clone" => .CloneOpen(true)
+        "begin" => .BeginWhere
         "light" => .Paint(s.flipped())
         "bigger" => .Set(Settings { text: std.num.min(s.prefs.text + 1, TEXT_MOST), ..s.prefs.clone() })
         "smaller" => .Set(Settings { text: std.num.max(s.prefs.text, TEXT_LEAST + 1) - 1, ..s.prefs.clone() })

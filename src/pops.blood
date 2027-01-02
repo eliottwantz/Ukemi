@@ -15,7 +15,7 @@ const POP_FIRST: u64 = 20_000
 
 /// A right click: picks what it's on, as a click would.
 pub fn State.pop_at(mut s: State, move x: Spot) {
-    if s.binding is .Some(_) || s.push_open || s.pal_open { return }
+    if s.binding is .Some(_) || s.push_open || s.clone.open || s.pal_open { return }
     if x is .Change(i) { if i >= s.log.changes.len() { return }; if i != s.at && !s.has_many(s.log.changes[i].id) { s.pick(i) } }
     s.pop = .Some(move x)
 }
