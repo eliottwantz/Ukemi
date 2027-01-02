@@ -65,13 +65,22 @@ pub fn deeds() -> Vec<Deed> {
         deed("filter", "Type a revset", [.Graph], ["/"])
         deed("describe", "Describe the change", [.Graph], ["d"])
         deed("new", "New change on top", [.Graph], ["n"])
+        deed("new-above", "New change right above", [.Graph], ["shift+n"])
+        deed("new-below", "New change right below", [.Graph], [])
         deed("edit", "Edit the change", [.Graph], ["e"])
         deed("abandon", "Abandon the change", [.Graph], ["cmd+backspace"])
         deed("absorb", "Absorb into earlier changes", [.Graph], ["a"])
         deed("squash", "Squash into its parent", [.Graph], ["shift+s"])
+        deed("duplicate", "Duplicate", [.Graph], ["shift+d"])
+        deed("revert", "Revert with a new change", [.Graph], ["shift+r"])
+        deed("more-down", "Select the next one too", [.Graph], ["shift+down", "shift+j"])
+        deed("more-up", "Select the previous one too", [.Graph], ["shift+up", "shift+k"])
         deed("resolve", "Resolve conflicts", [.Graph], ["r"])
         deed("versions", "Versions of the change", [.Graph], ["h"])
         deed("settle", "Settle a divergent change", [.Graph], ["x"])
+        deed("compare", "Compare two changes, or with the working copy", [.Graph], ["c"])
+        deed("blame", "Who changed each line of the file", both, ["l"])
+        deed("history", "History of the file", both, ["shift+h"])
         deed("bookmarks", "Bookmarks", [.Graph], ["b"])
         deed("workspaces", "Workspaces", [.Graph], ["w"])
         deed("timeline", "Timeline", [.Graph], ["t"])
@@ -138,6 +147,12 @@ pub fn State.deed_msg(s: State, id: str) -> Msg {
         "filter" => .FocusFilter
         "describe" => .Describe
         "new" => .New
+        "new-above" => .NewBetween { above: true }
+        "new-below" => .NewBetween { above: false }
+        "duplicate" => .Duplicate
+        "revert" => .Revert
+        "more-down" => .Extend { down: true }
+        "more-up" => .Extend { down: false }
         "edit" => .EditHere
         "abandon" => .Abandon
         "absorb" => .Absorb
@@ -145,6 +160,9 @@ pub fn State.deed_msg(s: State, id: str) -> Msg {
         "resolve" => .Solve
         "versions" => .Ages(!s.shows_ages())
         "settle" => .Rifts(!s.shows_rifts())
+        "compare" => .Compare
+        "blame" => .Blame(.None)
+        "history" => .History("")
         "bookmarks" => .Marks(!s.shows_marks())
         "workspaces" => .Spaces(!s.shows_spaces())
         "timeline" => .Times(!s.shows_times())
@@ -181,6 +199,10 @@ pub fn State.can_do(s: State, id: str) -> bool {
     let still = s.idle() && s.dropped is .None
     let write = still && s.can_write()
     match id {
+        "more-down" | "more-up" => s.dropped is .None && !s.cuts()
+        "new-above" => still
+        "new-below" => write
+        "duplicate" | "revert" => still && !s.cuts() && (if s.picked() is .Some(c) { !c.root } else { false })
         "palette" | "down" | "up" | "page-down" | "page-up" => false
         "hit-next" | "hit-back" => s.seek.hits.len() > 1
         "bigger" => s.prefs.text < TEXT_MOST
@@ -195,13 +217,17 @@ pub fn State.can_do(s: State, id: str) -> bool {
         "undo" => still && next_undo(s.log.ops) is .Some(_)
         "redo" => still && can_redo(s.log.ops)
         "older" | "newer" => s.shows_ages()
-        "describe" | "abandon" => write
+        "abandon" => if s.many.is_empty() { write } else { still && s.can_write_all() }
+        "describe" => write
         "edit" => write && (if s.picked() is .Some(c) { !c.here } else { false })
         "absorb" => write && s.can_absorb() && !s.cuts()
-        "squash" => write && !s.cuts() && s.only_parent() is .Some(_)
+        "squash" => if s.many.is_empty() { write && !s.cuts() && s.only_parent() is .Some(_) } else { still && !s.cuts() && s.can_write_all() }
         "split" => still && s.can_cut() && !s.cuts()
         "resolve" => still && s.can_solve()
         "settle" => still && (if s.picked() is .Some(c) { c.split } else { false })
+        "compare" => s.dropped is .None && !s.cuts() && (s.shows_pair() || s.pair_rows() is .Some(_))
+        "blame" => s.shows_blame() || (if s.file_here() is .Some(i) { s.can_blame(i) } else { false })
+        "history" => s.dropped is .None && !s.cuts() && s.file_here() is .Some(_)
         "versions" | "bookmarks" | "workspaces" => s.dropped is .None
         "timeline" => s.dropped is .None || s.in_past()
         "combine" => if s.solve is .Some(v) { !v.mixable().is_empty() } else { false }

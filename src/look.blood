@@ -166,6 +166,7 @@ pub fn State.rifts_h(s: State) -> f32 { std.num.clamp<u64>(s.rifts.len(), 2, 4).
 /// Everything about the change above its diff.
 pub fn State.about_h(s: State) -> f32 {
     if s.shows_rifts() { return RIFTS_TOP_H + s.rifts_h() }
+    if s.shows_pair() { return PAIR_TOP_H }
     if s.shows_ages() { return AGES_TOP_H + s.ages_h() }
     if s.draft() is .Some(_) { return ABOUT_PAD + BOX_LINES.to_f32() * BOX_LINE + BOX_PAD * 2.0 + ACTS_H + LINE_H }
     ABOUT_PAD + LINE_H * 2.0 + s.body_h()
@@ -198,8 +199,11 @@ pub fn State.strip_lines(s: State) -> Vec<str> {
 pub fn State.strip_h(s: State) -> f32 {
     if s.dropped is .Some(_) || (s.cuts() && s.asks is .None) { return 88.0 }
     if s.shows_solve() && s.asks is .None { return 56.0 }
+    if s.shows_many() && s.asks is .None { return 52.0 }
     if s.asks is .None || s.asks is .Some(.Push { .. }) { 0.0 } else { std.num.max<f32>(20.0 + std.num.min(s.strip_lines().len(), 8).to_f32() * 18.0 + kin.GAP, 56.0) }
 }
+/// The strip says what can be done with the changes you picked together.
+pub fn State.shows_many(s: State) -> bool { !s.many.is_empty() && s.dropped is .None && !s.cuts() && !s.shows_solve() && !s.shows_twin() && !s.shows_pair() }
 /// Everything below the two sides.
 pub fn State.foot_h(s: State) -> f32 { BAR_H + s.strip_h() }
 

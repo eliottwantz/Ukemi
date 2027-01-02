@@ -38,6 +38,7 @@ priv fn top_bar(s: State, mut v: ui.View<Msg>) {
         if twin {
             if s.picked() is .Some(c) { v.row("id", ui.Box { w: .Hug }) { mut v => say(mut v, "h", c.head, 12.0, ui.FACE_MONO, VIOLET); say(mut v, "r", c.rest, 12.0, ui.FACE_MONO, FAINT) } }
             if s.shows_ages() { chip(mut v, "ages", s.compared_said(), ACCENT) }
+            if s.shows_pair() { if s.pair is .Some(p) { chip(mut v, "pair", "From ${p.a_name} to ${p.b_name}", ACCENT) } }
         } else {
             let many = s.log.spaces.len() > 1 || s.real.spaces.len() > 1
             let left = room - wide - (if many { 110.0 } else { 0.0 })
@@ -118,7 +119,7 @@ priv fn edge(s: State, mut v: ui.View<Msg>) {
 priv fn page_card(s: State, mut v: ui.View<Msg>) {
     v.col("card", ui.Box { h: .Fill, style: v.style(skin(v).page_style(!s.fills())) }) { mut v =>
         top_bar(s, mut v)
-        if s.prefs_open { prefs_side(s, mut v) } else if s.root.is_empty() { first_page(s, mut v) } else if s.shows_solve() { if s.panes is .Some(p) { merge_side(s, p, mut v) } else { solve_side(s, mut v) } } else if s.shows_twin() { twin_side(s, mut v) } else if s.shows_marks() { marks_side(s, mut v) } else if s.shows_spaces() { spaces_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else { change_side(s, mut v) }
+        if s.prefs_open { prefs_side(s, mut v) } else if s.root.is_empty() { first_page(s, mut v) } else if s.shows_solve() { if s.panes is .Some(p) { merge_side(s, p, mut v) } else { solve_side(s, mut v) } } else if s.shows_twin() { twin_side(s, mut v) } else if s.shows_marks() { marks_side(s, mut v) } else if s.shows_spaces() { spaces_side(s, mut v) } else if s.shows_times() { times_side(s, mut v) } else if s.shows_blame() { if s.blame is .Some(b) { blame_side(s, b, mut v) } } else { change_side(s, mut v) }
     }
 }
 

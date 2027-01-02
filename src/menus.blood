@@ -53,7 +53,7 @@ fn Bar.deeds(mut b: Bar, s: State, ids: Vec<(str, str)>) {
 /// Whether what a command shows is shown now.
 priv fn State.is_on(s: State, id: str) -> bool {
     if s.root.is_empty() || s.prefs_open { return false }
-    match id { "beside" => s.shows_twin(), "versions" => s.shows_ages(), "timeline" => s.shows_times(), "bookmarks" => s.shows_marks(), "workspaces" => s.shows_spaces(), _ => false }
+    match id { "beside" => s.shows_twin(), "versions" => s.shows_ages(), "blame" => s.shows_blame(), "compare" => s.shows_pair(), "timeline" => s.shows_times(), "bookmarks" => s.shows_marks(), "workspaces" => s.shows_spaces(), _ => false }
 }
 
 /// A name with what it's about, such as the operation that Undo takes back.
@@ -82,7 +82,7 @@ pub fn State.write_bar(mut s: State) -> str {
     b.deeds(s, [("find", "Find in the diff…"), ("hit-next", ""), ("hit-back", "")])
 
     b.title("M", "View")
-    b.deeds(s, [("palette", "Command palette…"), ("filter", "Filter by revset…"), ("refresh", ""), ("", ""), ("beside", "Side by side"), ("versions", ""), ("timeline", ""), ("bookmarks", ""), ("workspaces", ""), ("", "")])
+    b.deeds(s, [("palette", "Command palette…"), ("filter", "Filter by revset…"), ("refresh", ""), ("", ""), ("beside", "Side by side"), ("blame", "Who changed each line"), ("history", ""), ("versions", ""), ("compare", if s.many.len() == 2 { "Compare the two changes" } else { "Compare with the working copy" }), ("timeline", ""), ("bookmarks", ""), ("workspaces", ""), ("", "")])
     b.title("S", "Colors")
     for c in [(Colors.System, "Like the Mac"), (.Light, "Light"), (.Dark, "Dark")] { b.item(BarItem { label: c.1.clone(), on: s.colors == c.0, msg: .Some(.Paint(c.0)) }) }
     b.text.push("E\n")
@@ -90,7 +90,7 @@ pub fn State.write_bar(mut s: State) -> str {
     b.deeds(s, [("bigger", ""), ("smaller", ""), ("plain", "")])
 
     b.title("M", "Change")
-    b.deeds(s, [("new", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("squash", "Squash into its parent…"), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("hub-change", ""), ("", ""), ("abandon", "")])
+    b.deeds(s, [("new", ""), ("new-above", ""), ("new-below", ""), ("edit", ""), ("describe", "Describe…"), ("", ""), ("split", "Split…"), ("absorb", ""), ("squash", if s.many.is_empty() { "Squash into its parent…" } else { "Squash together…" }), ("duplicate", "Duplicate…"), ("revert", "Revert with a new change…"), ("resolve", "Resolve conflicts…"), ("settle", "Settle a divergent change…"), ("", ""), ("copy-change", ""), ("copy-commit", ""), ("hub-change", ""), ("", ""), ("more-down", ""), ("more-up", ""), ("", ""), ("abandon", if s.many.is_empty() { "" } else { "Abandon the selected changes…" })])
 
     b.title("M", "Repository")
     b.deeds(s, [("fetch", ""), ("push", "Push…"), ("hub-repo", ""), ("", "")])

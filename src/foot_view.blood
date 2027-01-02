@@ -41,7 +41,7 @@ pub fn Move.sum(m: Move) -> (str, u32) {
         bits.push(if m.left { "the rest stays where it is" } else { "nothing is left over" })
     } else {
         if m.made > 0 { bits.push("${plural(m.made, "new change")}") }
-        bits.push("${plural(m.changed, "change")} rewritten")
+        if m.changed > 0 || (m.made == 0 && m.gone == 0) { bits.push("${plural(m.changed, "change")} rewritten") }
         if m.gone > 0 { bits.push("${plural(m.gone, "change")} gone") }
     }
     if m.mended > 0 { bits.push("${plural(m.mended, "conflict")} solved") }
@@ -79,8 +79,12 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
     v.col("move", ui.Box { h: .Fixed(s.strip_h() - kin.GAP), justify: .Center, gap: 6.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
         v.row("a", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
             chip(mut v, "p", "Preview", ACCENT)
-            let room = std.num.max<f32>((s.w - 700.0) / 2.0, 60.0)
-            clipped(mut v, "f", named(if m.how == How.Mark { m.onto } else { m.from }), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
+            let room = std.num.max<f32>((s.w - 800.0) / 2.0, 60.0)
+            clipped(mut v, "f", if m.more.is_empty() { named(if m.how == How.Mark { m.onto } else { m.from }) } else { "${m.more.len()} changes" }, room, 12.5, ui.FACE_SEMIBOLD, TEXT)
+            let several = !m.more.is_empty()
+            if m.how == How.Join { say(mut v, "to", "squashed together into", 12.5, ui.FACE_REGULAR, MUTED); clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT); return }
+            if m.how == How.Abandon { say(mut v, "to", "abandoned. What's on top stays, without what ${if several { "they" } else { "it" }} changed.", 12.5, ui.FACE_REGULAR, MUTED); return }
+            if m.how == How.Revert { say(mut v, "to", if m.ahead { "undone by a new change under the working copy" } else { "undone by a new change on top" }, 12.5, ui.FACE_REGULAR, MUTED); return }
             if m.cut is .Some(_) {
                 say(mut v, "to", "split in two", 12.5, ui.FACE_REGULAR, MUTED)
                 v.space()
@@ -100,12 +104,18 @@ priv fn preview(s: State, m: Move, mut v: ui.View<Msg>) {
             if m.how == How.Discard && m.paths.len() > 0 { say(mut v, "to", "without its edits to", 12.5, ui.FACE_REGULAR, MUTED); clipped(mut v, "file", m.paths[0], room, 12.5, ui.FACE_SEMIBOLD, TEXT); return }
             if m.how == How.Mark { say(mut v, "to", "gets the bookmark", 12.5, ui.FACE_REGULAR, MUTED); chip(mut v, "mk", m.mark, VIOLET); return }
             if m.how == How.Absorb { say(mut v, "to", "absorbed into the changes that last touched its lines", 12.5, ui.FACE_REGULAR, MUTED); return }
-            say(mut v, "to", if m.how == How.Squash { "into" } else { "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
+            say(mut v, "to", match m.how { .Squash => "into", .After => "right above", .Before => "right below", .Copy => "copied onto", _ => "onto" }, 12.5, ui.FACE_REGULAR, MUTED)
             clipped(mut v, "o", named(m.onto), room, 12.5, ui.FACE_SEMIBOLD, TEXT)
             v.space()
-            mode(m, "branch", "Move with descendants", .Branch, mut v)
-            mode(m, "alone", "Move only this", .Alone, mut v)
-            mode(m, "squash", "Squash", .Squash, mut v)
+            let still = m.from.fixed
+            for c in m.more { if c.fixed { still = true } }
+            if !still {
+                mode(m, "branch", "With descendants", .Branch, mut v)
+                mode(m, "alone", if several { "Only these" } else { "Only this" }, .Alone, mut v)
+                mode(m, "after", "Insert above", .After, mut v)
+                if !m.onto.fixed && !m.onto.root { mode(m, "before", "Insert below", .Before, mut v); mode(m, "squash", "Squash", .Squash, mut v) }
+            }
+            mode(m, "copy", "Copy", .Copy, mut v)
         }
         v.row("b", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             // The last preview stays in sight while another is worked out, but its numbers aren't the new one's.
@@ -139,6 +149,21 @@ priv fn cutting(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// What you can do with several changes at once.
+priv fn several(s: State, mut v: ui.View<Msg>) {
+    v.row("many", ui.Box { h: .Fixed(s.strip_h() - kin.GAP), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(v, 0x1B2738)), radius: 10.0 }) }) { mut v =>
+        say(mut v, "n", "${s.many.len()} changes selected", 12.5, ui.FACE_SEMIBOLD, TEXT)
+        if s.w > 1000.0 { say(mut v, "t", if s.can_write_all() { "Drag one to move them all" } else { "Some of them can't be rewritten" }, 12.0, ui.FACE_REGULAR, MUTED) }
+        v.space()
+        push(mut v, "no", "Deselect", .Quiet, .No)
+        if s.many.len() == 2 { push(mut v, "two", "Compare", .Soft, .Compare) }
+        if s.can_do("abandon") { push(mut v, "abandon", "Abandon…", .Soft, .Abandon) }
+        if s.can_do("revert") { push(mut v, "revert", "Revert…", .Soft, .Revert) }
+        if s.can_do("duplicate") { push(mut v, "copy", "Duplicate…", .Soft, .Duplicate) }
+        if s.can_do("squash") { push(mut v, "join", "Squash together…", .Strong, .Squash) }
+    }
+}
+
 pub fn named(c: Change) -> str { let t = c.title(); if t.is_empty() { "${c.head}${c.rest}" } else { t } }
 
 priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
@@ -157,7 +182,7 @@ priv fn question(s: State, a: Ask, mut v: ui.View<Msg>) {
 pub fn foot(s: State, mut v: ui.View<Msg>) {
     v.col("foot", ui.Box { h: .Fixed(s.foot_h()), pad: ui.Insets.xy(kin.GAP, 0.0) }) { mut v =>
         if s.strip_h() > 0.0 { v.spacer("over", .Fill, .Fixed(kin.GAP)) }
-        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) && !(a is .Push { .. }) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) }
+        if s.dropped is .Some(m) { preview(s, m, mut v) } else if s.asks is .Some(a) && !(a is .Push { .. }) { question(s, a, mut v) } else if s.cuts() { cutting(s, mut v) } else if s.shows_solve() { solving(s, mut v) } else if s.shows_many() { several(s, mut v) }
         v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 4.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
             let ops = if s.previews() { s.real.ops } else { s.log.ops }
             let still = s.dropped is .None

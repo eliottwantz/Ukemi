@@ -1,0 +1,100 @@
+/// Where lines come from, the history of a file, and comparing two changes.
+namespace ukemi
+
+/// Runs what's asked for, one after the other, until nothing is.
+priv fn settle_all(mut s: State, at: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    let n: u64 = 0
+    while s.outbox.len() > 0 && n < 20 {
+        let j = s.outbox.remove(0) ?? return
+        s.take(move run(Jj.at("jj"), Job { at: at.clone(), ..j.clone() }))
+        n += 1
+    }
+    assert n < 20
+}
+priv fn shown_paths(s: State) -> str { if s.diff() is .Some(d) { std.text.join([f.path.clone() for f in d.files], " ") } else { "none" } }
+
+test "the lines of a file say where they come from, and lead there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        row_of_four(at)?
+        std.sys.write_text("$at/one.txt", "zero\none\n\tnew \"line\"\n")?
+        std.sys.write_text("$at/a \"b\".txt", "x\n")?
+        let _ = jj(at, ["commit", "-m", "five"])?
+        let s = state_of(at)
+        s.pick(row_named(s, "five"))
+        settle_all(mut s, at)
+        let i: u64 = 9
+        if s.diff() is .Some(d) { for k in 0..d.files.len() { if d.files[k].path == "one.txt" { i = k } } }
+        go(mut s, .Blame(.Some(i)))
+        assert s.shows_blame()
+        settle_all(mut s, at)
+        if s.blame is .Some(b) {
+            assert b.why == ""
+            assert std.text.join([b.runs[r].title.clone() for r in b.run_of], " ") == "five one five"
+            assert b.lines[2].text == "    new \"line\"" && b.was[1] == 1
+        } else { assert false }
+        // Another change shows the file as it was there.
+        s.pick(row_named(s, "two"))
+        settle_all(mut s, at)
+        if s.blame is .Some(b) { assert b.lines.len() == 1 && b.runs[0].title == "one" } else { assert false }
+        go(mut s, .FollowLine(0))
+        settle_all(mut s, at)
+        assert !s.shows_blame() && s.at == row_named(s, "one") && s.trail == ""
+        // Its history has only the changes that touched it.
+        go(mut s, .History("one.txt"))
+        settle_all(mut s, at)
+        assert order(s.log) == "five one"
+        // Names with quotes in them work too.
+        go(mut s, .History("a \"b\".txt"))
+        settle_all(mut s, at)
+        assert order(s.log) == "five" && s.log_error == ""
+    }
+}
+
+test "two changes are compared, either way round" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        row_of_four(at)?
+        let s = state_of(at)
+        s.pick(row_named(s, "one"))
+        go(mut s, .PickMore { row: row_named(s, "three"), upto: false })
+        settle_all(mut s, at)
+        go(mut s, .Compare)
+        assert s.shows_pair() && !s.shows_many() && !s.can_cut() && !s.can_discard()
+        settle_all(mut s, at)
+        assert shown_paths(s) == "three.txt two.txt"
+        if s.diff() is .Some(d) { assert d.files[0].fate == Fate.Added } else { assert false }
+        go(mut s, .PairSwap)
+        settle_all(mut s, at)
+        if s.diff() is .Some(d) { assert d.files[0].fate == Fate.Deleted } else { assert false }
+        // A file of it is whole side by side too.
+        go(mut s, .Beside)
+        settle_all(mut s, at)
+        if s.twin is .Some(t) { assert t.whole } else { assert false }
+        go(mut s, .Beside)
+        // Closing it goes back to the two that were picked.
+        go(mut s, .No)
+        assert !s.shows_pair() && s.many.len() == 2
+        settle_all(mut s, at)
+        assert shown_paths(s) == "three.txt"
+        // One alone is compared with the working copy, and picking another one ends that.
+        s.pick(row_named(s, "two"))
+        go(mut s, .Compare)
+        settle_all(mut s, at)
+        assert shown_paths(s) == "four.txt three.txt"
+        go(mut s, .Step { down: true })
+        assert !s.shows_pair()
+    }
+}
+
+test "a bookmark is compared with where a remote has it" {
+    let s = marked([("1", "a"), ("2", "b"), ("3", "c")])
+    go(mut s, .CompareMark { name: "main", remote: "origin" })
+    std.test.assert_eq("diff", diff_of(s.outbox[s.outbox.len() - 1]), "c=>b")
+    go(mut s, .CompareMark { name: "Topic", remote: "origin" })
+    std.test.assert_eq("only here", s.pair_diff(), "c=>b")
+}

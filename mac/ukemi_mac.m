@@ -444,3 +444,8 @@ uint32_t uk_in_sight(void) {
     NSWindow *win = g_window;
     return !win || (win.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
+
+uint32_t uk_held(void) {
+    NSEventModifierFlags all = NSEvent.modifierFlags;
+    return all & NSEventModifierFlagShift ? 2 : all & NSEventModifierFlagCommand ? 1 : 0;
+}

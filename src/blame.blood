@@ -1,0 +1,186 @@
+/// Where the lines of a file come from, and every change that touched it.
+namespace ukemi
+
+/// A line of the file, and the commit that last changed it.
+@derive(std.Json) priv struct Blamed { id: str, head: str, rest: str, title: str = "", author: str = "", at: str = "0", text: str = "", was: u64 = 0 }
+
+/// Lines that stand together and come from one commit.
+pub struct Run { pub id: str, pub head: str, pub rest: str, pub title: str, pub author: str, pub at: str, pub from: u64 }
+
+pub struct Blame {
+    /// The commit and its change, and the file as it is there.
+    pub id: str
+    pub change: str
+    pub path: str
+    pub lines: Vec<Line> = []
+    /// For each line the run it's in, and its number in the file of that commit.
+    pub runs: Vec<Run> = []
+    pub run_of: Vec<u64> = []
+    pub was: Vec<u64> = []
+    pub why: str = ""
+    /// It's here, and not only asked for.
+    pub ready: bool = false
+}
+
+/// What's in front of a line: who changed it, and its number.
+pub const BLAME_W: f32 = 330.0
+
+pub fn run_blame(jj: Jj, at: str, id: str, path: str) -> Found needs { std.sys.Process } {
+    let t = "json({\"id\" => commit.commit_id(), \"head\" => commit.change_id().shortest(8).prefix(), \"rest\" => commit.change_id().shortest(8).rest(), \"title\" => commit.description().first_line(), \"author\" => commit.author().name(), \"at\" => commit.author().timestamp().format(\"%s\"), \"text\" => stringify(content), \"was\" => original_line_number}) ++ \"\\n\""
+    let b = Blame { id: id.clone(), change: "", path: path.clone(), ready: true }
+    let o = match move run_jj(jj, at, ["file", "annotate", "--revision=$id", "--template=$t", "--ignore-working-copy", "--", path.clone()]) { .Ok(o) => move o, .Err(e) => { b.why = move e; return .Blame(move b) } }
+    let lex = syntax.start(lang_of(path))
+    let last: str = ""
+    for l in o.out.lines() {
+        if !l.starts_with("{") { continue }
+        let x = try { std.json.decode<Blamed>(l.clone())? } catch { std.json.Bad { .. } => { b.why = "Couldn't read where its lines come from"; return .Blame(move b) } }
+        let raw = if x.text.ends_with("\n") { x.text[0..x.text.len() - 1].clone() } else { x.text.clone() }
+        let text = shown_text(raw)
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lex, text, mut spans)
+        let line = line_of(.Context, raw, move spans, text)
+        line.new = b.lines.len() + 1
+        if x.id != last || b.runs.is_empty() { b.runs.push(Run { id: x.id.clone(), head: x.head.clone(), rest: x.rest.clone(), title: x.title.clone(), author: x.author.clone(), at: x.at.clone(), from: b.lines.len() }) }
+        last = x.id.clone()
+        b.run_of.push(b.runs.len() - 1)
+        b.was.push(x.was)
+        b.lines.push(move line)
+    }
+    if b.lines.is_empty() { b.why = "There are no lines in it" }
+    if o.cut { b.why = "The file is too large for that" }
+    .Blame(move b)
+}
+
+pub fn State.shows_blame(s: State) -> bool { s.blame is .Some(_) && s.dropped is .None && !s.shows_marks() && !s.shows_spaces() && !s.shows_times() && !s.shows_solve() && !s.cuts() && s.draft() is .None }
+
+/// The file that the keys are about: the one that's shown, or the one at the top of the diff.
+pub fn State.file_here(s: State) -> Option<u64> {
+    let .Some(d) = s.diff() else { return .None }
+    let i = if s.shows_twin() { s.twin_file() } else { s.file_in_sight() }
+    if i < d.files.len() { .Some(i) } else { .None }
+}
+/// Whether it's known where the lines of a file come from: it has to be in the commit.
+pub fn State.can_blame(s: State, i: u64) -> bool {
+    if s.dropped is .Some(_) || s.shows_pair() || s.shows_ages() || s.shows_rifts() { return false }
+    if s.diff() is .Some(d) { i < d.files.len() && !(d.files[i].fate is .Deleted) && !d.files[i].solid && d.files[i].path != "JJ-COMMIT-DESCRIPTION" } else { false }
+}
+
+pub fn State.open_blame(mut s: State, i: u64) {
+    if !s.can_blame(i) { return }
+    let path: str = if s.diff() is .Some(d) { d.files[i].path.clone() } else { return }
+    s.marking = false; s.spacing = false; s.timing = false
+    s.beside = false
+    s.twin = .None
+    s.blame = .Some(Blame { id: "", change: "", path: move path })
+    s.reblame()
+    let _ = s.blame_list.scroll_to(0)
+    s.reshow()
+    s.reflow(false)
+}
+
+/// Asks for the lines as they are in what's picked, unless they're here.
+pub fn State.want_blame(mut s: State) {
+    if !s.shows_blame() || !s.blame_job.is_empty() { return }
+    let id: str = if s.picked() is .Some(c) { c.id.clone() } else { return }
+    let path: str = if s.blame is .Some(b) { if b.id == id { return }; b.path.clone() } else { return }
+    s.blame_job = id.clone()
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Blame { id: move id, path: move path } })
+}
+
+pub fn State.take_blame(mut s: State, move b: Blame) {
+    if b.id != s.blame_job { return }
+    s.blame_job = ""
+    let was: str = if s.blame is .Some(x) { if x.path != b.path { s.reshow(); return }; x.change.clone() } else { return }
+    for c in s.log.changes { if c.id == b.id { b.change = c.change.clone() } }
+    let same = was == b.change
+    s.blame = .Some(move b)
+    s.reblame()
+    if !same { let _ = s.blame_list.scroll_to(0) }
+    s.reshow()
+}
+
+pub fn State.blame_h(s: State) -> f32 { s.times_h() }
+pub fn State.reblame(mut s: State) {
+    let keep = s.blame_list.offset()
+    let n: u64 = if s.blame is .Some(b) { b.lines.len() } else { 0 }
+    s.blame_list = ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(s.line_h())), Vec.filled(n, false), s.blame_h(), s.line_h() * 10.0)
+    let _ = s.blame_list.scroll_to(keep)
+}
+
+/// Goes to the change that a line comes from, and to that line in it.
+pub fn State.follow_line(mut s: State, line: u64) {
+    let (id, path, no): (str, str, u64) = if s.blame is .Some(b) { if line >= b.lines.len() { return }; (b.runs[b.run_of[line]].id.clone(), b.path.clone(), b.was[line]) } else { return }
+    s.blame = .None
+    s.trail = move path
+    s.trail_line = no
+    s.show_commit(id)
+    s.follow_trail()
+}
+
+/// The revset of every change to a file.
+priv fn touches(path: str) -> str { "files(root-file:${quoted(path)})" }
+
+/// Lists only the changes to a file.
+pub fn State.show_history(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) {
+    s.history = path.clone()
+    s.blame = .None
+    s.field.set(touches(path))
+    update(mut s, .Filter, mut cmds)
+    s.follow_trail()
+}
+
+/// Goes to the file that you came for, once its diff is here.
+pub fn State.follow_trail(mut s: State) {
+    let once = !s.trail.is_empty()
+    if !once && (s.history.is_empty() || s.asked != touches(s.history)) { return }
+    let path = if once { s.trail.clone() } else { s.history.clone() }
+    let at: Option<(u64, Option<u64>)> = .None
+    if s.diff() is .Some(d) { for i in 0..d.files.len() { if d.files[i].path == path || d.files[i].was == path {
+        let line: Option<u64> = .None
+        if once && s.trail_line > 0 { for k in 0..d.files[i].lines.len() { if d.files[i].lines[k].new == s.trail_line { line = .Some(k) } } }
+        at = .Some((i, line))
+    } } } else { return }
+    if once { s.trail = ""; s.trail_line = 0 }
+    let x = at ?? return
+    s.jump(x.0)
+    if x.1 is .Some(k) { s.show_line(x.0, k, 0) }
+}
+
+priv fn blame_row(s: State, b: Blame, i: u64, cw: Grid, mut v: ui.View<Msg>) {
+    let r = b.runs[b.run_of[i]]
+    let first = r.from == i
+    let odd = b.run_of[i] % 2 == 1
+    v.row_ix(i, ui.Box { h: .Fixed(cw.h), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, if odd { 0x181C22 } else { BG })), hover_bg: .Some(rgb(v, RAISED)), clip_children: true }) }) { mut v =>
+        v.on_click(.FollowLine(i))
+        v.row("who", ui.Box { w: .Fixed(BLAME_W - NUM_W), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 18.0 } }) { mut v =>
+            if !first { return }
+            v.row("i", ui.Box { w: .Fixed(58.0) }) { mut v => say(mut v, "h", r.head, 11.0, ui.FACE_MONO, if r.id == b.id { GREEN } else { VIOLET }); say(mut v, "r", r.rest, 11.0, ui.FACE_MONO, FAINT) }
+            clipped(mut v, "t", if r.title.is_empty() { "(no description)" } else { r.title }, 124.0, 11.5, ui.FACE_REGULAR, MUTED)
+            v.space()
+            say(mut v, "w", ago(s.now, r.at), 10.5, ui.FACE_REGULAR, FAINT)
+        }
+        v.text_box("n", "${i + 1}", .Fixed(NUM_W - 8.0), .Fixed(cw.h), v.style(ui.Style { font: ui.Font.aligned(s.num_pt(), ui.FACE_MONO, .Right), color: .Some(rgb(v, 0x59626E)) }))
+        v.spacer("g", .Fixed(14.0), .Fill)
+        code_text(b.lines[i], 0, b.lines[i].text.len(), cw, BG, [], mut v)
+    }
+}
+
+pub fn blame_side(s: State, b: Blame, mut v: ui.View<Msg>) {
+    v.col("blame", ui.Box { h: .Fill }) { mut v =>
+        v.col("top", ui.Box { h: .Fixed(TIMES_TOP_H), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            page_head(s, mut v, "Who changed ${b.path}", s.diff_w() - 220.0, .BlameEnd) { mut v => push(mut v, "all", "Its history", .Soft, .History(b.path.clone())) }
+            v.row("s", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => clipped(mut v, "t", "As it is in ${if s.picked() is .Some(c) { "“${named(c)}”" } else { "" }}. Click a line to go to the change it comes from.", s.diff_w() - 36.0, 12.0, ui.FACE_REGULAR, MUTED) }
+        }
+        if b.lines.is_empty() {
+            blank(mut v, "none", if b.ready { b.why } else { "Looking up where its lines come from…" })
+            return
+        }
+        let cw = s.grid(mut v)
+        v.row("rows", ui.Box { h: .Fixed(s.blame_h()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let at = s.blame_list.shown()
+            v.list("list", ui.Box { h: .Fill }, at) { mut v => for i in at.first..std.num.min(at.end, b.lines.len()) { blame_row(s, b, i, cw, mut v) } }
+            thumb(mut v, s.blame_list, b.lines.len().to_f32() * s.line_h(), s.blame_h())
+        }
+        v.on_input { move ev => if ev.kind is .Wheel { dy, .. } { .Send(.WheelBlame(dy)) } else { .Pass } }
+    }
+}

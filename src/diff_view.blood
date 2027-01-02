@@ -339,7 +339,7 @@ priv fn about(s: State, c: Change, mut v: ui.View<Msg>) {
 pub fn change_side(s: State, mut v: ui.View<Msg>) {
     v.col("change", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         let .Some(c) = s.picked() else { return }
-        if s.shows_rifts() { rifts_top(s, c, mut v) } else if s.shows_ages() { ages_top(s, c, mut v) } else { about(s, c, mut v) }
+        if s.shows_rifts() { rifts_top(s, c, mut v) } else if s.shows_ages() { ages_top(s, c, mut v) } else if s.shows_pair() { if s.pair is .Some(p) { pair_top(s, p, mut v) } } else { about(s, c, mut v) }
         let .Some(d) = s.diff() else {
             v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                 if s.diff_error.is_empty() { say(mut v, "t", "Loading the diff…", 13.0, ui.FACE_REGULAR, FAINT); return }

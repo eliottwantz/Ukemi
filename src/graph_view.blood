@@ -59,9 +59,10 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
     let high = s.row_h()
     let c = s.log.changes[i]
     let k = s.log.knots[i]
-    let on = i == s.at
+    let on = i == s.at || s.has_many(c.id)
     let over = s.over() == .Some(i)
-    let pulled = if s.pull is .Some(p) { p.far && p.row == i && s.pull_mark.is_empty() } else { false }
+    let seam: Option<How> = if over { s.seam() } else { .None }
+    let pulled = if s.pull is .Some(p) { p.far && s.pull_mark.is_empty() && (p.row == i || (s.has_many(c.id) && p.row < s.log.changes.len() && s.has_many(s.log.changes[p.row].id))) } else { false }
     let back: u32 = if over { 0x2B4A6B } else if pulled { RAISED } else if on { PICKED } else { SIDE }
     let st = v.style(ui.Style { bg: .Some(rgb(v, back)), hover_bg: if on || over || pulled { .None } else { .Some(rgb(v, RAISED)) }, radius: 7.0, clip_children: true })
     v.row_ix(i, ui.Box { h: .Fixed(if held { 0.0 } else { high }), style: st }) { mut v =>
@@ -77,10 +78,10 @@ priv fn change_row(s: State, i: u64, held: bool, mut v: ui.View<Msg>) {
                 // On one line, the id and the time go to the right.
                 let left = if s.prefs.low { room - 122.0 } else { room }
                 let names: Vec<(str, u32)> = []
-                if over { names.push((if s.pull_mark.is_empty() { "Drop here" } else { "${s.pull_mark} goes here" }, ACCENT)) }
+                if over { names.push((if seam is .Some(.After) { "Insert above" } else if seam is .Some(_) { "Insert below" } else if s.pull_mark.is_empty() { "Drop here" } else { "${s.pull_mark} goes here" }, ACCENT)) }
                 if s.takes_in(c.id) { names.push(("takes lines in", GREEN)) } else if s.is_new(c.id) { names.push(if s.in_past() { if s.is_made(c.change) { ("gone now", AMBER) } else { ("different now", ACCENT) } } else if s.is_made(c.change) { ("new", GREEN) } else { ("rewritten", ACCENT) }) }
                 // The other versions of the divergent change you're at.
-                if c.split && !on { if s.picked() is .Some(p) { if p.change == c.change { names.push(("same change", RED)) } } }
+                if c.split && i != s.at { if s.picked() is .Some(p) { if p.change == c.change { names.push(("same change", RED)) } } }
                 for n in c.spaces { if c.spaces.len() > 1 || !c.here { names.push(("$n@", GREEN)) } }
                 let mine = names.len()
                 for m in mine_first(c.marks) { if s.prefs.far || !m.contains("@") { names.push((m.clone(), mark_color(m))) } }

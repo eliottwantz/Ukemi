@@ -1,0 +1,93 @@
+/// Comparing two changes, or a bookmark with where it is on a remote: everything that's different between them.
+namespace ukemi
+
+/// The two ends, the older one first, each with what it's called here.
+pub struct Pair { pub a: Change, pub b: Change, pub a_name: str, pub b_name: str }
+
+/// What's above the diff then.
+pub const PAIR_TOP_H: f32 = 76.0
+
+/// A commit that may not be in the graph.
+priv fn bare_change(id: str) -> Change { Change { id: id.clone(), change: "", head: "", rest: "" } }
+
+pub fn State.shows_pair(s: State) -> bool { s.pair is .Some(_) && s.dropped is .None && !s.shows_marks() && !s.shows_spaces() && !s.shows_times() && !s.shows_solve() && !s.shows_ages() && !s.shows_rifts() && s.draft() is .None }
+
+/// Names the diff from the one to the other. `diff_args` knows it.
+pub fn State.pair_diff(s: State) -> str { if s.pair is .Some(p) { "${p.a.id}=>${p.b.id}" } else { "" } }
+
+priv fn State.compare(mut s: State, move p: Pair) {
+    if s.root.is_empty() || s.dropped is .Some(_) || s.cuts() { return }
+    s.end_lists()
+    s.blame = .None
+    s.pair = .Some(move p)
+    s.reshow()
+    s.relist()
+    s.reflow(true)
+}
+
+/// Compares two rows of the graph. The one further down is the older one.
+pub fn State.compare_rows(mut s: State, i: u64, k: u64) {
+    if i == k || i >= s.log.changes.len() || k >= s.log.changes.len() { return }
+    let (a, b) = (s.log.changes[std.num.max(i, k)].clone(), s.log.changes[std.num.min(i, k)].clone())
+    let (an, bn) = (named(a), named(b))
+    s.compare(Pair { a: move a, b: move b, a_name: move an, b_name: move bn })
+}
+/// The two that are picked, or what's picked and the working copy.
+pub fn State.pair_rows(s: State) -> Option<(u64, u64)> {
+    let rows: Vec<u64> = []
+    if s.many.is_empty() { rows.push(s.at); for i in 0..s.log.changes.len() { if s.log.changes[i].here && i != s.at { rows.push(i) } } } else { for i in 0..s.log.changes.len() { if s.has_many(s.log.changes[i].id) { rows.push(i) } } }
+    if rows.len() == 2 { .Some((rows[0], rows[1])) } else { .None }
+}
+
+/// Where a bookmark is on a remote, and where it is here.
+pub fn State.compare_mark(mut s: State, name: str, remote: str) {
+    let p: Option<Pair> = .None
+    for m in s.log.marks { if m.name == name && m.place is .Here && m.at.len() == 1 { for r in m.far { if r.remote == remote && !r.target.is_empty() {
+        p = .Some(Pair { a: s.known_as(r.target), b: s.known_as(m.at[0]), a_name: "$name@$remote", b_name: "$name here" })
+    } } } }
+    if p is .Some(x) { s.compare(Pair { a: x.a.clone(), b: x.b.clone(), a_name: x.a_name.clone(), b_name: x.b_name.clone() }) }
+}
+priv fn State.known_as(s: State, id: str) -> Change { for c in s.log.changes { if c.id == id { return c.clone() } }; bare_change(id) }
+
+/// After a refresh the same changes are compared, as they are now.
+pub fn State.find_pair(mut s: State) {
+    let .Some(p) = s.pair else { return }
+    // A bookmark's ends are commits, and not what those became.
+    if p.a_name.contains("@") { return }
+    let (a, b): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in 0..s.log.changes.len() { if s.log.changes[i].change == p.a.change { a = .Some(i) }; if s.log.changes[i].change == p.b.change { b = .Some(i) } }
+    if a is .Some(x) { if b is .Some(y) { let next = Pair { a: s.log.changes[x].clone(), b: s.log.changes[y].clone(), a_name: named(s.log.changes[x]), b_name: named(s.log.changes[y]) }; s.pair = .Some(move next) } }
+}
+
+pub fn State.swap_pair(mut s: State) {
+    let .Some(p) = s.pair else { return }
+    let next = Pair { a: p.b.clone(), b: p.a.clone(), a_name: p.b_name.clone(), b_name: p.a_name.clone() }
+    s.pair = .Some(move next)
+    s.reshow()
+}
+pub fn State.end_pair(mut s: State) {
+    if s.pair is .None { return }
+    s.pair = .None
+    s.reshow()
+    s.relist()
+    s.reflow(true)
+}
+
+priv fn pair_end(mut v: ui.View<Msg>, key: str, what: str, name: str, c: Change, w: f32) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+        say(mut v, "w", what, 12.0, ui.FACE_REGULAR, MUTED)
+        clipped(mut v, "n", name, w, 12.5, ui.FACE_SEMIBOLD, TEXT)
+        say(mut v, "i", if c.head.is_empty() { c.id[0..std.num.min(c.id.len(), 8)].clone() } else { "${c.head}${c.rest}" }, 11.5, ui.FACE_MONO, FAINT)
+    }
+}
+
+pub fn pair_top(s: State, p: Pair, mut v: ui.View<Msg>) {
+    v.col("pair", ui.Box { h: .Fixed(s.about_h()), pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+        page_head(s, mut v, "What's different between two changes", s.diff_w() - 190.0, .PairEnd) { mut v => push(mut v, "swap", "Swap", .Soft, .PairSwap) }
+        v.row("ends", ui.Box { h: .Fixed(30.0), align: .Center, gap: 14.0 }) { mut v =>
+            let room = std.num.max<f32>((s.diff_w() - 290.0) / 2.0, 50.0)
+            pair_end(mut v, "a", "From", p.a_name, p.a, room)
+            pair_end(mut v, "b", "to", p.b_name, p.b, room)
+        }
+    }
+}

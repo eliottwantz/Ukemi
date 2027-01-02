@@ -16,7 +16,7 @@ const POP_FIRST: u64 = 20_000
 /// A right click: picks what it's on, as a click would.
 pub fn State.pop_at(mut s: State, move x: Spot) {
     if s.binding is .Some(_) || s.push_open || s.pal_open { return }
-    if x is .Change(i) { if i >= s.log.changes.len() { return }; if i != s.at { s.pick(i) } }
+    if x is .Change(i) { if i >= s.log.changes.len() { return }; if i != s.at && !s.has_many(s.log.changes[i].id) { s.pick(i) } }
     s.pop = .Some(move x)
 }
 
@@ -41,13 +41,20 @@ pub fn State.pop_msg(s: State, i: u64) -> Option<Msg> { if i >= POP_FIRST && i -
 priv fn State.change_pop(s: State, mut b: Bar) {
     let .Some(c) = s.picked() else { return }
     let still = s.idle() && s.dropped is .None
-    b.deeds(s, [("new", "New change on top"), ("edit", "Edit: make it the working copy"), ("describe", "Describe…"), ("", "")])
+    if !s.many.is_empty() {
+        b.deeds(s, [("squash", "Squash together…"), ("duplicate", "Duplicate…"), ("revert", "Revert with a new change…"), ("", "")])
+        if s.many.len() == 2 { b.deeds(s, [("compare", "Compare the two"), ("", "")]) }
+        b.item(BarItem { label: "Copy change IDs", msg: .Some(.CopyThis(std.text.join([c.change.clone() for c in s.chosen()], "\n"))) })
+        b.deeds(s, [("", ""), ("abandon", "Abandon ${s.many.len()} changes…")])
+        return
+    }
+    b.deeds(s, [("new", "New change on top"), ("new-above", "New change right above"), ("new-below", "New change right below"), ("edit", "Edit: make it the working copy"), ("describe", "Describe…"), ("", "")])
     if c.torn { b.deeds(s, [("resolve", "Resolve conflicts…")]) }
     if c.split { b.deeds(s, [("settle", "Settle the versions…")]) }
     // Its diff may still be on its way, and then this waits for it.
     let cut = still && s.may_cut()
     b.item(BarItem { label: "Split…", chord: s.chord_for("split"), msg: if cut { .Some(.Cut) } else { .None } })
-    b.deeds(s, [("absorb", "Absorb into earlier changes…"), ("squash", "Squash into its parent…"), ("", ""), ("bookmarks", "Bookmarks…"), ("versions", "Versions"), ("beside", "Side by side"), ("", ""), ("copy-change", "Copy change ID"), ("copy-commit", "Copy commit ID")])
+    b.deeds(s, [("absorb", "Absorb into earlier changes…"), ("squash", "Squash into its parent…"), ("duplicate", "Duplicate…"), ("revert", "Revert with a new change…"), ("", ""), ("bookmarks", "Bookmarks…"), ("versions", "Versions"), ("compare", "Compare with the working copy"), ("beside", "Side by side"), ("", ""), ("copy-change", "Copy change ID"), ("copy-commit", "Copy commit ID")])
     b.item(BarItem { label: "Copy description", msg: if c.text.trim().is_empty() { .None } else { .Some(.CopyThis(c.text.trim())) } })
     if !s.change_page(c).is_empty() { b.deeds(s, [("hub-change", "Open on GitHub")]) }
     b.deeds(s, [("", ""), ("abandon", "Abandon")])
@@ -62,6 +69,9 @@ priv fn State.file_pop(s: State, i: u64, mut b: Bar) {
     let twin = s.shows_twin()
     b.item(BarItem { label: if twin { "Show in one column" } else { "Show side by side" }, chord: s.chord_for("beside"), msg: if twin { .Some(.Beside) } else if s.can_beside() { .Some(.TwinFile(i)) } else { .None } })
     b.deeds(s, [("find", "Find in the diff…"), ("", "")])
+    b.item(BarItem { label: "Who changed each line", chord: s.chord_for("blame"), msg: if s.can_blame(i) { .Some(.Blame(.Some(i))) } else { .None } })
+    b.item(BarItem { label: "History of this file", chord: s.chord_for("history"), msg: if s.dropped is .None && !s.cuts() { .Some(.History(f.path.clone())) } else { .None } })
+    b.rule()
     if s.cuts() { b.item(BarItem { label: "Pick the whole file", on: s.file_much(i) == Much.All, msg: .Some(.CutFile(i)) }) } else { b.item(BarItem { label: "Split this file off…", chord: s.chord_for("split"), msg: if s.idle() && s.can_cut() { .Some(.CutOff(i)) } else { .None } }) }
     b.item(BarItem { label: "Discard its edits…", msg: if s.can_discard() { .Some(.Discard(i)) } else { .None } })
     b.rule()
@@ -97,6 +107,7 @@ priv fn State.mark_pop(s: State, name: str, remote: str, mut b: Bar) {
     if m.place is .Far { b.item(mark_does(m, "Track", .Track, still)) }
     if m.sent() { b.item(mark_does(m, "Untrack", .Untrack, still)) }
     b.rule()
+    if here && m.at.len() == 1 { for r in m.far { if r.present && r.target != m.at[0] && !r.target.is_empty() { b.item(BarItem { label: "Compare with ${r.remote}", msg: if s.dropped is .None { .Some(.CompareMark { name: name.clone(), remote: r.remote.clone() }) } else { .None } }) } } }
     b.item(BarItem { label: "Copy name", msg: .Some(.CopyThis(if here { m.name.clone() } else { m.key() })) })
     let page = s.mark_page(m)
     if !page.is_empty() { b.item(BarItem { label: "Open on GitHub", msg: .Some(.Browse(page)) }) }
@@ -131,7 +142,7 @@ pub fn State.may_cut(s: State) -> bool {
     if s.cuts() { return false }
     if s.diff() is .Some(_) { return s.can_cut() }
     let ok = if s.picked() is .Some(c) { !c.torn && !c.empty } else { false }
-    ok && s.can_write() && !s.shows_ages() && !s.shows_rifts() && s.draft() is .None && s.diff_error.is_empty()
+    ok && s.can_write() && !s.shows_pair() && !s.shows_blame() && !s.shows_ages() && !s.shows_rifts() && s.draft() is .None && s.diff_error.is_empty()
 }
 
 /// The change that this one can be squashed into: its only parent.

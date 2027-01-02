@@ -1,0 +1,179 @@
+/// Several changes at once, and putting one between two others, copying and reverting.
+namespace ukemi
+
+/// A line of four changes on the root, each with a file of its own, and the working copy on top.
+priv fn row_of_four(at: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = jj(at, ["git", "init", "--config=user.name=Test", "--config=user.email=test@example.com"])?
+    for x in [("user.name", "Test"), ("user.email", "test@example.com"), ("signing.behavior", "drop")] { let _ = jj(at, ["config", "set", "--repo", x.0.clone(), x.1.clone()])? }
+    for n in ["one", "two", "three", "four"] { std.sys.write_text("$at/$n.txt", "$n\n")?; let _ = jj(at, ["commit", "-m", n.clone()])? }
+}
+
+priv fn state_of(at: str) -> State needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } { State { log: log_of(at, "all()"), root: at.clone() } }
+priv fn row_named(s: State, t: str) -> u64 { for i in 0..s.log.changes.len() { if s.log.changes[i].title() == t { return i } }; 999 }
+/// The titles from the top down.
+priv fn order(l: Log) -> str { std.text.join([if c.title().is_empty() { "@" } else { c.title() } for c in l.changes], " ") }
+
+/// Answers the preview, and then does it.
+priv fn apply(mut s: State, at: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.test.Asserts } {
+    let n = s.outbox.len()
+    assert n > 0
+    let j = s.outbox[n - 1].clone()
+    let got = doing(at, j.what)
+    if got is .Failed(why) { return "failed: $why" }
+    s.take(Answer { seq: j.seq, got: move got })
+    assert s.previews()
+    let seen = order(s.log)
+    s.outbox.clear()
+    go(mut s, .Yes)
+    let m = s.outbox.len()
+    assert m > 0
+    assert doing(at, s.outbox[m - 1].what) is .Did(_)
+    // What you got is what you saw.
+    assert order(log_of(at, "all()")) == seen
+    seen
+}
+
+test "the command and shift keys pick several" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c"), ("4", "d")])
+    let w = ui.Scene.open<Msg>(4096, s.w, s.h)
+    w.prefer(.Instant)
+    show(mut w, s)
+    let y = kin.TOP_H + FILTER_H + ROW_H / 2.0
+    for x in [(2u64, Holds.Command, "ac"), (3, .Shift, "cd"), (2, .Command, "d")] {
+        s.holds = x.1
+        click(mut w, mut s, 250.0, y + ROW_H * x.0.to_f32())
+        assert std.text.join([c.id.clone() for c in s.chosen()], "") == x.2
+        assert s.pull is .None
+    }
+    s.holds = .Nothing
+    // One left is the same as one picked.
+    assert s.many.is_empty() && s.at == 3
+    w.input_with(mut s, .Key { key: .Up, mods: ui.Mods { shift: true } }, draw, on)
+    w.input_with(mut s, .Key { key: .Up, mods: ui.Mods { shift: true } }, draw, on)
+    assert s.many.len() == 3 && s.at == 1 && s.shows_many()
+    w.input_with(mut s, .Key { key: .Down, mods: ui.Mods { shift: true } }, draw, on)
+    assert s.many.len() == 2 && s.at == 2
+    // They stay picked when they're rewritten.
+    go(mut s, .Refresh)
+    let j = s.outbox[s.outbox.len() - 1].clone()
+    s.outbox.clear()
+    s.take(Answer { seq: j.seq, got: .Log(log([("9", "z"), ("1", "a"), ("2", "b"), ("3", "c2"), ("4", "d2")])) })
+    assert s.many.len() == 2 && s.has_many("c2") && s.has_many("d2")
+    show(mut w, s)
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.many.is_empty() && !s.shows_many()
+}
+
+test "a drop near the edge of a row goes between two" {
+    let s = opened([("1", "a"), ("2", "b"), ("3", "c")])
+    let top = kin.TOP_H + FILTER_H + ROW_H * 2.0
+    let places: [(f32, str); 3] = [(0.05, "--insert-after"), (0.5, "--onto"), (0.95, "--insert-before")]
+    for x in places {
+        go(mut s, .Drag { row: 0, x: 200.0, y: 110.0 })
+        go(mut s, .Drag { row: 0, x: 200.0, y: top + ROW_H * x.0 })
+        go(mut s, .LetGo { row: 0, done: true })
+        assert args_of(s.outbox[s.outbox.len() - 1]).contains(x.1)
+        go(mut s, .No)
+        s.outbox.clear()
+        s.doing = .Nothing
+    }
+    // Where a change can't be rewritten nothing goes below it, and it only gives a copy.
+    s.log.changes[2].fixed = true
+    go(mut s, .Drag { row: 0, x: 200.0, y: 110.0 })
+    go(mut s, .Drag { row: 0, x: 200.0, y: top + ROW_H * 0.95 })
+    assert s.over() == .Some(2) && s.seam() is .None
+    go(mut s, .LetGo { row: 0, done: false })
+    go(mut s, .Drag { row: 2, x: 200.0, y: top })
+    go(mut s, .Drag { row: 2, x: 200.0, y: top - ROW_H * 1.5 })
+    go(mut s, .LetGo { row: 2, done: true })
+    assert args_of(s.outbox[s.outbox.len() - 1]).starts_with("duplicate --onto=")
+}
+
+test "several are moved, squashed and abandoned together" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        row_of_four(at)?
+        let s = state_of(at)
+        go(mut s, .Pick(row_named(s, "four")))
+        go(mut s, .PickMore { row: row_named(s, "two"), upto: false })
+        assert s.many.len() == 2
+        // Both go below the first one, in the order they're in.
+        let (from, onto) = (s.log.changes[row_named(s, "two")].clone(), s.log.changes[row_named(s, "one")].clone())
+        s.outbox.clear()
+        s.dropped = .Some(Move { from: move from, more: s.chosen(), onto: move onto, how: .Before })
+        s.doing = .Nothing
+        s.try_move()
+        assert apply(mut s, at) == "@ three one four two root()"
+
+        s = state_of(at)
+        go(mut s, .Pick(row_named(s, "one")))
+        go(mut s, .PickMore { row: row_named(s, "two"), upto: true })
+        s.doing = .Nothing
+        s.outbox.clear()
+        go(mut s, .Squash)
+        assert apply(mut s, at) == "@ three two root()"
+        let l = log_of(at, "all()")
+        assert titled(l, "two").text == "two\n\nfour\n\none\n"
+
+        s = state_of(at)
+        go(mut s, .Pick(row_named(s, "three")))
+        go(mut s, .PickMore { row: row_named(s, "two"), upto: false })
+        s.doing = .Nothing
+        s.outbox.clear()
+        go(mut s, .Abandon)
+        assert apply(mut s, at) == "@ root()"
+    }
+}
+
+test "a change is copied, reverted and inserted" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        row_of_four(at)?
+        let s = state_of(at)
+        go(mut s, .Pick(row_named(s, "two")))
+        s.outbox.clear()
+        go(mut s, .Revert)
+        assert apply(mut s, at) == "@ Revert \"two\" four three two one root()"
+        assert !(std.sys.Fs.exists("$at/two.txt")?)
+
+        s = state_of(at)
+        go(mut s, .Pick(row_named(s, "three")))
+        s.outbox.clear()
+        go(mut s, .Duplicate)
+        assert apply(mut s, at) == "@ Revert \"two\" four three three two one root()"
+        // A branch with its copies keeps its shape when it moves.
+        s = state_of(at)
+        go(mut s, .Pick(row_named(s, "one")))
+        s.outbox.clear()
+        go(mut s, .NewBetween { above: true })
+        assert doing(at, s.outbox[0].what) is .Did(_)
+        let l = log_of(at, "all()")
+        let here = Change { id: "", change: "", head: "", rest: "" }
+        for c in l.changes { if c.here { here = c.clone() } }
+        assert here.parents == [titled(l, "one").id.clone()]
+    }
+}
+
+test "branches keep their shape when several move with what's on them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("ukemi")?
+        defer t.close()?
+        let at = t.path()
+        row_of_four(at)?
+        let _ = jj(at, ["new", "root()", "-m", "side"])?
+        let s = state_of(at)
+        go(mut s, .Pick(row_named(s, "three")))
+        go(mut s, .PickMore { row: row_named(s, "two"), upto: false })
+        s.doing = .Nothing
+        s.outbox.clear()
+        s.dropped = .Some(Move { from: s.log.changes[row_named(s, "two")].clone(), more: s.chosen(), onto: s.log.changes[row_named(s, "side")].clone(), how: .Branch })
+        s.try_move()
+        let _ = apply(mut s, at)
+        let l = log_of(at, "all()")
+        assert titled(l, "three").parents == [titled(l, "two").id.clone()] && titled(l, "two").parents == [titled(l, "side").id.clone()]
+    }
+}

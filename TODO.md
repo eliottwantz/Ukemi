@@ -32,3 +32,6 @@
 - A bookmark with a slash in its name opens in the browser: in a link, Oxblood takes what follows the slash for a folder.
 - A remote whose SSH address uses a name from your SSH config isn't known to be on GitHub.
 - While Ukemi follows along, each burst of edits becomes an operation, as `jj` in a terminal would make it. Undo takes back one at a time; the timeline goes past several at once.
+- Who changed each line is shown without wrapping: the end of a long line is cut off. The history of a file doesn't follow it past a rename.
+- A file's edits are discarded whole. To drop only some lines, split them off and abandon that.
+- Several changes can be moved, copied, squashed, reverted and abandoned together, but not split or absorbed.

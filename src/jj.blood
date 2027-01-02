@@ -180,6 +180,8 @@ pub enum What {
     Whole { id: str, path: str, was: str, op: str }
     /// The names of the revset aliases.
     Words
+    /// Where the lines of a file come from, as it is in a commit.
+    Blame { id: str, path: str }
     /// Everything a commit's change has been.
     Ages { id: str }
     /// Changes the repository. If `on` isn't empty, only when that's still its last operation.
@@ -220,6 +222,7 @@ pub enum Found {
     /// `.None` if it couldn't be read, or is too large.
     Whole { id: str, path: str, file: Option<File> }
     Words(Vec<str>)
+    Blame(Blame)
     Ages { id: str, ages: Vec<Age> }
     BadAges { id: str, why: str }
     Rifts { key: str, rifts: Vec<Rift>, why: str }
@@ -598,8 +601,8 @@ pub fn read_plan(said: str) -> (Vec<str>, str) {
 
 /// What asks for the diff of a commit, or for what's different between two versions of one.
 priv fn diff_args(id: str, op: str) -> Vec<str> {
-    let two = id.split("..")
-    let args: Vec<str> = if two.len() == 2 { ["interdiff", "--git", "--from=${two[0]}", "--to=${two[1]}", "--ignore-working-copy"] } else { ["diff", "--git", "--revision=$id", "--ignore-working-copy"] }
+    let (two, ends) = (id.split(".."), id.split("=>"))
+    let args: Vec<str> = if ends.len() == 2 { ["diff", "--git", "--from=${ends[0]}", "--to=${ends[1]}", "--ignore-working-copy"] } else if two.len() == 2 { ["interdiff", "--git", "--from=${two[0]}", "--to=${two[1]}", "--ignore-working-copy"] } else { ["diff", "--git", "--revision=$id", "--ignore-working-copy"] }
     if !op.is_empty() { args.push("--at-operation=$op") }
     args
 }
@@ -634,6 +637,7 @@ pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std
         }
         // Without them there's less to offer, which is no trouble.
         .Words => .Words(match run_jj(jj, job.at, ["config", "list", "revset-aliases", "--include-defaults", "--template=name ++ \"\\n\"", "--ignore-working-copy"]) { .Ok(o) => read_words(o.out), .Err(_) => [] })
+        .Blame { id, path } => run_blame(jj, job.at, id, path)
         .Ages { id } => run_ages(jj, job.at, id)
         .Fetch => fetch(jj, job.at)
         .FetchQuietly => fetch(jj.unasked(), job.at)

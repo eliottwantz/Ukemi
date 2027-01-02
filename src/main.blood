@@ -55,6 +55,7 @@ priv fn step(mut s: ukemi.State, move msg: ukemi.Msg, mut cmds: ui.Cmds<ukemi.Ms
     let was_open = s.prefs_open
     // Moving the pointer changes nothing in the menus.
     let moves = msg is .Drag { .. } || msg is .DragMark { .. } || msg is .WheelLog(_) || msg is .WheelDiff(_) || msg is .WheelTwin(_) || msg is .Split(_) || msg is .CutDrag { .. } || msg is .SelMove { .. }
+    if msg is .LetGo { .. } { s.holds = match ukemi.Mac.held() { 1 => .Command, 2 => .Shift, _ => .Nothing } }
     match move msg {
         .Tick => loop {
             let .Ok(a) = answers.try_recv() else { break }
@@ -151,7 +152,13 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         18 => .Some(([.CutDrop, .Solve], "conflict"))
         19 => .Some(([.No, .Prefs(true)], "settings"))
         20 => .Some(([.PrefsKeys(true)], "shortcuts"))
-        21 => .Some(([.Prefs(false), .Leave], "first"))
+        // The second change from the top has what these show, if it isn't empty.
+        21 => .Some(([.Prefs(false), .Pick(1), .Blame(.Some(0))], "blame"))
+        22 => .Some(([.BlameEnd, .PickMore { row: 2, upto: false }], "several"))
+        23 => .Some(([.Compare], "compare"))
+        24 => .Some(([.PairEnd, .Squash], "together"))
+        25 => .Some(([.No, .Pick(1), .Duplicate], "copy"))
+        26 => .Some(([.No, .Leave], "first"))
         _ => .None
     }
 }

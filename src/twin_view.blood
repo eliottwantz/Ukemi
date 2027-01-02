@@ -100,11 +100,11 @@ priv fn twin_heads(s: State, f: File, mut v: ui.View<Msg>) {
     v.row("heads", ui.Box { h: .Fixed(TWIN_HEAD_H), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
         v.row("a", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             if s.cuts() { v.on_click(.CutFile(s.twin_file())); pick_mark(mut v, s.file_much(s.twin_file())) }
-            say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "Other version" } else if s.shows_ages() { "Older" } else { "Before" }, 11.5, ui.FACE_REGULAR, FAINT)
+            say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "Other version" } else if s.shows_pair() { "From" } else if s.shows_ages() { "Older" } else { "Before" }, 11.5, ui.FACE_REGULAR, FAINT)
             if f.fate is .Added { say(mut v, "p", "Not there yet", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", if f.was.is_empty() { shown_path(f.path) } else { f.was }, w - 110.0, 12.5, ui.FACE_MEDIUM, TEXT) }
         }
         v.row("b", ui.Box { w: .Fixed(w + kin.RIBBON_W + kin.MAP_W), h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: kin.RIBBON_W + 12.0, right: 8.0 } }) { mut v =>
-            say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "This version" } else if s.shows_ages() { "Newer" } else { "After" }, 11.5, ui.FACE_REGULAR, FAINT)
+            say(mut v, "w", if s.shows_rifts() && !s.rift_whole { "This version" } else if s.shows_pair() { "To" } else if s.shows_ages() { "Newer" } else { "After" }, 11.5, ui.FACE_REGULAR, FAINT)
             if f.fate is .Deleted { say(mut v, "p", "Deleted", 12.5, ui.FACE_REGULAR, MUTED) } else { clipped(mut v, "p", shown_path(f.path), w - (if !f.sort.is_empty() && w > 420.0 { 380.0 } else { 260.0 }), 12.5, ui.FACE_MEDIUM, TEXT) }
             counts(mut v, f.adds, f.dels)
             if !f.sort.is_empty() && w > 420.0 { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }

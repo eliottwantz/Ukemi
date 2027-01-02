@@ -36,3 +36,5 @@ void uk_watch(const uint8_t *path, size_t n);
 uint64_t uk_watched(uint8_t *out, size_t room);
 // 0 while nothing of the window can be seen.
 uint32_t uk_in_sight(void);
+// 2 while Shift is held, or 1 for Command.
+uint32_t uk_held(void);

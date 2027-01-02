@@ -192,7 +192,7 @@ pub fn hits_in(text: str, what: str) -> Vec<(u64, u64)> {
 }
 
 /// Whether there's a diff to find something in.
-pub fn State.can_seek(s: State) -> bool { !s.root.is_empty() && s.diff() is .Some(_) && !s.shows_marks() && !s.shows_spaces() && !s.shows_times() && !s.shows_solve() && s.draft() is .None }
+pub fn State.can_seek(s: State) -> bool { !s.root.is_empty() && s.diff() is .Some(_) && !s.shows_marks() && !s.shows_spaces() && !s.shows_times() && !s.shows_blame() && !s.shows_solve() && s.draft() is .None }
 
 /// Whether what's shown can go side by side, or back to one column.
 pub fn State.can_beside(s: State) -> bool {

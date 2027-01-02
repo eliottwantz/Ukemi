@@ -21,7 +21,7 @@ pub struct Twin {
 /// The change that's picked is shown side by side.
 pub fn State.shows_twin(s: State) -> bool {
     // A preview starts with the graph, since that's what it's of.
-    if !s.beside || (s.dropped is .Some(_) && !(s.twin_try && s.previews())) || s.shows_marks() || s.shows_times() || s.shows_solve() || s.draft() is .Some(_) { return false }
+    if !s.beside || (s.dropped is .Some(_) && !(s.twin_try && s.previews())) || s.shows_marks() || s.shows_times() || s.shows_blame() || s.shows_solve() || s.draft() is .Some(_) { return false }
     if s.diff() is .Some(d) { !d.files.is_empty() } else { s.diff_error.is_empty() && !s.drawn.is_empty() }
 }
 
