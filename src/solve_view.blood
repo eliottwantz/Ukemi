@@ -16,8 +16,6 @@ priv fn stripe(mut v: ui.View<Msg>, edge: Option<u32>) {
 }
 priv fn edge_of(t: Solve, file: u64, piece: u64) -> Option<u32> { .Some(if t.is_open(file, piece) { RED } else { GREEN }) }
 
-priv fn size_of(n: u64) -> str { if n < 1000 { plural(n, "byte") } else if n < 1_000_000 { "${n / 1000} KB" } else { "${n / 1_000_000} MB" } }
-
 priv fn solve_row(s: State, t: Solve, r: u64, cw: Grid, mut v: ui.View<Msg>) {
     let w = s.diff_w()
     match s.solve_rows[r] {
@@ -88,7 +86,7 @@ priv fn solve_row(s: State, t: Solve, r: u64, cw: Grid, mut v: ui.View<Msg>) {
         .Bare { file, piece, side } => {
             let .Clash { sides, .. } = t.files[file].pieces[piece] else { return }
             let d = sides[side]
-            let text = if d.gone { "Deletes the file" } else if d.bytes.is_empty() { "Nothing here" } else if t.files[file].plain { "The same as before" } else { "Not text, ${size_of(d.bytes.len())}" }
+            let text = if d.gone { "Deletes the file" } else if d.bytes.is_empty() { "Nothing here" } else if t.files[file].plain { "The same as before" } else { "Not text, ${bytes_said(d.bytes.len())}" }
             v.row_ix(r, ui.Box { h: .Fixed(cw.h), align: .Center, pad: ui.Insets { left: 18.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, if t.place_of(file, piece, side) > 0 { TAKEN } else { BG })) }) }) { mut v => stripe(mut v, edge_of(t, file, piece)); say(mut v, "t", text, 11.5, ui.FACE_REGULAR, FAINT) }
         }
         .Text { file, piece, side, line, from, to } => {

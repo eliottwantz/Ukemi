@@ -1,0 +1,161 @@
+/// Images in a diff: how each looked before and after, in the place of its lines.
+namespace ukemi
+
+/// One side of an image, as it came out of a commit.
+pub struct Shot {
+    /// How large it is, in pixels and in bytes.
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub bytes: u64 = 0
+    /// What's drawn: the same, or smaller. The window takes them, and then they're only in `image`.
+    pub pixels: Vec<u8> = []
+    pub pw: u32 = 0
+    pub ph: u32 = 0
+    pub image: ui.ImageId = ui.ImageId.none()
+}
+
+/// Both sides of a file. Without a side, it isn't there, or can't be read.
+pub struct Pic { pub key: str, pub was: Option<Shot> = .None, pub now: Option<Shot> = .None }
+
+/// Larger ones are drawn from a smaller copy.
+const SHOT_MOST: u32 = 1_600
+/// Images kept in memory.
+const PICS_KEPT: u64 = 24
+/// The tallest they get among the files of a change, and how high they are until their size is known.
+const PIC_H: f32 = 320.0
+const PIC_WAIT_H: f32 = 160.0
+/// The name above one, its size below, and the room around.
+const PIC_MORE_H: f32 = 76.0
+
+/// An image by its name that `jj` has no lines for.
+pub fn File.is_image(f: File) -> bool {
+    if !f.lines.is_empty() || f.note != "Binary file" { return false }
+    let p = f.path.lower()
+    for e in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".qoi", ".tga"] { if p.ends_with(e) { return true } }
+    false
+}
+
+/// The commits on either side of a diff, as revsets.
+pub fn ends_of(id: str) -> (str, str) {
+    for mark in ["=>", ".."] { let two = id.split(mark); if two.len() == 2 { return (two[0].clone(), two[1].clone()) } }
+    ("first_parent($id)", id.clone())
+}
+
+priv fn shoot(jj: Jj, at: str, args: Vec<str>) -> Option<Shot> needs { std.sys.Process } {
+    let .Ok(raw) = run_raw(jj, at, args) else { return .None }
+    read_shot(raw)
+}
+
+priv fn show_args(rev: str, path: str, op: str) -> Vec<str> {
+    let args: Vec<str> = ["file", "show", "--revision=$rev", "--ignore-working-copy", "root-file:${quoted(path)}"]
+    if !op.is_empty() { args.push("--at-operation=$op") }
+    args
+}
+
+/// An image as it's drawn, or `.None` if it isn't one.
+pub fn read_shot(raw: Vec<u8>) -> Option<Shot> {
+    let x = image.decode(raw, image.Caps { max_pixels: 60_000_000 }) ?? return .None
+    let (w, h, bytes) = (x.w, x.h, raw.len())
+    if w == 0 || h == 0 { return .None }
+    let long = std.num.max(w, h)
+    if long > SHOT_MOST {
+        let (pw, ph) = (std.num.max<u32>((w.to_u64() * SHOT_MOST.to_u64() / long.to_u64()).to_u32(), 1), std.num.max<u32>((h.to_u64() * SHOT_MOST.to_u64() / long.to_u64()).to_u32(), 1))
+        let small = image.resize(x, pw, ph) ?? return .None
+        let image.Image { pixels, .. } = move small
+        return .Some(Shot { w, h, bytes, pixels: move pixels, pw, ph })
+    }
+    let image.Image { pixels, .. } = move x
+    .Some(Shot { w, h, bytes, pixels: move pixels, pw: w, ph: h })
+}
+
+/// Reads both sides of a file of a diff. An empty path is a side that isn't there.
+pub fn run_pic(jj: Jj, at: str, id: str, paths: (str, str), op: str) -> Found needs { std.sys.Process } {
+    let (from, to) = ends_of(id)
+    .Pic(Pic { key: "$id ${if paths.1.is_empty() { paths.0 } else { paths.1 }}", was: if paths.0.is_empty() { .None } else { shoot(jj, at, show_args(from, paths.0, op)) }, now: if paths.1.is_empty() { .None } else { shoot(jj, at, show_args(to, paths.1, op)) } })
+}
+
+/// The image of a file of the diff that's shown, once it's here.
+pub fn State.pic_of(s: State, path: str) -> Option<view Pic> {
+    let key = "${s.drawn} $path"
+    for i in 0..s.pics.len() { if s.pics[i].key == key { return s.pics.get_view(i) } }
+    .None
+}
+
+/// Whether a file has an image to show, or may have.
+pub fn State.has_pic(s: State, f: File) -> bool {
+    if !f.is_image() { return false }
+    if s.pic_of(f.path) is .Some(p) { p.was is .Some(_) || p.now is .Some(_) } else { true }
+}
+
+/// Asks for an image that's in sight and isn't here, one at a time.
+pub fn State.sync_pics(mut s: State) {
+    if !s.pic_job.is_empty() || s.root.is_empty() || s.prefs_open { return }
+    let want: Option<(str, str)> = .None
+    if s.diff() is .Some(d) {
+        let files: Vec<u64> = []
+        if s.shows_twin() { files.push(s.twin_file()) } else { let at = s.diff_list.shown(); for r in at.first..std.num.min(at.end, s.rows.len()) { if s.rows[r] is .Pic(i) { files.push(i) } } }
+        for i in files {
+            let f = d.files[i]
+            if want is .Some(_) || !f.is_image() || s.pic_of(f.path) is .Some(_) { continue }
+            want = .Some((if f.fate is .Added { "" } else if f.was.is_empty() { f.path.clone() } else { f.was.clone() }, if f.fate is .Deleted { "" } else { f.path.clone() }))
+        }
+    }
+    let .Some(paths) = want else { return }
+    s.pic_job = "${s.drawn} ${if paths.1.is_empty() { paths.0 } else { paths.1 }}"
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Pic { id: s.drawn.clone(), was: paths.0.clone(), now: paths.1.clone(), op: s.shown_op() } })
+}
+
+pub fn State.take_pic(mut s: State, move p: Pic) {
+    if p.key != s.pic_job { return }
+    s.pic_job = ""
+    if s.pics.len() >= PICS_KEPT { let old = s.pics.remove(0) ?? Pic { key: "" }; s.spend(old) }
+    s.pics.push(move p)
+    s.reflow(false)
+}
+priv fn State.spend(mut s: State, p: Pic) { for side in [p.was.clone(), p.now.clone()] { if side is .Some(x) { if !x.image.is_none() { s.spent.push(x.image) } } } }
+pub fn State.drop_pics(mut s: State) { for p in std.mem.take(mut s.pics) { s.spend(p) }; s.pic_job = "" }
+
+/// How large an image is drawn: as it is, or as it fits.
+pub fn shot_fit(x: Shot, w: f32, h: f32) -> (f32, f32) {
+    let (iw, ih) = (x.w.to_f32(), x.h.to_f32())
+    let k = std.num.min<f32>(1.0, std.num.min<f32>(w / iw, h / ih))
+    (std.num.max<f32>(iw * k, 1.0), std.num.max<f32>(ih * k, 1.0))
+}
+
+/// The room that each side has in a place this wide.
+priv fn pic_room(f: File, w: f32) -> f32 { std.num.max<f32>(if f.fate is .Added || f.fate is .Deleted { w - 40.0 } else { w / 2.0 - 30.0 }, 40.0) }
+
+/// How high the row of an image is.
+pub fn State.pic_h(s: State, f: File) -> f32 {
+    let .Some(p) = s.pic_of(f.path) else { return PIC_WAIT_H }
+    let (room, h): (f32, f32) = (pic_room(f, s.code_w()), 40.0)
+    for side in [p.was.clone(), p.now.clone()] { if side is .Some(x) { h = std.num.max<f32>(h, shot_fit(x, room, PIC_H).1) } }
+    h + PIC_MORE_H
+}
+
+/// "12 KB".
+pub fn bytes_said(n: u64) -> str { if n < 1_000 { plural(n, "byte") } else if n < 1_000_000 { "${(n + 500) / 1_000} KB" } else { "${n / 1_000_000}.${n % 1_000_000 / 100_000} MB" } }
+
+/// `tall` is how high the larger one of the two is, so that they stand on one line.
+priv fn shot_view(mut v: ui.View<Msg>, x: Option<Shot>, w: f32, h: f32, tall: f32) {
+    let .Some(p) = x else { say(mut v, "p", "This image can't be shown", 12.0, ui.FACE_REGULAR, FAINT); return }
+    let (iw, ih) = shot_fit(p, w, h)
+    // A plain gray shows light and dark drawings alike.
+    v.row("in", ui.Box { w: .Fixed(iw + 2.0), h: .Fixed(tall + 2.0), align: .Center }) { mut v => v.stack("p", ui.Box { w: .Fixed(iw + 2.0), h: .Fixed(ih + 2.0), style: v.style(ui.Style { bg: .Some(ui.Color.srgb(128, 128, 128, 1.0)), border_w: 1.0, border: .Some(rgb(v, LINE)), pad: ui.Insets.all(1.0) }) }) { mut v => if !p.image.is_none() { v.image("i", ui.Size { w: iw, h: ih }, p.image) } } }
+    say(mut v, "s", "${p.w} × ${p.h}  ·  ${bytes_said(p.bytes)}", 11.5, ui.FACE_REGULAR, FAINT)
+}
+
+/// Both sides next to each other, in a place this large.
+pub fn pic_view(s: State, f: File, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let (new, gone) = (f.fate is .Added, f.fate is .Deleted)
+    let room = pic_room(f, w)
+    v.row("pic", ui.Box { h: .Fixed(h), align: .Center, justify: .Center, gap: 20.0 }) { mut v =>
+        let .Some(p) = s.pic_of(f.path) else { say(mut v, "wait", "Loading the image…", 12.0, ui.FACE_REGULAR, FAINT); return }
+        let tall: f32 = 1.0
+        for side in [p.was.clone(), p.now.clone()] { if side is .Some(x) { tall = std.num.max<f32>(tall, shot_fit(x, room, h - PIC_MORE_H).1) } }
+        if !new { v.col("was", ui.Box { w: .Fixed(room), align: .Center, gap: 8.0 }) { mut v => say(mut v, "l", if gone { "Removed" } else { "Before" }, 12.0, ui.FACE_SEMIBOLD, RED); shot_view(mut v, p.was, room, h - PIC_MORE_H, tall) } }
+        if !gone { v.col("now", ui.Box { w: .Fixed(room), align: .Center, gap: 8.0 }) { mut v => say(mut v, "l", if new { "Added" } else { "After" }, 12.0, ui.FACE_SEMIBOLD, GREEN); shot_view(mut v, p.now, room, h - PIC_MORE_H, tall) } }
+    }
+}
+
+pub fn State.pic_row_h(s: State, file: u64) -> f32 { if s.diff() is .Some(d) { s.pic_h(d.files[file]) } else { PIC_WAIT_H } }

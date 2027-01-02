@@ -176,7 +176,7 @@ pub fn State.lay_twin_out(mut s: State) {
     if !s.wholing.is_empty() { return }
     let id = s.drawn.clone()
     s.wholing = "$id $path"
-    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Whole { id: move id, path: move path, was: move was, op: s.shown_op() } })
+    s.outbox.push(Job { seq: s.seq, at: s.root.clone(), what: .Whole { id: move id, path: move path, was: move was, op: s.shown_op() }, loose: s.is_loose() })
 }
 
 /// Rows of one height, at the same place.
@@ -186,13 +186,14 @@ priv fn kept_list(at: i64, n: u64, row: f32, h: f32) -> ui.VList {
     l
 }
 
-priv fn State.picked_change(s: State) -> str { if s.picked() is .Some(c) { c.change.clone() } else { "" } }
+pub fn State.picked_change(s: State) -> str { if s.picked() is .Some(c) { c.change.clone() } else { "" } }
 
 /// The file is here. Without its lines, what's in the diff has to do.
 pub fn State.take_whole_file(mut s: State, id: str, path: str, move file: Option<File>) {
     if s.wholing != "$id $path" { return }
     s.wholing = ""
     if !s.beside { return }
+    if std.mem.take(mut s.stale_whole) { s.lay_twin_out(); return }
     if id == s.drawn && path == s.twin_path {
         match move file {
             .Some(f) => { let File { lines, .. } = move f; s.set_twin(move lines, true) }

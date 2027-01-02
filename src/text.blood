@@ -219,7 +219,9 @@ pub fn State.seek_from_here(mut s: State) {
     s.seek_again()
     let from: (u64, u64) = if s.shows_twin() { (s.twin_file(), s.twin_line_in_sight()) } else { s.line_in_sight() }
     s.seek.at = 0
-    for i in 0..s.seek.hits.len() { let h = s.seek.hits[i]; if h.file > from.0 || (h.file == from.0 && h.line >= from.1) { s.seek.at = i; break } }
+    // What's in a folded file is only gone to when you step there, or when it's all there is.
+    for i in 0..s.seek.hits.len() { if s.shows_twin() || !s.is_shut(s.seek.hits[i].file) { s.seek.at = i; break } }
+    for i in 0..s.seek.hits.len() { let h = s.seek.hits[i]; if !s.shows_twin() && s.is_shut(h.file) { continue }; if h.file > from.0 || (h.file == from.0 && h.line >= from.1) { s.seek.at = i; break } }
     s.show_hit()
 }
 pub fn State.step_hit(mut s: State, down: bool) {
@@ -244,6 +246,7 @@ priv fn State.line_in_sight(s: State) -> (u64, u64) {
 
 /// Scrolls the diff to a line, unless it's in sight.
 pub fn State.show_line(mut s: State, file: u64, line: u64, byte: u64) {
+    s.unfold(file)
     let top: f32 = 0.0
     for i in 0..s.rows.len() {
         if s.rows[i] is .Code { file: f, line: l, from, to, .. } { if f == file && l == line && (byte < to || from == to) {

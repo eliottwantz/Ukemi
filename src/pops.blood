@@ -68,7 +68,8 @@ priv fn State.file_pop(s: State, i: u64, mut b: Bar) {
     if s.sel is .Some(_) { b.deeds(s, [("copy", "Copy"), ("", "")]) }
     let twin = s.shows_twin()
     b.item(BarItem { label: if twin { "Show in one column" } else { "Show side by side" }, chord: s.chord_for("beside"), msg: if twin { .Some(.Beside) } else if s.can_beside() { .Some(.TwinFile(i)) } else { .None } })
-    b.deeds(s, [("find", "Find in the diff…"), ("", "")])
+    if !twin && !f.lines.is_empty() { b.item(BarItem { label: if s.is_shut(i) { "Open its lines" } else { "Fold its lines" }, msg: .Some(.Flip(i)) }) }
+    b.deeds(s, [("spaces", "Leave out whitespace"), ("find", "Find in the diff…"), ("", "")])
     b.item(BarItem { label: "Who changed each line", chord: s.chord_for("blame"), msg: if s.can_blame(i) { .Some(.Blame(.Some(i))) } else { .None } })
     b.item(BarItem { label: "History of this file", chord: s.chord_for("history"), msg: if s.dropped is .None && !s.cuts() { .Some(.History(f.path.clone())) } else { .None } })
     b.rule()

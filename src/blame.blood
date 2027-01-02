@@ -142,6 +142,7 @@ pub fn State.follow_trail(mut s: State) {
     } } } else { return }
     if once { s.trail = ""; s.trail_line = 0 }
     let x = at ?? return
+    s.unfold(x.0)
     s.jump(x.0)
     if x.1 is .Some(k) { s.show_line(x.0, k, 0) }
 }

@@ -226,9 +226,16 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
         .Head(i) => {
             let f = d.files[i]
             v.row_ix(r, ui.Box { h: .Fixed(HEAD_H), gap: 8.0, align: .Center, pad: ui.Insets { left: 12.0, right: 8.0 }, style: v.style(ui.Style { bg: .Some(rgb(v, BG)) }) }) { mut v =>
-                if s.cuts() { v.on_click(.CutFile(i)); pick_mark(mut v, s.file_much(i)) }
+                if s.cuts() { v.on_click(.CutFile(i)) } else if !f.lines.is_empty() { v.on_click(.Flip(i)); v.describe_click_label(if s.is_shut(i) { "Open" } else { "Fold" }) }
                 v.on_right_click(.Pop(.File(i)))
-                clipped(mut v, "p", file_name(f), w - 250.0, 12.5, ui.FACE_MEDIUM, TEXT)
+                // While you pick lines, a click on the rest of it picks the file.
+                v.row("fold", ui.Box { w: .Fixed(12.0), h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { color: .Some(rgb(v, MUTED)) }) }) { mut v =>
+                    if f.lines.is_empty() { return }
+                    if s.cuts() { v.on_click(.Flip(i)) }
+                    v.icon("i", if s.is_shut(i) { "chevron.right" } else { "chevron.down" }, ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { weight: 2, pt_size: 9.0 })
+                }
+                if s.cuts() { pick_mark(mut v, s.file_much(i)) }
+                clipped(mut v, "p", file_name(f), w - 272.0, 12.5, ui.FACE_MEDIUM, TEXT)
                 counts(mut v, f.adds, f.dels)
                 if !f.sort.is_empty() { say(mut v, "sort", f.sort, 11.5, ui.FACE_REGULAR, FAINT) }
                 v.space()
@@ -236,6 +243,12 @@ priv fn diff_row(s: State, d: Diff, r: u64, cw: Grid, mut v: ui.View<Msg>) {
             }
         }
         .Note(i) => v.row_ix(r, ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v => say(mut v, "t", if d.files[i].note.is_empty() { "No lines changed" } else { d.files[i].note }, 12.0, ui.FACE_REGULAR, FAINT) }
+        .Pic(i) => v.row_ix(r, ui.Box { h: .Fixed(s.heights[r]) }) { mut v => pic_view(s, d.files[i], w, s.heights[r], mut v) }
+        .Shut(i) => v.row_ix(r, ui.Box { h: .Fixed(NOTE_H), align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { hover_bg: .Some(rgb(v, RAISED)) }) }) { mut v =>
+            let f = d.files[i]
+            v.on_click(.Flip(i))
+            say(mut v, "t", "${plural(f.adds + f.dels, "changed line")} folded. Click to show ${if f.adds + f.dels == 1 { "it" } else { "them" }}.", 12.0, ui.FACE_REGULAR, FAINT)
+        }
         .Code { file, line, from, to, first } => {
             let l = d.files[file].lines[line]
             let pick: Option<(u64, u64, Much)> = if !s.cuts() || !(l.counts() || l.kind is .Hunk) { .None } else if l.kind is .Hunk { .Some((file, line, s.hunk_much(file, line))) } else {

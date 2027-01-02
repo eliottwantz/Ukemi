@@ -1,0 +1,91 @@
+/// Calmer diffs: files that tools write are folded until you open them, and edits of nothing but whitespace can be left out.
+namespace ukemi
+
+/// A file that a tool writes, by its name.
+pub fn is_written(path: str) -> bool {
+    let name = base_name(path).lower()
+    for n in ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb", "go.sum", "package.resolved", "cartfile.resolved", "packages.lock.json", "gradle.lockfile", ".terraform.lock.hcl", ".pnp.cjs"] { if name == n { return true } }
+    for e in [".lock", ".min.js", ".min.css", ".js.map", ".css.map", ".pb.go", "_pb2.py", "_pb2.pyi", ".g.dart", ".freezed.dart"] { if name.ends_with(e) { return true } }
+    name.contains(".generated.")
+}
+
+/// The same, or its first lines say so.
+pub fn File.is_written(f: File) -> bool {
+    if is_written(f.path) { return true }
+    for l in f.lines {
+        if std.num.max(l.old, l.new) > 5 { break }
+        if l.kind is .Hunk { continue }
+        if l.text.contains("@generated") || (l.text.contains("Code generated") && l.text.contains("DO NOT EDIT")) { return true }
+    }
+    false
+}
+
+/// What remembers that you opened or folded a file: it's for the change that it's in.
+priv fn State.flip_key(s: State, path: str) -> str { "${s.picked_change()} $path" }
+
+/// Which files of the diff are folded.
+pub fn State.folds(s: State) -> Vec<bool> {
+    let .Some(d) = s.diff() else { return [] }
+    [!f.lines.is_empty() && (s.prefs.fold && f.is_written()) != s.flips.contains(s.flip_key(f.path)) for f in d.files]
+}
+pub fn State.is_shut(s: State, file: u64) -> bool { file < s.shut.len() && s.shut[file] }
+
+/// Folds a file, or opens it.
+pub fn State.flip(mut s: State, file: u64) {
+    let path: str = if s.diff() is .Some(d) { if file >= d.files.len() || d.files[file].lines.is_empty() { return }; d.files[file].path.clone() } else { return }
+    let key = s.flip_key(path)
+    if s.flips.contains(key) { s.flips.remove(key) } else { s.flips.insert(move key) }
+    s.reflow(false)
+    // What's under a file that folds moves up, and its name must not go out of sight with its lines.
+    if s.is_shut(file) { s.jump_if_past(file) }
+}
+pub fn State.unfold(mut s: State, file: u64) { if s.is_shut(file) { s.flip(file) } }
+priv fn State.jump_if_past(mut s: State, file: u64) {
+    let top: f32 = 0.0
+    for i in 0..s.rows.len() { if s.rows[i] == Row.Head(file) { break }; top += s.heights[i] }
+    if top < ui.engine.points(s.diff_list.offset()) { s.jump(file) }
+}
+
+/// Whether diffs leave out edits of whitespace now. Picking lines needs all of them.
+pub fn State.is_loose(s: State) -> bool { s.prefs.no_space && !s.exact }
+
+/// Reads every diff again, since they're to be read another way.
+pub fn State.renew_diffs(mut s: State) {
+    s.diffs.clear()
+    s.twin = .None
+    s.diff_error = ""
+    s.late = false
+    // What's on its way is still the other way.
+    s.stale_diff = !s.diffing.is_empty()
+    s.stale_whole = !s.wholing.is_empty()
+}
+
+/// Starts picking lines once the diff is here, and has every edit. With a path, all of that file is picked.
+pub fn State.ask_cut(mut s: State, path: str) {
+    s.cut_file = path.clone()
+    if s.is_loose() && s.may_cut() {
+        s.exact = true
+        s.renew_diffs()
+        s.cut_due = s.drawn.clone()
+        s.reshow()
+        s.reflow(true)
+        return
+    }
+    if s.diff() is .None && s.may_cut() { s.cut_due = s.drawn.clone() } else { s.begin_cut() }
+}
+pub fn State.begin_cut(mut s: State) {
+    s.start_cut()
+    let path = std.mem.take(mut s.cut_file)
+    if !s.cuts() { s.end_exact(); return }
+    let at: Option<u64> = .None
+    if !path.is_empty() { if s.diff() is .Some(d) { for i in 0..d.files.len() { if d.files[i].path == path { at = .Some(i) } } } }
+    if at is .Some(i) { if s.file_much(i) != Much.All { s.take_lines(i, 0, 1_000_000_000) } }
+}
+/// Goes back to leaving whitespace out.
+pub fn State.end_exact(mut s: State) {
+    if !s.exact { return }
+    s.exact = false
+    if !s.prefs.no_space || s.root.is_empty() { return }
+    s.renew_diffs()
+    s.reshow()
+}

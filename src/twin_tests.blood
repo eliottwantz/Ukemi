@@ -72,6 +72,10 @@ test "a change opens side by side, goes from edit to edit and file to file, and 
     let c = Change { id: "a", change: "ca", head: "c", rest: "a", text: "One" }
     s.take(Answer { seq: s.outbox[0].seq, got: .Log(Log { root: "/r", revset: "all()", knots: lay_graph([c.links()]), changes: [move c] }) })
     s.take(Answer { seq: s.seq, got: .Diff { id: "a", files: read_diff(THREE_FILES), cut: false } })
+    // Its image is in sight too.
+    let asked = s.outbox[s.outbox.len() - 1].clone()
+    assert asked.what is .Pic { id, was, now, .. } && id == "a" && was == "pic.png" && now == "pic.png"
+    s.take(Answer { seq: 0, got: .Pic(Pic { key: "a pic.png", now: .Some(Shot { w: 30, h: 20 }) }) })
     s.outbox.clear()
     let w = ui.Scene.open<Msg>(8192, s.w, s.h)
     w.prefer(.Instant)
@@ -88,6 +92,7 @@ test "a change opens side by side, goes from edit to edit and file to file, and 
     assert s.twin is .Some(t) && t.at == 1 && t.panes.at > 0.0
     keyed(mut w, mut s, .Down)
     assert s.twin is .Some(t) && t.path == "pic.png" && t.lines.is_empty() && s.outbox.is_empty()
+    paint(mut w, s)
     keyed(mut w, mut s, .Down)
     assert s.twin_path == "z.txt" && s.outbox.len() == 1
     s.outbox.clear()

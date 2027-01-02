@@ -165,7 +165,7 @@ priv fn is_id(w: str) -> bool {
 
 /// `most` is how many changes it lists. If `find` is a commit, it lists as many as it takes to get to that one.
 /// `around` is how many lines a diff shows around an edit.
-pub struct Job { pub seq: u64, pub at: str, pub what: What, pub most: u64 = MOST, pub find: str = "", pub around: u64 = 3 }
+pub struct Job { pub seq: u64, pub at: str, pub what: What, pub most: u64 = MOST, pub find: str = "", pub around: u64 = 3, pub loose: bool = false }
 pub enum What {
     /// Everything about the repository at `at`. An empty revset is your own default.
     Log { revset: str }
@@ -178,6 +178,8 @@ pub enum What {
     Diff { id: str, op: str }
     /// One file of a commit's diff, with all of its lines. `was` is where it was before, if it was renamed.
     Whole { id: str, path: str, was: str, op: str }
+    /// An image as it was and as it is, in the diff `id`. A path is empty where there is none.
+    Pic { id: str, was: str, now: str, op: str }
     /// The names of the revset aliases.
     Words
     /// Where the lines of a file come from, as it is in a commit.
@@ -221,6 +223,7 @@ pub enum Found {
     BadDiff { id: str, why: str }
     /// `.None` if it couldn't be read, or is too large.
     Whole { id: str, path: str, file: Option<File> }
+    Pic(Pic)
     Words(Vec<str>)
     Blame(Blame)
     Ages { id: str, ages: Vec<Age> }
@@ -622,8 +625,13 @@ pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std
         .Diff { id, op } => {
             let args = diff_args(id, op)
             args.push("--context=${job.around}")
+            if job.loose { args.push("--ignore-all-space") }
             match run_jj(jj, job.at, args) {
-                .Ok(o) => .Diff { id: id.clone(), files: read_diff(o.out), cut: o.cut }
+                .Ok(o) => {
+                    let files = read_diff(o.out)
+                    if job.loose { for f in mut files { if f.lines.is_empty() && f.note.is_empty() { f.note = "Only its whitespace changed" } } }
+                    .Diff { id: id.clone(), files: move files, cut: o.cut }
+                }
                 .Err(e) => .BadDiff { id: id.clone(), why: e.clone() }
             }
         }
@@ -631,10 +639,12 @@ pub fn run(any: Jj, job: Job) -> Answer needs { std.sys.Process, std.sys.Fs, std
             let args = diff_args(id, op)
             for a in ["--context=100000000", "root-file:${quoted(path)}"] { args.push(a.clone()) }
             if !was.is_empty() { args.push("root-file:${quoted(was)}") }
+            if job.loose { args.push("--ignore-all-space") }
             let file: Option<File> = .None
             if run_jj(jj, job.at, args) is .Ok(o) { if !o.cut { for f in read_diff(o.out) { if f.path == path { file = .Some(f.clone()) } } } }
             .Whole { id: id.clone(), path: path.clone(), file: move file }
         }
+        .Pic { id, was, now, op } => run_pic(jj, job.at, id, (was.clone(), now.clone()), op)
         // Without them there's less to offer, which is no trouble.
         .Words => .Words(match run_jj(jj, job.at, ["config", "list", "revset-aliases", "--include-defaults", "--template=name ++ \"\\n\"", "--ignore-working-copy"]) { .Ok(o) => read_words(o.out), .Err(_) => [] })
         .Blame { id, path } => run_blame(jj, job.at, id, path)

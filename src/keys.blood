@@ -58,6 +58,7 @@ pub fn deeds() -> Vec<Deed> {
         deed("undo", "Undo", both, ["cmd+z"])
         deed("redo", "Redo", both, ["shift+cmd+z"])
         deed("beside", "Side by side, or one column", both, ["v"])
+        deed("spaces", "Leave out whitespace, or show it", both, ["shift+w"])
         deed("split", "Split the change", both, ["s"])
         deed("older", "Older version", both, ["["])
         deed("newer", "Newer version", both, ["]"])
@@ -140,6 +141,7 @@ pub fn State.deed_msg(s: State, id: str) -> Msg {
         "undo" => .Undo
         "redo" => .Redo
         "beside" => .Beside
+        "spaces" => .Set(Settings { no_space: !s.prefs.no_space, ..s.prefs.clone() })
         "split" => .Cut
         "older" => .AgeStep { older: true }
         "newer" => .AgeStep { older: false }
@@ -222,6 +224,7 @@ pub fn State.can_do(s: State, id: str) -> bool {
         "edit" => write && (if s.picked() is .Some(c) { !c.here } else { false })
         "absorb" => write && s.can_absorb() && !s.cuts()
         "squash" => if s.many.is_empty() { write && !s.cuts() && s.only_parent() is .Some(_) } else { still && !s.cuts() && s.can_write_all() }
+        "spaces" => !s.cuts()
         "split" => still && s.can_cut() && !s.cuts()
         "resolve" => still && s.can_solve()
         "settle" => still && (if s.picked() is .Some(c) { c.split } else { false })

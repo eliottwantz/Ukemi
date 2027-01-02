@@ -15,7 +15,9 @@
 - Settling is undone as one thing only here: in a terminal it's several operations.
 - One Undo can't go back past two operations that ran at the same time. The timeline can.
 - A version that's on top of another version of the same change can only get its own ID.
-- An image that changed is only said to be binary, and a submodule only that it's one.
+- Images of up to 60 megapixels are shown, and for a merge the one before is its first parent's. SVGs are shown as text. Of a submodule it's only said that it's one.
+- Files that tools write are known by their names and first lines. What `.gitattributes` says about them isn't read.
+- With whitespace left out, lines show as they are after the change, also on the side from before.
 - A file whose whole diff is over 32 MB shows only what's around its edits side by side.
 - The three panes need a text conflict with two sides. Anything else gets the list.
 - Whole sides are read for the first 60 files in conflict. The panes of the others show no lines `jj` merged by itself.

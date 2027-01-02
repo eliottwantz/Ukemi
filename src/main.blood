@@ -258,6 +258,21 @@ pub fn main() -> u8 {
                     } }
                     r.invalidate(ui.app.MAIN)
                 }
+                let fresh = false
+                for p in mut s.pics { for k in 0u64..2 {
+                    let .Some(x) = (if k == 0 { std.mem.take(mut p.was) } else { std.mem.take(mut p.now) }) else { continue }
+                    let y = move x
+                    if !y.pixels.is_empty() {
+                        let px = std.mem.take(mut y.pixels)
+                        let id = ui.ImageId.none()
+                        let _ = r.with_window(ui.app.MAIN) { mut w => id = w.upload_image(px, y.pw.to_u64(), y.ph.to_u64()) }
+                        y.image = id
+                        fresh = true
+                    }
+                    if k == 0 { p.was = .Some(move y) } else { p.now = .Some(move y) }
+                } }
+                if !s.spent.is_empty() { let old = std.mem.take(mut s.spent); let _ = r.with_window(ui.app.MAIN) { mut w => for id in old { w.release_image(id) } } }
+                if fresh { r.invalidate(ui.app.MAIN) }
                 let next = s.caret()
                 if next != caret {
                     caret = next

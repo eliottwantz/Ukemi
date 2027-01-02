@@ -17,6 +17,10 @@ namespace ukemi
     pub around: u64 = 3
     /// Lines that moved look different from those that came or went.
     pub moves: bool = true
+    /// Edits of nothing but whitespace aren't shown.
+    pub no_space: bool = false
+    /// Lock files and what tools write start folded.
+    pub fold: bool = true
     /// What dropping a change on another one tries first: `branch`, `alone` or `squash`.
     pub drop: str = "branch"
     /// Where lines go that are split off: `below`, `above` or `beside`.
@@ -68,12 +72,10 @@ pub fn State.adopt(mut s: State, move p: Settings) {
     if was.updates != now.updates { s.orders.push(.Change { habits: s.habits() }) }
     if was.fetch != now.fetch { s.fetched_at = s.now }
     if s.root.is_empty() { return }
-    if was.around != now.around || was.moves != now.moves {
+    if was.around != now.around || was.moves != now.moves || was.no_space != now.no_space {
         // What's picked is of the diff as it was.
         s.drop_cut()
-        s.diffs.clear()
-        s.twin = .None
-        s.diff_error = ""
+        s.renew_diffs()
         s.reshow()
     }
     s.relist()

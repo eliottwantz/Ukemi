@@ -44,6 +44,8 @@ priv fn general(s: State, mut v: ui.View<Msg>) {
     group(mut v, "Diffs") { mut v =>
         pref(mut v, "Lines around an edit", "Side by side always has the whole file") { mut v => pick_one(mut v, [("$n", p.around == n, Settings { around: n, ..p.clone() }) for n in [1u64, 3, 5, 10, 25]]) }
         pref(mut v, "Mark code that moved", "Otherwise it's shown as removed and added") { mut v => toggle(mut v, "Mark code that moved", p.moves, Settings { moves: !p.moves, ..p.clone() }) }
+        pref(mut v, "Leave out whitespace", "Edits that only indent or space a line aren't shown. Splitting a change always shows them.") { mut v => toggle(mut v, "Leave out whitespace", p.no_space, Settings { no_space: !p.no_space, ..p.clone() }) }
+        pref(mut v, "Fold what tools write", "Lock files and generated code. Click a file's name to open it.") { mut v => toggle(mut v, "Fold what tools write", p.fold, Settings { fold: !p.fold, ..p.clone() }) }
     }
 
     group(mut v, "Changes") { mut v =>

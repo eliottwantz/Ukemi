@@ -123,6 +123,7 @@ pub fn twin_side(s: State, mut v: ui.View<Msg>) {
             if s.twin_side() > 0.0 { files_pane(s, d, s.twin_file(), mut v) }
             v.col("file", ui.Box { h: .Fill }) { mut v =>
                 twin_heads(s, f, mut v)
+                if s.has_pic(f) { pic_view(s, f, s.twin_w() * 2.0 + kin.RIBBON_W + kin.MAP_W, s.twin_h(), mut v); return }
                 let .Some(t) = s.twin else { blank(mut v, "note", "Reading the file…"); return }
                 if t.lines.is_empty() { blank(mut v, "note", if f.note.is_empty() { "No lines changed" } else { f.note }); return }
                 let cw = s.grid(mut v)
