@@ -1,7 +1,7 @@
 /// Ukemi: a native macOS app for Jujutsu (`jj`).
 Package {
     name: "ukemi"
-    version: "0.3.2"
+    version: "0.4.0"
     src: "src"
     entry: "ukemi.main.main"
     caps: [.Fs, .Process, .Env, .Stdio, .Clock, .Scheduler]
