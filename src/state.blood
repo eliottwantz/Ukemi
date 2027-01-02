@@ -234,7 +234,9 @@ pub enum Msg {
     /// Empties the list of repositories.
     ForgetAll
     /// What happens to an update of the app, and to the toasts.
-    Update(updater_ui.Event)
+    Update(updater_window.Event)
+    /// What changed in this version.
+    WhatsNew
     Toast(toast.Event)
     /// A click on a card, which does nothing to what's under it.
     Hold
@@ -385,7 +387,7 @@ pub struct State {
     pub hushed: bool = false
     pub outbox: Vec<Job> = []
     /// How an update of the app goes, what the updater is to do, and the toasts.
-    pub up: updater_ui.Updates = updater_ui.Updates.new("Ukemi", VERSION)
+    pub up: updater_window.Updates = updater_window.Updates.new("Ukemi", VERSION)
     pub orders: Vec<updater.Order> = []
     pub toasts: toast.Toasts<Msg> = toast.Toasts.new<Msg>()
     /// The app is to quit, and open again as the new version.
@@ -1377,12 +1379,11 @@ priv fn State.take_in(mut s: State, move a: Answer) {
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // Whatever you did, the button may be gone, or do something else now.
-    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Update(.Updater { .. }) || msg is .Toast(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
+    let still = msg is .Tick || msg is .Window(_) || msg is .MacLook || msg is .Update(.Updater { .. }) || msg is .Update(.Wake) || msg is .Toast(_) || msg is .Point(_) || msg is .Unpoint(_) || msg is .ShowTip(_) || msg is .CoolTip(_)
     if !still && s.tip is .Some(_) { s.end_tip() }
     if !still && s.hinting_revs && !(msg is .Type(_) || msg is .StepHint(_) || msg is .TakeHint(_) || msg is .OnEdge(_)) { s.end_hints() }
     if !still && !(msg is .Cut) { s.cut_due = "" }
     act_out(mut s, move msg, mut cmds)
-    s.show_update()
     s.toasts.run(mut cmds) { move e => .Toast(move e) }
     s.grow()
     if s.on_edge && !s.has_edge() { s.on_edge = false }
@@ -1901,7 +1902,8 @@ priv fn act_out(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
             update(mut s, move m, mut cmds)
         }
-        .Update(e) => s.take_update(e, mut cmds)
+        .Update(e) => s.take_update(e)
+        .WhatsNew => s.show_new(mut cmds)
         .Toast(e) => s.toasts.take(e)
         .Hold => if s.pal_open { cmds.focus(pal_field_id()) } else if s.binding is .Some(_) { cmds.focus(bind_id()) }
     }

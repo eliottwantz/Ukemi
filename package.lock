@@ -169,24 +169,24 @@ Lock {
     LockedDep {
       name: "updater"
       url: "https://github.com/eliottwantz/blood-updater.git"
-      version: "0.4.3"
-      ref: "refs/tags/v0.4.3"
-      commit: "a8aa7f3a4dd1d11d8630efa451bed33d1c8aa308"
-      hash: "blake3:610501065650dd13d02997bf48170bafc4de489696079a7eecba6cb670f3296e"
+      version: "0.5.0"
+      ref: "refs/tags/v0.5.0"
+      commit: "8201349f203d2882df1e099adb3830515d2c2772"
+      hash: "blake3:e16c19f08089c0432dff78453585dfbd10ac2de9720124ed385d0281bf8d1b61"
       path: "updater"
       deps: ["semver", "tar"]
       caps: [.Clock, .Env, .Fs, .Process, .Stdio]
       allow_ffi: true
     }
     LockedDep {
-      name: "updater_ui"
+      name: "updater_window"
       url: "https://github.com/eliottwantz/blood-updater.git"
-      version: "0.4.3"
-      ref: "refs/tags/v0.4.3"
-      commit: "a8aa7f3a4dd1d11d8630efa451bed33d1c8aa308"
-      hash: "blake3:21add1f2f9a85382b6d28266b4c32e8f5f8a44512d48773797f6d8c502bfe8d1"
-      path: "updater_ui"
-      deps: ["toast", "ui", "updater"]
+      version: "0.5.0"
+      ref: "refs/tags/v0.5.0"
+      commit: "8201349f203d2882df1e099adb3830515d2c2772"
+      hash: "blake3:b16da702b974d1d52dc80d47c4841767dcc0ca0f6c21a15691c301061b7dc96a"
+      path: "updater_window"
+      deps: ["updater"]
       caps: [.Clock, .Env, .Fs, .Process, .Stdio]
       allow_ffi: true
     }

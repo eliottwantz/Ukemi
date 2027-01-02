@@ -146,18 +146,12 @@ priv fn tour(at: u64) -> Option<(Vec<ukemi.Msg>, str)> {
         19 => .Some(([.No, .Prefs(true)], "settings"))
         20 => .Some(([.PrefsKeys(true)], "shortcuts"))
         21 => .Some(([.Prefs(false), .Leave], "first"))
-        22 => .Some(([.Update(.Look)], "update-looks"))
-        23 => .Some(([.Update(.Updater { event: .Found { version: "9.0.0", notes: [updater.Note { version: "9.0.0", text: "- New" }], size: 10 } })], "update-found"))
-        24 => .Some(([.Toast(.OverClose { key: updater_ui.TOAST.clone(), on: true }), .Toast(.Tip { seq: 1 })], "update-hint"))
-        25 => .Some(([.Toast(.Over { key: updater_ui.TOAST.clone(), on: false }), .Update(.Updater { event: .Getting { got: 6, all: 10 } })], "update-gets"))
-        26 => .Some(([.Update(.Updater { event: .Ready { version: "9.0.0" } })], "update-ready"))
-        27 => .Some(([.Update(.Held { why: "The new version didn't start, so this one is back in its place. Nothing of yours was changed." })], "update-fails"))
         _ => .None
     }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, ui.desktop.Host.Live, ukemi.Mac, ukemi.Waker, updater.Mac, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.Host.Live, ukemi.Mac, ukemi.Waker, updater.Mac, updater_window.Mac, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
         // `git` or `ssh` has a question for you.
         if std.sys.Env.var_non_empty(ukemi.ASKS) is .Some(_) && args.len() == 1 { return ask(args[0]) }
@@ -206,6 +200,8 @@ pub fn main() -> u8 {
             }
             let size = ui.Size { w: s.w, h: s.h }
             let r = if shots.is_empty() { ui.app.Runner.open<ui.app.Main, ukemi.Msg>() } else { ui.app.Runner.open_headless<ui.app.Main, ukemi.Msg>() }
+            // Readable when a button of the update window was pressed. Pictures don't open that window.
+            let pressed = if shots.is_empty() { updater_window.wake() } else { -1 }
             let host: u64 = 0
             let caret: Option<(f32, f32)> = .None
             let (at, still): (u64, u64) = (0, 0)
@@ -216,6 +212,7 @@ pub fn main() -> u8 {
                     let title = if s.root.is_empty() { "Ukemi" } else { ukemi.base_name(s.root) }
                     sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 860.0, h: 480.0 }), toolbar: .Unified {} }, theme: if s.is_light() { .Light } else { .Dark } })
                     if looks >= 0 { sh.fd(looks, .MacLook) }
+                    if pressed >= 0 { sh.fd(pressed, .Update(.Wake)) }
                     sh.on_change { info => .Window(info) }
                     // Looks for answers often while there's one to come, and otherwise only moves the clock.
                     if s.is_busy() || s.drags() || !shots.is_empty() { sh.every("busy", std.time.millis(16), .Tick) } else { sh.every("idle", std.time.seconds(30), .Tick) }
@@ -224,6 +221,8 @@ pub fn main() -> u8 {
                 { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) },
             ) {
                 host = r.window_handle(ui.app.MAIN)
+                // First, since a button can leave an order or a restart for right below.
+                if shots.is_empty() { for e in updater_window.answers() { let _ = r.send(mut s, ui.app.MAIN, .Update(e.clone()), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) }) } }
                 for o in std.mem.take(mut s.orders) { let _ = orders.send(o) }
                 if s.restart {
                     s.restart = false
@@ -236,6 +235,7 @@ pub fn main() -> u8 {
                     let .Ok(e) = events.try_recv() else { break }
                     let _ = r.send(mut s, ui.app.MAIN, .Update(.Updater { event: e.clone() }), { mut s, move msg, mut cmds => step(mut s, move msg, mut cmds, host, jobs, answers, recent) })
                 }
+                if shots.is_empty() { s.up.light = .Some(s.is_light()); s.up.show() }
                 if s.icons.is_empty() {
                     let _ = r.with_window(ui.app.MAIN) { mut w => for x in kin.ICONS {
                         let id = ui.ImageId.none()

@@ -1,5 +1,5 @@
-/// Updating the app. The `updater` package does the work, in a task that `main.blood` starts, and `updater_ui` says how
-/// it goes in a toast. Nothing is downloaded before you ask, and what's here goes in place when the app quits.
+/// Updating the app. The `updater` package does the work, in a task that `main.blood` starts, and `updater_window`
+/// shows how it goes in a window of its own. Nothing is downloaded before you ask, and what's here goes in place when the app quits.
 namespace ukemi
 
 /// `scripts/bump.sh` raises it, together with the one in `package.blood`.
@@ -22,49 +22,57 @@ pub fn update_config(home: str) -> updater.Config {
 pub fn State.habits(s: State) -> updater.Habits { updater.Habits { looks: s.prefs.updates, installs: false, at_open: true, every_s: 3600, first_s: 2 } }
 
 /// What a restart now would lose or break off, or nothing.
-priv fn State.unfinished(s: State) -> str {
-    if s.doing != Doing.Nothing && s.doing != Doing.Listing { return "Wait until jj is done, then restart" }
-    if !s.drafts.is_empty() { return "Save or cancel the description you're writing first" }
-    if s.cutting { return "Finish or cancel the split first" }
-    if s.solve is .Some(v) { if !v.undo.is_empty() || s.shows_solve() { return "Finish or cancel resolving conflicts first" } }
+fn State.unfinished(s: State) -> str {
+    if s.doing != Doing.Nothing && s.doing != Doing.Listing { return "Wait until jj is done, then restart." }
+    if !s.drafts.is_empty() { return "Save or cancel the description you're writing first." }
+    if s.cutting { return "Finish or cancel the split first." }
+    if s.solve is .Some(v) { if !v.undo.is_empty() || s.shows_solve() { return "Finish or cancel resolving conflicts first." } }
     ""
 }
 
 /// The page about a version.
 pub fn release_page(version: str) -> str { "https://github.com/$PROJECT/releases/tag/v$version" }
 
-pub fn State.take_update(mut s: State, e: updater_ui.Event, mut cmds: ui.Cmds<Msg>) {
+pub fn State.take_update(mut s: State, e: updater_window.Event) {
     for need in s.up.take(e) {
         match need {
             .Send { order } => s.orders.push(order)
             .Restart => { let why = s.unfinished(); if why.is_empty() { s.restart = true } else { let _ = s.up.take(.Held { why }) } }
-            .Page { version } => cmds.send(.Browse(release_page(version)))
+            // The window only asks when `up.auto` is set.
+            .Auto { .. } => {}
         }
     }
 }
 
-/// Puts what there is to say in the toasts.
-pub fn State.show_update(mut s: State) { s.up.show(mut s.toasts) { move e => .Update(move e) } }
+/// How far an update is, and the button that opens the window about it.
+pub fn State.update_said(s: State) -> (str, str) {
+    match s.up.stage() {
+        .None => ("This is Ukemi $VERSION", "Check now")
+        .Found => ("This is $VERSION. A new version is out.", "Show it")
+        .Getting => ("This is $VERSION. A new version is downloading.", "Show it")
+        .Ready => ("This is $VERSION. A new version is ready.", "Show it")
+    }
+}
+
+/// The toast after an update.
+const GREETING: str = "updated"
 
 /// Remembers that this version ran, and says so if it's a new one.
 pub fn State.greet(mut s: State) {
     if s.prefs.ran == VERSION { return }
-    s.up.greet(s.prefs.ran)
-    s.show_update()
+    if !s.prefs.ran.is_empty() && updater.newer(VERSION, s.prefs.ran) {
+        s.toasts.put(GREETING, toast.Toast<Msg> { sign: .Symbol { name: "checkmark.circle.fill", ink: .Good }, text: "Updated to $VERSION", act: toast.action("What's new", .WhatsNew), stay: .Always })
+    }
     s.prefs.ran = VERSION.clone()
     s.save_prefs = true
 }
 
-/// The colors of the toasts and of the notes.
-priv fn update_look(v: ui.View<Msg>, ground: u32, good: u32) -> toast.Look {
-    toast.Look { ground: rgb(v, ground), text: rgb(v, TEXT), muted: rgb(v, MUTED), good: rgb(v, good), bad: rgb(v, RED), tip: rgb(v, 0x2D323B), is_light: in_light(v) }
-}
+/// Opens the page about this version.
+pub fn State.show_new(mut s: State, mut cmds: ui.Cmds<Msg>) { s.toasts.drop(GREETING); cmds.send(.Browse(release_page(VERSION))) }
 
 /// In the corner of the window, above the bar if there is one.
 pub fn toasts(s: State, mut v: ui.View<Msg>) {
     let foot = if s.prefs_open || s.root.is_empty() { 0.0 } else { s.foot_h() }
-    s.toasts.draw(mut v, update_look(v, TOAST, GREEN), toast.Place { y: 14.0 + foot }) { move e => .Toast(move e) }
+    let look = toast.Look { ground: rgb(v, TOAST), text: rgb(v, TEXT), muted: rgb(v, MUTED), good: rgb(v, GREEN), bad: rgb(v, RED), tip: rgb(v, 0x2D323B), is_light: in_light(v) }
+    s.toasts.draw(mut v, look, toast.Place { y: 14.0 + foot }) { move e => .Toast(move e) }
 }
-
-/// The notes of every version since this one.
-pub fn update_notes(s: State, mut v: ui.View<Msg>) { s.up.draw_notes(mut v, update_look(v, PANEL, ACCENT), s.h) { move e => .Update(move e) } }
